@@ -17,7 +17,8 @@ import { KokoroSpeechSynthesizer } from '../../src/main/workbench/media/KokoroSp
 import { ChatGPTImageProvider } from '../../src/main/workbench/images/ChatGPTImageProvider'
 import { ChatGPTResponsesProvider, OpenAIResponsesProvider, CHATGPT_RESPONSES_BASE_URL } from '../../src/main/workbench/providers/ChatGPTResponsesProvider'
 import { routeModelProviders, serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
-import { MediaCapabilityService } from '../../src/main/workbench/media/MediaCapabilityService'
+import { completeSoloAudio, type SoloAudio } from '../../src/main/workbench/execution/soloAudio'
+import { MediaCapabilityService, MediaSubmissionError } from '../../src/main/workbench/media/MediaCapabilityService'
 import { LocalSoundMediaJobAdapter } from '../../src/main/workbench/media/LocalSoundMediaJobAdapter'
 import { AuthorSessionStore, ThinExecutionGraph, HostNodeTools, HostDeliveryCoordinator, createGuolingStreamFn,
   computeMinimalHumanDiff, hasStablePrefix, providerMessages, piModel, type GuolingAssistant, type ThinHost,
@@ -239,7 +240,7 @@ it('rejects aliased paths before accepting handoff and retries exactly one missi
   let broken = true
   const kinds = stubExports(f.host, k => k === 'mp4' && broken ? '编码器不可用' : undefined)
   const coordinator = new HostDeliveryCoordinator(f.host)
-  const plan = { to, offline: 'original.html', playback: 'play.html', mp4: 'film.mp4', video: { duration: 65 } }
+  const plan = { action: 'deliver' as const, to, offline: 'original.html', playback: 'play.html', mp4: 'film.mp4', video: { duration: 65 } }
   const first = await coordinator.deliver('r', plan)
   expect(first).toMatchObject({ status: 'partial', missing: ['mp4'] })
   expect(first.targets).toHaveLength(4)
@@ -567,7 +568,7 @@ it('uses real media jobs and measured WAV durations for a local effect and the K
   const written = await fs.readFile(f.file(entry), 'utf8')
   expect(written).toContain(`data-video-track="speech" data-duration="${lines[0].durationSeconds}" data-recorded-duration="${lines[0].durationSeconds}"`)
   expect(written).toContain('data-duration="0.2" data-video-track="other"')
-  expect(written).toContain(`data-duration="0.2" data-video-track="other" data-recorded-duration="${lines[1].durationSeconds}"`)
+  expect(written).not.toMatch(/data-duration="0.2"[^>]*data-recorded-duration/)
   expect(written).toContain('<audio src="voices/2.wav"></audio><template><audio data-at="2" src="voices/2.wav"></audio></template>')
   await invoke('patch', { to: entry, changes: [
     { old: '<audio src="voices/2.wav">', text: '<audio data-at="2" src="fx/click.wav?take=2">' }] })
@@ -585,7 +586,7 @@ it('delivers a captured dynamic image directory and still reports a missing indi
   await fs.writeFile(f.file(), html)
   const doc = await f.host.documents.open(f.file())
   expect(doc.model.resources.assets['paint/color.png']).toBeDefined()
-  const deliver = () => new HostDeliveryCoordinator(f.host).deliver(randomUUID(), { to })
+  const deliver = () => new HostDeliveryCoordinator(f.host).deliver(randomUUID(), { action: 'deliver', to })
   expect(await deliver()).toMatchObject({ status: 'completed', targets: [{ fact: { missing: [] } }] })
   await f.host.documents.internalAPI.dispatch({ documentId: doc.documentId, epoch: doc.epoch,
     actor: 'human', operationId: randomUUID(), baseRevision: doc.revision,
@@ -613,6 +614,7 @@ it('preserves edits made during authoring, rejects overlapping hunks atomically 
   const invoke = (name: string, input: Record<string, unknown>) => tools.brain.execute(
     { name, input, callId: randomUUID() }, new AbortController().signal)
   await invoke('read', { from: to })
+  tools.commitReadBaselines()
   const doc = (await f.host.documents.readOpenedSource(f.file()))!
   await f.host.documents.internalAPI.dispatch({ documentId: doc.documentId, epoch: doc.epoch, actor: 'human',
     operationId: randomUUID(), baseRevision: doc.revision, mutation: { type: 'command',
@@ -661,6 +663,50 @@ it('does not reissue an export of unknown outcome when another target fails a ha
   expect(operations).toHaveLength(2)
 })
 
+it('never treats a same-batch read as the model baseline for a full rewrite', async () => {
+  const old = 'title A\nfooter A', human = 'title A\nfooter B'
+  const name = 'notes.txt'
+  const model = script([call('read', { from: name }), call('write', { to: name, text: 'title C\nfooter A', done: true })])
+  const f = await fixture(model)
+  await fs.writeFile(f.file(name), old)
+  const doc = await f.host.documents.open(f.file(name))
+  const stream = model.provider.stream
+  model.provider.stream = async function* (request, options) {
+    expect(JSON.stringify(request.messages)).toContain('footer A')
+    await f.host.documents.internalAPI.dispatch({ documentId: doc.documentId, epoch: doc.epoch, actor: 'human',
+      operationId: randomUUID(), baseRevision: doc.revision, mutation: { type: 'command', command: { type: 'markdown.replace', source: human } } })
+    yield* stream(request, options)
+  }
+  const run = await f.graph().run(start({ direct: { action: 'edit', to: name } }))
+  expect(run.status).toBe('completed')
+  expect(await fs.readFile(f.file(name), 'utf8')).toBe('title C\nfooter B')
+  expect((await f.authors.load('c', 'work')).files[name].text).toBe('title C\nfooter A')
+})
+
+it.each(['throw', 'return'])('never retries speech with unknown submission outcome (%s)', async mode => {
+  const speech = call('speak', { lines: [{ to: 'voice.wav', text: 'start' }] })
+  const model = script([speech, call('write', { to, text: '<audio src="voice.wav" data-at="0"></audio>', done: true })])
+  const f = await fixture(model)
+  const submit = vi.fn(async () => {
+    if (mode === 'throw') throw new MediaSubmissionError('unknown', '请求超时')
+    return { status: 'unknown' as const, kind: 'speech' as const, reason: '请求超时' }
+  })
+  f.host.media = { start: submit, readResource: vi.fn() }
+  const run = await f.graph().run(start({ direct: { ...create, mode: 'animation' } }))
+  expect(run).toMatchObject({ status: 'partial', repairRounds: 0,
+    unresolved: [expect.stringContaining('tool-outcome-unknown')], delivery: { missing: ['source'] } })
+  expect(submit).toHaveBeenCalledTimes(1)
+  expect(f.nodes).toEqual(['author', 'host_deliver'])
+})
+
+it('retains manual timing even when it equals the first recording length', () => {
+  const clips = (durationSeconds: number): SoloAudio[] => [{ kind: 'speech',
+    result: { kind: 'read', data: { status: 'written', relativePath: 'a.wav', durationSeconds } } }]
+  const first = completeSoloAudio('<audio src="a.wav" data-at="0" data-duration="1.5"></audio>', to, clips(1.5))
+  expect(first).not.toContain('data-recorded-duration')
+  expect(completeSoloAudio(first, to, clips(5))).toContain('data-duration="1.5"')
+})
+
 it('invalidates stale full-file baseline after a partial read exposes a human edit (A/B -> B/B)', async () => {
   const f = await fixture(script([]))
   const file = path.join(f.host.workspaceRoot, 'notes.txt')
@@ -669,6 +715,7 @@ it('invalidates stale full-file baseline after a partial read exposes a human ed
   const session = { messages: [], files: {} }
   const tools = new HostNodeTools(f.host, 'run-ab', 'author', 'notes.txt', session)
   await tools.brain.execute({ callId: 'c1', name: 'read', input: { from: 'notes.txt' } }, new AbortController().signal)
+  tools.commitReadBaselines()
   await f.host.documents.internalAPI.dispatch({
     documentId: doc.documentId, epoch: doc.epoch, actor: 'human', operationId: 'human-ab', baseRevision: doc.revision,
     mutation: { type: 'command', command: { type: 'markdown.replace', source: 'B\nB' } },

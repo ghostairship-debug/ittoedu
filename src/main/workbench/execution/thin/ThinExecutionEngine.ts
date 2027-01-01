@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import type { DocumentToolGateway } from '../../../../core/tools/DocumentToolGateway'
+import { exportFact, saveFact } from '../../../../core/tools/modelToolResult'
 import { executionDisplay } from '../../../../core/tools/executionDisplay'
 import { messageAttachments, type PayloadCompiler } from '../../../../core/execution/PayloadCompiler'
 import type { DocumentSnapshot, DocumentResources } from '../../../../shared/workbench/document'
@@ -30,7 +31,8 @@ import { CodexAppServerExecutor } from '../executors/CodexAppServerExecutor'
 import { errorMessage, type BrainExecutorKind, type BrainExecutor } from '../executors/types'
 import { AuthorSessionStore } from './AuthorSessionStore'
 import { ThinExecutionGraph } from './ThinExecutionGraph'
-import { runStudioWorkflow } from './StudioWorkflow'
+import { reconcileStudioWorkflow, runStudioWorkflow } from './StudioWorkflow'
+import { prepareNativeAuthor } from './NativeAuthor'
 import { DesktopInput } from './DesktopInput'
 import { officeCardAuxiliaryAllowed, officeSelectionLocked } from '../officeCardScope'
 import { TurnJournal } from './TurnJournal'
@@ -401,9 +403,30 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
     return allowed
   }
 
+  private ensureHostServices() {
+    const { gateway, documents } = this.options
+    // Standalone desktop owners do not install the Electron service bundle.
+    if (!gateway.hasHostServices && documents.agentFiles) {
+      const delivery = this.delivery
+      gateway.configureHostServices({
+        deliveries: delivery.lookup ? { save: delivery.save.bind(delivery), export: delivery.export.bind(delivery),
+          lookup: delivery.lookup.bind(delivery) } : undefined,
+        office: { captureInputs: (runId, jobId) => documents.agentFiles.captureOfficeInputs(runId, jobId),
+          execute: async ({ grant, operationId, name, input, candidateBytes, readImage, approvedPaths, assertActive, signal }) => {
+            const access = grant.fileAccess!
+            const result = await documents.agentFiles.executeOffice({ ...access, runId: grant.runId, workspaceRoot: access.workspaceRoot!,
+              boundPaths: Object.values(access.boundPaths ?? {}), approvedOutsidePaths: approvedPaths, assertActive, signal },
+            name, input, operationId, candidateBytes, readImage)
+            return { kind: 'read', data: result.data, proofImages: result.proofImages }
+          } },
+      })
+    }
+  }
+
   async start(source: ExecutionStart, continuation?: Continuation, onPrepared?: (record: ExecutionRunRecord) => Promise<void>,
     options: NativeExecutionStartOptions & { pageReply?: PageReply } = {}) {
     if (this.closing) throw new Error('执行服务已关闭')
+    this.ensureHostServices()
     const input = structuredClone(source)
     const issue = directOutputIssue(input)
     if (issue) throw new Error(issue)
@@ -466,6 +489,11 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
           fileAccess: { permission, boundPaths, workspaceRoot: input.workspaceRoot ?? undefined,
             conversationHomeRoot: input.conversationHomeRoot, conversationHome: input.conversationHome } })
         begun = true
+        if (continuation?.sameTask && prior?.workflow?.definition.nodes.some(node => node.kind === 'worker'
+          && node.executor && prior.workflow!.nodes[node.id].callId)) {
+          record.workflow = structuredClone(prior.workflow)
+          gateway.authorizeContinuationReads(runId, await this.options.runs.taskLineage(prior.runId))
+        }
         const turn = await desktop.prepare(continuation?.facts, options.singlePass, options.pageReply?.snapshot)
         signal.throwIfAborted()
         record.status = 'running'
@@ -482,15 +510,20 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
         if (!published) { failed(error); return }
         if (signal.aborted) record.status = 'stopped'
         else {
-          record.status = 'failed'
-          record.failure = record.requests.at(-1)?.failure ?? { code: 'execution-failed', message: errorMessage(error) }
+          if (log.node === 'author' && log.hasCommit) {
+            record.status = 'partial'
+            record.remainingGoal = [errorMessage(error)]
+          } else {
+            record.status = 'failed'
+            record.failure = record.requests.at(-1)?.failure ?? { code: 'execution-failed', message: errorMessage(error) }
+          }
         }
         ready()
       } finally {
         signal.removeEventListener('abort', stop)
         unsubscribe?.()
         if (begun) await gateway.stop(runId).catch(error => this.recoveryIssues.set(runId, errorMessage(error)))
-        if (input.fileContext || options.delegatedBy) this.options.documents.agentFiles?.releaseRun(runId)
+        this.options.documents.agentFiles?.releaseRun(runId)
         try {
           if (published) await this.settle(record, log)
         } finally {
@@ -505,10 +538,41 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
     return structuredClone(record)
   }
 
+  private async priorDeliveries(parent: string) {
+    const operations: NonNullable<ThinHost['priorDeliveries']> = []
+    for (const runId of await this.options.runs.taskLineage(parent)) {
+      const record = await this.options.runs.read(runId)
+      if (!record) throw new Error('原交付记录不可读，未重放')
+      for (const tool of record.tools.slice().reverse()) {
+        const { name, input } = tool.call
+        const gatewaySave = (name === 'file.save' || name === 'task.delivery') && !!tool.hostExpectedDocument
+        if (tool.notInvokedReason || !gatewaySave && name !== 'document.save' && name !== 'document.export') continue
+        const args = input as { destination?: string; format?: string; requestDigest?: string; revision?: number }
+        let fact = saveFact(name, tool.result) ?? exportFact(name, tool.result) ?? undefined
+        const unknown = tool.state === 'executing' || tool.observationFailure?.outcome === 'unknown'
+          || tool.result?.kind === 'error' && tool.result.code === 'tool-outcome-unknown'
+          || tool.result?.kind === 'read' && (tool.result.data as { status?: string })?.status === 'unknown'
+        if (!fact && !unknown) continue
+        if (gatewaySave && !fact) {
+          const result = await this.options.gateway.lookup(runId, tool.callId, tool.call, tool.hostExpectedDocument)
+          fact = saveFact(name, result ?? undefined) ?? undefined
+        }
+        const destination = args.destination ?? fact?.path ?? (tool.hostExpectedDocument && record.documentPaths?.[tool.hostExpectedDocument.documentId])
+        const kind = name === 'document.export' ? args.format : 'source'
+        if (!destination || kind !== 'source' && kind !== 'html-offline' && kind !== 'mp4' && kind !== 'playback-html') continue
+        const operationId = gatewaySave ? this.options.gateway.operationIdentity(runId, tool.callId) : tool.providerCallId
+        operations.push({ runId, operationId, destination, kind, requestDigest: args.requestDigest ?? '',
+          revision: args.revision ?? tool.hostExpectedDocument?.revision ?? fact?.currentRevision ?? 0, fact })
+      }
+    }
+    return operations
+  }
+
   private async execute(active: Active, turn: ThinRun) {
     const { record, log, signal, input: desktop } = active
     const { input } = record
     const provider = log.provider(this.options.provider, this.options.initialCompiler)
+    if (record.workflow) return reconcileStudioWorkflow(this.options, log, signal, await this.workflowSources(record))
     const workflow = !!input.workflow || !!input.pendingStudioPlan || input.orchestration === 'workflow'
     if (!workflow && (input.directOutput === 'text' || input.directOutput === 'html' || desktop.singlePass)) {
       await desktop.direct(provider)
@@ -517,6 +581,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
     const host: ThinHost = {
       workspaceRoot: input.workspaceRoot ?? '', documents: this.options.documents,
       delivery: this.delivery, media: this.options.media, samplePageFrames: this.options.samplePageFrames,
+      nativeAuthor: (plan, kind) => prepareNativeAuthor(this.options, desktop, log, plan, kind, signal, host),
       imageFor: op => this.options.imageFor?.(input, op), mainTools: desktop.tools,
       missingToolError: name => {
         const card = input.fileContext?.officeCard
@@ -524,7 +589,10 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
           return { kind: 'error', code: 'office-selection', message: '仅修改选区，不能用其他写入工具绕过范围限制。' }
       },
       selectionOnly: desktop.selectionOnly, onCommit: commit => log.commit(commit),
+      priorDeliveries: record.taskContinuedFrom ? await this.priorDeliveries(record.taskContinuedFrom) : undefined,
+      onDeliveryStart: operation => log.beginDelivery(operation),
       onDelivery: target => log.delivered(target),
+      authorizeImageReference: file => desktop.authorize(file, { name: 'image', external: true }),
       authorize: async (file, access) => {
         signal.throwIfAborted()
         if (!input.workspaceRoot || desktop.selectionOnly) throw new Error('没有工程文件授权')
@@ -551,7 +619,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
     }
     const result = await graph.run(turn)
     if (result.delivery) log.remaining(result.delivery)
-    else if (result.unresolved?.length) record.remainingGoal = result.unresolved
+    if (result.unresolved?.length) record.remainingGoal = [...record.remainingGoal ?? [], ...result.unresolved]
     record.status = result.status === 'paused' ? 'interrupted' : result.status
     if (result.delivery || turn.authorEngine === 'codex' || turn.chooseEntry) {
       const receipts = result.delivery?.targets.filter(t => t.status === 'delivered').map(t => t.destination) ?? []
@@ -631,7 +699,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
   }
   async decide(input: { runId: string; callId: string; decision: ApprovalDecision }) {
     const run = this.active.get(input.runId)
-    if (!run) throw new Error('此审批已结束')
+    if (!run) throw new Error('任务已停止或已结束')
     await run.input.decide(input.callId, input.decision)
     return structuredClone(run.record)
   }

@@ -71,7 +71,7 @@
       "name": "execution.main_session.produce",
       "file": "execution.main_session.produce.schema.json",
       "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
-      "sha256": "481fd571e825b6d5453ca5d6d360b3e336c8729c7f5798976ba01bfdc2f50de2"
+      "sha256": "20f92aef6e1a874aff460afa5b9b5f97f83eae4725a782b97f26a20b0d5e49ba"
     },
     {
       "name": "execution.main_session.deliver",

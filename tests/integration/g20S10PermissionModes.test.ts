@@ -216,7 +216,7 @@ describe('S10-T07 read-only is enforced by Main', () => {
       bodies.push(JSON.parse(String(init?.body)))
       const tool = bodies.length === 1
       const delta = tool ? { role: 'assistant', tool_calls: [{ index: 0, id: 'blocked-patch', type: 'function',
-        function: { name: modelToolWireName('file.patch'), arguments: JSON.stringify({ path: 'note.md', oldText: '正文', newText: '不应写入' }) } }] }
+        function: { name: modelToolWireName('patch'), arguments: JSON.stringify({ to: 'note.md', changes: [{ old: '正文', text: '不应写入' }] }) } }] }
         : { role: 'assistant', content: '只读回答' }
       return new Response(`data: ${JSON.stringify({ id: 'r', model: 'fixture-model', choices: [{ index: 0, delta, finish_reason: tool ? 'tool_calls' : 'stop' }] })}\n\ndata: [DONE]\n\n`, { headers: { 'Content-Type': 'text/event-stream' } })
     }) as typeof globalThis.fetch
@@ -242,10 +242,9 @@ describe('S10-T07 read-only is enforced by Main', () => {
     expect(sent.submission).toMatchObject({ permission: 'read-only', documents: [{ writable: [] }] })
     expect(run.input).toMatchObject({ permission: 'read-only', documents: [{ writable: [] }] })
     const names = bodies[0]!.tools!.map(tool => tool.function.name)
-    expect(names).toEqual(['file.list', 'file.read', 'file.grep', 'file.write', 'file.patch', 'ask_user'].map(modelToolWireName))
+    expect(names).toEqual(['inspect', 'read', 'ask_user'].map(modelToolWireName))
     expect(bodies).toHaveLength(2)
-    expect(run).toMatchObject({ status: 'completed', tools: [{ call: { name: 'file.patch' }, notInvokedReason: 'kept-current',
-      result: { kind: 'read', data: { status: 'not-started', applied: false, notice: '本次只读，未执行修改。' } } }] })
+    expect(run).toMatchObject({ status: 'partial', tools: [{ call: { name: 'patch' }, result: { kind: 'error' } }] })
     expect((await documents.internalAPI.read(document.documentId)).model).toMatchObject({ kind: 'markdown', source: '正文' })
     expect(await readFile(path.join(workspace, 'note.md'), 'utf8')).toBe('正文')
   })

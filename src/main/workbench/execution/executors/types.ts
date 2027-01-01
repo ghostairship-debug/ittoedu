@@ -5,6 +5,7 @@ export type BrainExecutorKind = 'raw-model' | 'codex-cli' | 'antigravity-cli' | 
 export type BrainMode = 'controlled' | 'open'
 export type BrainImageInput = { kind: 'url'; url: string } | { kind: 'local-path'; path: string; mimeType?: string }
 export interface BrainToolResultContent {
+  details?: unknown
   text: string
   images?: readonly { imageUrl: string }[]
   isError?: boolean

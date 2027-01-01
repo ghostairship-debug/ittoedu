@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { containsTarget, readEditableTargetContent, readTarget } from '../../../../core/tools/ToolTargets'
@@ -6,7 +7,7 @@ import { htmlElementDetails } from '../../../../shared/html/htmlSourceEdits'
 import type { ModelJsonObject, ModelProvider } from '../../../../shared/workbench/modelProvider'
 import type { ExecutionRunRecord } from '../../../../shared/workbench/execution'
 import { formatExecutionFileContext } from '../../../../shared/workbench/fileContext'
-import type { ApprovalDecision } from '../../../../shared/workbench/executionPermission'
+import { isInsideRoot, type ApprovalDecision } from '../../../../shared/workbench/executionPermission'
 import { HTML_DRAFT_COMMIT_ITEM_ID } from '../../../../shared/workbench/executionEvents'
 import { advancementModeForAnswer, answerForModel, answerProblem, userQuestionInputSchema, userQuestionToolDefinition,
   userQuestionView, type UserAnswer, type UserQuestionView } from '../../../../shared/workbench/userQuestion'
@@ -44,27 +45,36 @@ export class DesktopInput {
 
   constructor(private options: ThinExecutionEngineOptions, private log: TurnJournal, private signal: AbortSignal) {}
 
-  async authorize(file: string, options: { outside?: boolean; preview?: string; native?: boolean; name?: string } = {}) {
+  async authorize(target: string, options: { external?: boolean; preview?: string; native?: boolean; name?: string; callId?: string } = {}) {
     this.signal.throwIfAborted()
-    const { input } = this.log.record
-    if (input.permission === 'read-only') throw new Error('只读任务不能写入')
-    if (input.permission === 'full' || !options.native && !options.outside && (input.permission !== 'ask' || this.allowAll)) return
-    const id = randomUUID(), choice = pending<ApprovalDecision>(this.signal)
+    const { input, documentPaths } = this.log.record
+    if (input.permission === 'read-only') throw new ToolError('read-only', '只读任务不能写入')
+    if (input.permission === 'full') return
+    const document = input.documents.some(d => d.documentId === target) || documentPaths?.[target] !== undefined
+    const binding = document ? (await this.options.documents.internalAPI.read(target)).binding : undefined
+    const root = input.workspaceRoot
+    const file = binding?.kind === 'file' ? binding.path : documentPaths?.[target] ?? (document ? undefined : target)
+    const outside = options.external || !!file && (!root || !isInsideRoot(root, path.resolve(root, file)))
+    if (!options.native && !outside && (input.permission !== 'ask' || this.allowAll)) return
+    const id = options.callId ?? randomUUID(), choice = pending<ApprovalDecision>(this.signal)
+    const summary = options.external ? '将本地原图发送给在线改图服务' : options.native ? '运行本机 Python'
+      : options.name === 'text.replace' ? '修改正文' : '写入文件或当前稿'
     this.approval = { id, resolve: choice.resolve }
-    await this.log.event('run-state', 'run.state', { phase: 'user', status: 'waiting', label: '等待审批' })
+    await this.log.event('run-state', 'run.state', { phase: 'user', status: 'waiting', label: '等待你批准修改' })
     await this.log.event(id, 'tool', { status: 'approval', toolName: options.name ?? 'write', label: '等待审批',
-      approval: { reason: options.outside ? 'outside-workspace' : 'ask', summary: options.native ? '运行本机 Python' : '写入文件或当前稿',
-        documents: [file], preview: options.preview?.slice(0, 4000), ...(options.native && { kind: 'local-command', singleUse: true }) } })
+      approval: { reason: outside ? 'outside-workspace' : 'ask', summary,
+        documents: [options.external ? file! : path.basename(file ?? target)], preview: options.preview?.slice(0, 4000),
+        ...(options.native && { kind: 'local-command', singleUse: true }) } })
     const decision = await choice.promise
     this.signal.throwIfAborted()
     await this.log.enter(this.log.node)
     if (decision === 'deny') throw new ToolError('user-denied', '用户拒绝了本次修改')
-    if (!options.native && !options.outside) this.allowAll = decision === 'allow-all'
+    if (!options.native && !outside) this.allowAll = decision === 'allow-all'
   }
 
   async decide(id: string, decision: ApprovalDecision) {
     const card = this.approval
-    if (!card || id !== card.id) throw new Error('审批已失效')
+    if (!card || id !== card.id) throw new Error('审批已经处理或已失效')
     this.approval = undefined
     await this.log.event(id, 'tool', { status: decision === 'deny' ? 'denied' : 'completed', decision }, 'append')
     card.resolve(decision)
@@ -133,16 +143,17 @@ export class DesktopInput {
     for (const ref of input.documents) {
       const doc = await documents.internalAPI.read(ref.documentId)
       const name = doc.binding.kind === 'file' ? doc.binding.path : doc.binding.suggestedName
-      const scoped = doc.binding.kind !== 'file' || !ref.writable.some(t => t.kind === 'document') || doc.model.resources.glx
-      const writable = scoped ? await Promise.all(ref.writable.map(async target => ({
-        target, handle: await gateway.issueTarget(runId, ref.documentId, target, { observed: doc }),
+      const scoped = !!this.log.record.delegatedBy && !!ref.selection?.length || doc.binding.kind !== 'file' || !ref.writable.some(t => t.kind === 'document') || doc.model.resources.glx
+      const writable = scoped ? await Promise.all(ref.writable.map(async scope => ({
+        kind: scope.kind, target: await gateway.issueTarget(runId, ref.documentId, scope, { observed: doc }),
       }))) : undefined
-      const selection = await Promise.all((ref.selection ?? []).map(async target => ({
-        target: await gateway.issueTarget(runId, ref.documentId, target, { readOnly: true, observed: doc }),
-        content: readTarget(doc.model, target),
-        writableTarget: writable?.some(w => containsTarget(w.target, target, doc.model))
-          ? await gateway.issueTarget(runId, ref.documentId, target, { observed: doc }) : undefined,
-      })))
+      const selection = await Promise.all((ref.selection ?? []).map(async scope => {
+        const target = await gateway.issueTarget(runId, ref.documentId, scope, { readOnly: true, observed: doc })
+        const exact = ref.writable.findIndex(item => JSON.stringify(item) === JSON.stringify(scope))
+        const writableTarget = writable?.[exact]?.target ?? (writable && ref.writable.some(w => containsTarget(w, scope, doc.model))
+          ? await gateway.issueWritableTargetWithinGrant(runId, ref.documentId, scope, target) : undefined)
+        return { kind: scope.kind, target, content: await gateway.previewTarget(runId, target, 4000), writableTarget }
+      }))
       context.push({ name, revision: doc.revision, dirty: doc.dirty, selection, writable,
         html: ref.htmlReferences, canvasPoint: ref.canvasPoint, glx: ref.glxSelection, glxReferences: ref.glxReferences })
       if (scoped) this.selectionOnly = true
@@ -156,6 +167,7 @@ export class DesktopInput {
     const output = input.contentOutput
     if (input.documents.length && !input.directOutput) {
       for (const name of this.selectionOnly ? ['text.replace', 'text.format', 'html.update', 'inspect', 'read', 'project.edit'] : ['inspect']) {
+        if (input.permission === 'read-only' && name !== 'inspect' && name !== 'read') continue
         const definition = await gateway.resolveRunTool(runId, name)
         if (!definition) continue
         const { description, schema, manual } = definition
@@ -164,9 +176,28 @@ export class DesktopInput {
         this.tools.push({ name, label: manual.label, description, parameters, executionMode: 'sequential',
           execute: async (id, args) => {
             const data = { ...args as object, ...(output && this.handle && { target: this.handle }) }
-            if (name !== 'inspect' && name !== 'read') await this.authorize(output?.documentId ?? '当前稿')
             const call = this.log.record.tools.findLast(t => t.providerCallId === id)!
-            let receipt = await gateway.execute(runId, call.callId, { name, input: data })
+            let receipt, dispatched = false
+            try {
+              if (name !== 'inspect' && name !== 'read') {
+                const handle = typeof data.target === 'string' ? data.target : undefined
+                const docId = output?.documentId ?? (handle ? (await gateway.resolveEditTarget(runId, handle)).documentId
+                  : (await gateway.effectTargets(runId, { name, input: data }))?.[0]?.documentId)
+                if (!docId) throw new ToolError('invalid-target', '请指定获准修改的文档')
+                const preview = handle && name === 'text.replace' && 'content' in data
+                  ? '原文：' + (await gateway.previewTarget(runId, handle, 1800)).text + '\n改为：' + data.content : undefined
+                await this.authorize(docId, { name, callId: call.callId, preview })
+              }
+              this.signal.throwIfAborted()
+              dispatched = true
+              receipt = await gateway.execute(runId, call.callId, { name, input: data })
+            } catch (error) {
+              if (this.signal.aborted && !dispatched) {
+                call.notInvokedReason = 'kept-current'
+                receipt = { kind: 'error' as const, code: 'run-stopped', message: '任务已停止' }
+              } else if (error instanceof ToolError) receipt = { kind: 'error' as const, code: error.code, message: error.message }
+              else throw error
+            }
             if (name === 'text.replace' && receipt.kind === 'error' && receipt.code === 'target-conflict'
               && typeof data.target === 'string' && 'content' in data) {
               const draft = await gateway.prepareQuestionDraft(runId, data.target).catch(() => undefined)

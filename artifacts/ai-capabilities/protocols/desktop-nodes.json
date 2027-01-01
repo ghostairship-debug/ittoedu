@@ -481,11 +481,13 @@
             "type": "string"
           },
           "mode": {
-            "description": "代码动画、有声动画、动态漫画、定格或序列帧、视频作品选 animation，即使只保存 HTML 不导出 MP4。普通静态或轻量互动单页选 html，多文件工程选 project。",
+            "description": "代码动画、有声动画、动态漫画、定格或序列帧、视频作品选 animation，即使只保存 HTML 不导出 MP4。普通静态或轻量互动单页选 html，多文件工程选 project，原生 Office 选 office，果铃工程选 glx。",
             "enum": [
               "html",
               "project",
-              "animation"
+              "animation",
+              "office",
+              "glx"
             ],
             "type": "string"
           },
@@ -507,6 +509,10 @@
           "playback": {
             "minLength": 1,
             "type": "string"
+          },
+          "save": {
+            "description": "默认 true 保存本次修改的原稿。用户明确要求先别保存或仅改草稿时设为 false。",
+            "type": "boolean"
           },
           "to": {
             "minLength": 1,

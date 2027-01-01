@@ -8,7 +8,7 @@ import type { ModelAssistantMessage, ModelProvider, ModelSelection, ModelUsage }
 import type { ToolResult } from '../../../../shared/workbench/tools'
 import type { ExecutionEventStore } from '../ExecutionEventStore'
 import type { BrainExecutor } from '../executors/types'
-import type { NodeName, SourceCommit, ThinRuntimeOptions, DeliveryResult, TargetReceipt } from './types'
+import type { NodeName, SourceCommit, ThinRuntimeOptions, DeliveryOperation, DeliveryResult, TargetReceipt } from './types'
 
 const labels: Record<NodeName, string> = { main_session: '主会话', author: '作者', host_deliver: '保存与交付',
   final_reply: '整理交付回执', open_agent: '开放任务' }
@@ -16,6 +16,7 @@ const labels: Record<NodeName, string> = { main_session: '主会话', author: '�
 /** One projection of provider, Pi, CLI and delivery facts into the existing desktop journal. */
 export class TurnJournal {
   node: NodeName = 'main_session'
+  hasCommit = false
   constructor(readonly record: ExecutionRunRecord, private events: ExecutionEventStore,
     readonly save: () => Promise<void>) {}
 
@@ -37,10 +38,11 @@ export class TurnJournal {
       phase: node === 'host_deliver' ? 'tool' : 'waiting-response' })
   }
 
-  async commit({ documentId, path, revision }: SourceCommit, itemId = randomUUID() as string) {
+  async commit({ documentId, path, revision, untitled }: SourceCommit, itemId = randomUUID() as string) {
+    this.hasCommit = true
     const tool = this.record.tools.findLast(t => t.state === 'executing' && (t.call.name === 'write' || t.call.name === 'patch'))
     if (tool) tool.effectTargets = [{ documentId, target: { kind: 'document' } }]
-    if (path) (this.record.documentPaths ??= {})[documentId] = path
+    if (path && !untitled) (this.record.documentPaths ??= {})[documentId] = path
     await this.save()
     await this.event(itemId, 'document.commit', { documentId, revision, status: 'applied', applicationStatus: 'applied',
       documentName: path || '网页草稿' })
@@ -178,7 +180,7 @@ export class TurnJournal {
         documentId: exported.documentId, revision: exported.exportedRevision, targetLabel: exported.path, destination: exported.path,
         ...(exported.format === 'html-offline' && { offlinePage: 'written' as const }) } : {}
     await this.event(tool.callId, 'tool', { toolName: name, origin: tool.origin, ...publication, ...projection,
-      ...(result.kind === 'error' ? { status: 'failed', error: result.message } : { status: 'completed' }),
+      ...(tool.notInvokedReason ? { status: 'not-started' } : result.kind === 'error' ? { status: 'failed', error: result.message } : { status: 'completed' }),
       output: JSON.stringify(result) }, projection ? 'snapshot' : 'append')
   }
 
@@ -197,16 +199,22 @@ export class TurnJournal {
       ? { kind: 'error', code: 'tool-error', message: text } : { kind: 'read', data }))
   }
 
+  async beginDelivery({ operationId, destination, kind, requestDigest, revision }: DeliveryOperation) {
+    await this.call(operationId, kind === 'source' ? 'document.save' : 'document.export',
+      { destination, format: kind, requestDigest, revision }, true)
+  }
+
   async delivered(target: TargetReceipt) {
     if (target.status === 'skipped') return
     const { operationId, destination, revision, fact } = target
-    if (operationId && this.record.tools.some(t => t.origin === 'host' && t.providerCallId === operationId)) return
+    if (target.reusedFrom) return
+    const pending = operationId ? this.record.tools.find(t => t.origin === 'host' && t.providerCallId === operationId) : undefined
+    if (pending?.state === 'returned') return
     const source = target.kind === 'source'
     const name = source ? 'document.save' : 'document.export'
-    // The operation has already settled. Persist its receipt in the first
-    // journal write, without an intervening synthetic 'executing' record.
+    // A clean new file already has its exclusive creation receipt.
     const input = { destination, format: target.kind }
-    const tool = this.startTool(operationId ?? randomUUID(), name, input, true)
+    const tool = pending ?? this.startTool(operationId ?? randomUUID(), name, input, true)
     if (fact && revision !== undefined)
       tool.hostExpectedDocument = { documentId: fact.documentId, epoch: fact.epoch, revision }
     const published = fact ? fact.status === 'saved' || fact.status === 'written' : target.status === 'delivered'

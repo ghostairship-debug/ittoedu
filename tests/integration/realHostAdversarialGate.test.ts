@@ -5,6 +5,10 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createCanvas } from '@napi-rs/canvas'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { readGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
+import { OfficeFileService } from '../../src/main/workbench/office/OfficeFileService'
+import { inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
@@ -129,6 +133,86 @@ function completed(run: ExecutionRunRecord) {
   expect(run.status, JSON.stringify([run.failure, run.remainingGoal, run.tools.filter(t => t.result?.kind === 'error')])).toBe('completed')
 }
 const names = (p: Packet) => p.tools?.map(t => t.name) ?? []
+
+it('creates a native XLSX and GLX from blank conversations with author-only capabilities', async () => {
+  const book = 'native.xlsx', course = 'native.glx'
+  const office = await fixture([[produce({ to: book })], [call('office.create', {
+    name: book, content: { format: 'xlsx', sheets: [{ name: '学生', rows: [['分数'], [95]] }] },
+  })], '已创建', [produce({ action: 'edit', to: book, save: false })],
+  [call('office.inspect', { path: book })], [call('office.edit', { path: book, content: {
+    format: 'xlsx', edits: [{ sheet: '学生', cell: 'A2', value: 96 }] } })], '只改草稿'])
+  const saved = await office.run()
+  completed(saved)
+  expect(names(office.packets[0])).not.toContain(modelToolWireName('office.create'))
+  expect(names(office.packets[1]).sort()).toEqual(['file.read', 'office.create', 'office.inspect', 'office.edit', 'office.deepEdit']
+    .map(modelToolWireName).sort())
+  expect(saved.tools.map(t => t.call.name)).toEqual(['produce', 'office.create'])
+  completed(await office.run({ text: '把分数改成96，先别保存' }))
+  const files = new OfficeFileService(office.host)
+  const binding = await files.bindWorking(office.file(book))
+  expect(inspectOfficeContent(await files.readWorking(binding), 'xlsx')).toMatchObject({
+    sheets: [{ name: '学生', cells: [{ cell: 'A1', value: '分数' }, { cell: 'A2', value: 96 }] }] })
+  expect(inspectOfficeContent(await readFile(office.file(book)), 'xlsx')).toMatchObject({
+    sheets: [{ name: '学生', cells: [{ cell: 'A1', value: '分数' }, { cell: 'A2', value: 95 }] }] })
+
+  const glx = await fixture([[produce({ mode: 'glx', to: course })],
+    [call('project.edit', { operationId: 'title', expectedRevision: 0,
+      operations: [{ op: 'page.update', pageId: 'start', patch: { title: '我的首页' } }] })],
+    [call('file.patch', { path: 'index.html', oldText: '<!doctype html><meta charset="utf-8">', newText: '<main>展板</main>' })], '已制作'])
+  const result = await glx.run()
+  completed(result)
+  expect(names(glx.packets[0])).not.toContain(modelToolWireName('project.edit'))
+  expect(names(glx.packets[1])).toContain(modelToolWireName('project.edit'))
+  expect(names(glx.packets[1])).not.toContain('write')
+  const data = modelToProjectData(await readGlxModel(glx.file(course)))
+  expect(data.deck.pages[0].title).toBe('我的首页')
+  expect(data.files['index.html']).toBe('<main>展板</main>')
+}, 15000)
+
+it.each(['unknown', 'lost-receipt', 'saved'] as const)('retryOfRunId reconciles the original export (%s) without reissuing it', async mode => {
+  const plan = call('deliver', { to, offline: 'ready.html' })
+  const f = await fixture([...(mode === 'saved' ? [[call('patch', { to: 'b.md', changes: [{ old: 'b', text: 'c' }] })]] : []), [plan], [plan]])
+  await writeFile(f.file(), page)
+  const original = DocumentDeliveryService.prototype.export
+  const send = vi.spyOn(DocumentDeliveryService.prototype, 'export').mockImplementation(async function (this: DocumentDeliveryService, request) {
+    if (mode === 'unknown') throw new Error('中断')
+    const receipt = await original.call(this, request)
+    if (mode === 'lost-receipt') throw new Error('写盘回执丢失')
+    return receipt
+  })
+  onTestFinished(() => send.mockRestore())
+  const first = await f.run()
+  expect(first.status).toBe('partial')
+  const previous = first.tools.find(t => t.call.name === 'document.export')!
+  expect(previous.call.input).toMatchObject({ requestDigest: expect.any(String), destination: f.file('ready.html') })
+  await f.restart()
+  const retry = await f.run({ retryOfRunId: first.runId })
+  expect(send).toHaveBeenCalledTimes(1)
+  if (mode === 'unknown') {
+    expect(retry.status).toBe('partial')
+    expect(retry.remainingGoal?.join(' ')).toContain('须先核对原目标，未重放')
+  } else {
+    completed(retry)
+    expect(await readFile(f.file('ready.html'), 'utf8')).toContain('原文')
+  }
+})
+
+it('requires explicit approval before submitting an existing local reference to image edits', async () => {
+  const f = await fixture([[produce()], [call('image', { to: 'edited.png', references: ['mine.png'], prompt: '变蓝' })], '未提交'])
+  await writeFile(f.file('mine.png'), createCanvas(12, 12).toBuffer('image/png'))
+  const runId = await f.submit()
+  const approval = await vi.waitFor(async () => {
+    const { events } = await f.service.events.readPage({ conversationId: f.conversationId, after: 0, limit: 80 })
+    const card = events.find(e => e.data.status === 'approval')
+    expect(card?.data.approval?.documents).toEqual([f.file('mine.png')])
+    return card!
+  })
+  expect(approval.data.approval?.summary).toContain('在线改图')
+  expect(f.images).toHaveLength(0)
+  await f.service.operate({ type: 'approve', runId, callId: approval.itemId, decision: 'deny' })
+  expect((await f.service.engine.wait(runId)).status).toBe('partial')
+  expect(f.images).toHaveLength(0)
+})
 
 it('1 rejects a main whole write and seals the accepted batch before a sibling patch, then replies without tools', async () => {
   const model = vi.spyOn(ChatGPTResponsesProvider.prototype, 'stream')
@@ -463,9 +547,90 @@ describe('execution audit with live documents and deterministic provider events'
       }
       return { read, human, disk: () => readFile(file(name), 'utf8') }
     }
-    return { host, timeline, nodes, graph, requests, file, turn, manuscript, run, store,
+    return { host, timeline, nodes, graph, requests, file, turn, manuscript, run, store, engine,
       onRequest(fn: typeof received) { received = fn } }
   }
+
+  it('prompts before a scoped workspace-mode edit to an open document outside the root', async () => {
+    const f = await fixture([call('text.replace', { content: '新字' })], '未改')
+    const outside = await f.manuscript('../outside.md')
+    const { documentId, epoch, revision } = await outside.read()
+    const target = { kind: 'markdown-range' as const, from: 0, to: 5 }
+    const pending = f.run({ permission: 'workspace', documents: [{ documentId, epoch, revision, writable: [target] }],
+      contentOutput: { kind: 'content', documentId, target } })
+    const card = await vi.waitFor(() => {
+      const item = f.timeline.find(t => t.data.status === 'approval')
+      expect(item?.data.approval).toMatchObject({ reason: 'outside-workspace', documents: ['outside.md'] })
+      return item!
+    })
+    await f.engine.decide({ runId: card.runId, callId: card.itemId, decision: 'deny' })
+    await pending
+    expect((await outside.read()).model.source).toBe('title A\nfooter A')
+  })
+
+  it.each(['patch', 'produce'])('keeps an authorized %s edit in the draft without a disk save', async mode => {
+    const draft = mode === 'produce'
+    const f = await fixture(...(draft ? [[call('produce', { action: 'edit', to, save: false })]] : []),
+      [call('patch', { to, changes: [{ old: 'title A', text: 'title B' }], ...(draft && { done: true }) })], '完成')
+    const doc = await f.manuscript()
+    await doc.human('title A\nfooter manual')
+    const run = await f.run()
+    completed(run)
+    expect(run.tools.some(t => t.call.name === 'document.save')).toBe(false)
+    expect(await doc.read()).toMatchObject({ dirty: true, model: { source: 'title B\nfooter manual' } })
+    expect(await doc.disk()).toBe('title A\nfooter A')
+  })
+
+  it('reconciles an unknown save on resume without sending a second save', async () => {
+    const f = await fixture([call('deliver', { to })], [call('deliver', { to })])
+    const doc = await f.manuscript()
+    await doc.human('title B')
+    const save = vi.spyOn(f.host.delivery, 'save').mockRejectedValue(new Error('保存中断'))
+    const first = await f.run()
+    expect(first.status).toBe('partial')
+    const second = await f.engine.resume(first.runId, first.input)
+    const resumed = await f.engine.wait(second.runId)
+    expect(resumed.status).toBe('partial')
+    expect(resumed.remainingGoal?.join(' ')).toContain('须先核对原目标，未重放')
+    expect(save).toHaveBeenCalledTimes(1)
+    expect((await doc.read()).dirty).toBe(true)
+    expect(await doc.disk()).toBe('title A\nfooter A')
+  })
+
+  it.each(['new.html', 'new.glx'])('creates a draft with no disk file for %s when saving is disabled', async name => {
+    const glx = name.endsWith('.glx')
+    const f = await fixture([call('produce', { action: 'create', to: name, save: false })],
+      [glx ? call('file.patch', { path: 'index.html', oldText: '<!doctype html><meta charset="utf-8">', newText: html })
+        : call('write', { to: name, text: html, done: true })], '只改草稿')
+    completed(await f.run())
+    expect(f.host.documents.registry.list()).toHaveLength(1)
+    const doc = await f.host.documents.internalAPI.read(f.host.documents.registry.list()[0].documentId)
+    expect(doc).toMatchObject({ dirty: true, binding: { kind: 'untitled' } })
+    expect(glx ? modelToProjectData(doc.model).files['index.html'] : doc.model.source).toBe(html)
+    await expect(readFile(f.file(name))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('saves only a committed companion and skips the untouched human draft', async () => {
+    const f = await fixture([call('produce', { action: 'edit', to: page })],
+      [call('patch', { to, changes: [{ old: 'title A', text: 'title B' }], done: true })])
+    const doc = await f.manuscript(page, html), companion = await f.manuscript()
+    await doc.human(html + '<!-- manual -->')
+    const run = await f.graph.run(f.turn)
+    expect(run.delivery?.targets).toMatchObject([{ related: true, status: 'delivered' }, { status: 'skipped' }])
+    expect((await doc.read()).dirty).toBe(true)
+    expect(await doc.disk()).toBe(html)
+    expect(await companion.disk()).toContain('title B')
+  })
+
+  it.each([true, false])('reports unresolved b.md independently of successful a.md (produce=%s)', async author => {
+    const f = await fixture(...(author ? [[call('produce', { action: 'create', to: 'a.md' })]] : []),
+      [call('patch', { to: 'b.md', changes: [{ old: 'X', text: 'Y' }] })],
+      [call(author ? 'write' : 'patch', { to: 'a.md', text: 'A' })], '已完成')
+    const run = await f.run()
+    expect(run.status).toBe('partial')
+    expect(run.remainingGoal?.join(' ')).toContain('b.md')
+    expect(await readFile(f.file('a.md'), 'utf8')).toBe('A')
+  })
 
   it('2-A keeps the actual read plus author edits across a patch, rewrite and truncated human diff', async () => {
     const f = await fixture(), doc = await f.manuscript()
@@ -473,6 +638,7 @@ describe('execution audit with live documents and deterministic provider events'
     const tools = new HostNodeTools(f.host, f.turn.runId, 'author', to, session)
     const act = (name: string, input: object) => tools.tools.find(t => t.name === name)!.execute(randomUUID(), input)
     await act('read', {})
+    tools.commitReadBaselines()
     await doc.human('title A\nfooter B')
     await act('patch', { to, changes: [{ old: 'title A', text: 'title C' }] })
     expect(session.files[to].text).toBe('title C\nfooter A')
@@ -483,6 +649,7 @@ describe('execution audit with live documents and deterministic provider events'
     expect(diff).toContain('省略')
     expect(session.files[to].text).toBe('title D\nfooter A')
     await act('read', {})
+    tools.commitReadBaselines()
     expect(session.files[to].text).toBe('title D\nfooter B')
   })
 

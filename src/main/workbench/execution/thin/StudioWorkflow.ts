@@ -1,15 +1,17 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { savedFilePath } from '../../../../core/tools/modelToolResult'
 import { computeRunSchema } from '../../../../core/tools/ordinaryJobs'
 import { sameWorkspacePath } from '../../../../shared/workspaceIdentity'
-import { workflowArtifactSource } from '../workflowArtifacts'
+import { workflowArtifactSource, workflowDependencySources } from '../workflowArtifacts'
 import { planSourceEdit, applySourceEdits } from '../../../../core/tools/sourceEdit'
 import { compileWorkflowPlan, plannedWorkflowProduct, validateWorkflowProduct, workflowPlanSchema,
   workflowTextProduct } from '../../../../core/tools/WorkflowIntent'
 import { pageSource } from '../../../../shared/html/htmlReplyCandidates'
 import { recordedPermissionMode } from '../../../../shared/workbench/executionPermission'
 import type { WorkflowDefinition, WorkflowNode } from '../../../../shared/workbench/workflow'
+import type { ExecutionRunRecord } from '../../../../shared/workbench/execution'
 import type { ToolResult } from '../../../../shared/workbench/tools'
 import { LangGraphWorkflowHost } from '../LangGraphWorkflowHost'
 import { createWorkflow, resolveWorkflowInput } from '../workflowGraph'
@@ -17,6 +19,7 @@ import { isolatedWorkflowHandoff, settleWorkflowTool, workflowOutputValue, workf
 import { libraryInputSchema, libraryTool, resolveLibraryWorkflow, resolvePinnedStudioPlan, studioDeliveryReport,
   type Discovery } from '../studioExecution'
 import { prepareWorkflowMaterials, selectedWorkflowItems } from '../workspaceWorkflowMaterials'
+import { resolveJobArtifactSource } from '../../../../core/tools/HostArtifactTools'
 import { errorMessage, isObject } from '../executors/types'
 import { projectPath } from './HostDeliveryCoordinator'
 import { HostNodeTools, result, tool } from './HostNodeTools'
@@ -108,7 +111,6 @@ async function officeCandidate(node: Worker, file: string, brief: unknown, graph
 // A worker edits its own candidate. Only the declared save node can publish it.
 async function produce(node: Worker, brief: unknown, graph: ThinExecutionGraph, host: ThinHost,
   runId: string, signal: AbortSignal) {
-  if (node.executor) throw new Error('显式 ACP 工作者须使用原生 ACP 执行器')
   const delegation = isObject(node.delegation) ? node.delegation : undefined
   const outputs = Array.isArray(delegation?.outputs) ? delegation.outputs.map(String) : []
   const file = node.product?.file ?? outputs[0]
@@ -151,11 +153,65 @@ async function produce(node: Worker, brief: unknown, graph: ThinExecutionGraph, 
   return { kind: 'read' as const, data: { text: reply, candidates } }
 }
 
+function delegateCall(node: Worker, resolve: (id: string) => unknown) {
+  const delegation = isObject(node.delegation) ? node.delegation : {}
+  const inputs = (node.needs ?? []).flatMap(id => workflowDependencySources(resolve(id)))
+  const sources = [...new Set([...inputs, ...(Array.isArray(delegation.sources) ? delegation.sources : [])])]
+  return { name: node.executor ? 'delegate.acp' : 'delegate.agent', input: {
+    ...delegation, goal: node.task, sources,
+    ...(node.shared && { sharedBrief: node.shared }), ...(node.executor && { executor: node.executor }),
+    ...(node.skills && { skills: node.skills }), ...(node.capabilityProfile && { capabilityProfile: node.capabilityProfile }),
+    ...(!delegation.delivery && !delegation.outputs && (node.product ? { outputs: [node.product.file] } : { delivery: 'text' })),
+  } }
+}
+
+async function waitWorker(options: ThinExecutionEngineOptions, log: TurnJournal, id: string, launch: ToolResult, signal: AbortSignal) {
+  const { runId, workflow } = log.record, state = workflow!.nodes[id]
+  const data = launch.kind === 'read' && isObject(launch.data) ? launch.data : undefined
+  if (typeof data?.job !== 'string') return
+  state.jobId = data.job
+  await log.save()
+  for (;;) {
+    signal.throwIfAborted()
+    const wait = await log.call(randomUUID(), 'file.read', { source: 'jobs', job: state.jobId, waitMs: 30000 }, true)
+    const result = await options.gateway.execute(runId, wait.callId, wait.call)
+    await log.returned(wait, result)
+    signal.throwIfAborted()
+    const view = result.kind === 'read' && isObject(result.data) ? result.data : undefined
+    if (view?.terminal === false) continue
+    state.resultCallId = wait.callId
+    if (isObject(view?.snapshot) && typeof view.snapshot.childRunId === 'string') state.childRunId = view.snapshot.childRunId
+    return wait
+  }
+}
+
+/** A continuation can observe the original job, never dispatch it a second time. */
+export async function reconcileStudioWorkflow(options: ThinExecutionEngineOptions, log: TurnJournal,
+  signal: AbortSignal, sources: Map<string, ExecutionRunRecord>) {
+  const { record } = log, workflow = record.workflow!
+  for (const id of workflowUnfinished(workflow)) {
+    const node = workflow.nodes[id]
+    if (!node.jobId) continue
+    signal.throwIfAborted()
+    const query = await log.call(randomUUID(), 'file.read', { source: 'jobs', job: node.jobId }, true)
+    const result = await options.gateway.execute(record.runId, query.callId, query.call)
+    await log.returned(query, result)
+    if (result.kind !== 'read' || !isObject(result.data) || result.data.terminal !== true) continue
+    node.resultCallId = query.callId
+    node.resultRunId = record.runId
+    settleWorkflowTool(node, query, Date.now())
+  }
+  finishWorkflow(log, sources)
+}
+
 export async function runStudioWorkflow(options: ThinExecutionEngineOptions, graph: ThinExecutionGraph,
   host: ThinHost, log: TurnJournal, turn: ThinRun, signal: AbortSignal) {
   const { record } = log, { runId } = record
   const definition = await definitionFor(options, graph, log, turn, signal)
   const workflow = record.workflow = createWorkflow(definition)
+  // Native child runs own their checkpoint thread. Don't inherit the parent LangGraph node's config.
+  const outsideGraph = AsyncLocalStorage.snapshot()
+  const mixed = definition.nodes.some(node => node.kind === 'worker' && node.executor)
   const threadId = 'studio:' + runId
   workflow.runtime = { kind: 'langgraph', ownerRunId: runId, threadId }
   workflow.reviewedInput = { runId, steeringCount: record.steering?.length ?? 0 }
@@ -175,17 +231,37 @@ export async function runStudioWorkflow(options: ThinExecutionEngineOptions, gra
       const id = randomUUID()
       Object.assign(state, { status: 'running', startedAt: Date.now(), runId, callId: id })
       await log.enter(node.kind === 'worker' ? 'author' : 'host_deliver')
-      const call = node.kind === 'tool' ? node.call : { name: 'workflow.worker', input: { id: node.id } }
+      // A mixed graph freezes upstream files in the same job store used by the external workers.
+      const delegated = node.kind === 'worker' && (node.executor || mixed && isObject(node.delegation) && node.delegation.outputs)
+      const call = node.kind === 'tool' ? node.call : delegated && node.kind === 'worker'
+        ? delegateCall(node, resolveOutput) : { name: 'workflow.worker', input: { id: node.id } }
       const task = await log.call(id, call.name, call.input, true)
       const invoke = async () => {
         task.call = { name: call.name, input: resolveWorkflowInput(call.input, resolveOutput) }
         await log.save()
+        if (product && isObject(task.call.input) && typeof task.call.input.source === 'string'
+          && resolveJobArtifactSource(task.call.input.source)?.kind === 'delegation')
+          return options.gateway.executeWorkflowArtifactSave(runId, task.callId, task.call, product)
+        if (task.call.name === 'file.write' && isObject(task.call.input) && task.call.input.mode === 'create'
+          && !task.call.input.project && task.call.input.source !== 'project') {
+          const access = options.gateway.runFileAccess(runId)!
+          const context = { ...access, runId, workspaceRoot: host.workspaceRoot, boundPaths: Object.values(access.boundPaths ?? {}),
+            signal: local, assertActive: () => local.throwIfAborted() }
+          const scope = await host.documents.agentFiles.preflightMutation(context, 'file.write', task.call.input)
+          for (const file of scope.paths) await host.authorize(file, 'write', runId)
+          const { data } = await host.documents.agentFiles.execute(context, 'file.write', task.call.input, options.gateway.operationIdentity(runId, id))
+          return { kind: 'read' as const, data }
+        }
         return options.gateway.execute(runId, task.callId, task.call)
       }
       let receipt: ToolResult
       try {
         local.throwIfAborted()
-        if (node.kind === 'worker') {
+        if (delegated) {
+          await host.authorize(host.workspaceRoot, 'write', runId)
+          options.gateway.authorizeOperationPaths(runId, id, [host.workspaceRoot])
+          receipt = await outsideGraph(invoke)
+        } else if (node.kind === 'worker') {
           const brief = isolatedWorkflowHandoff(record, node, sources)
           receipt = await produce(node, brief, graph, host, runId, local)
         } else if (product) {
@@ -210,14 +286,20 @@ export async function runStudioWorkflow(options: ThinExecutionEngineOptions, gra
         receipt = { kind: 'error', code: 'workflow-node-failed', message: errorMessage(error) }
       }
       await log.returned(task, receipt)
-      settleWorkflowTool(state, task, Date.now())
+      const final = delegated ? await waitWorker(options, log, node.id, receipt, local) : undefined
+      settleWorkflowTool(state, final ?? task, Date.now())
       await log.save()
     },
   })
+  finishWorkflow(log, sources, outcome.status === 'completed' ? undefined : outcome.reason ?? '工作流未完成')
+}
+
+function finishWorkflow(log: TurnJournal, sources: Map<string, ExecutionRunRecord>, reason?: string) {
+  const { record } = log, workflow = record.workflow!
   const unfinished = workflowUnfinished(workflow)
-  if (outcome.status !== 'completed' || unfinished.length) {
+  if (reason || unfinished.length) {
     workflow.status = 'paused'
-    record.remainingGoal = unfinished.map(id => workflow.nodes[id].error ?? outcome.reason ?? id)
+    record.remainingGoal = unfinished.length ? unfinished.map(id => workflow.nodes[id].error ?? reason ?? id) : [reason!]
     record.status = 'partial'
     return
   }

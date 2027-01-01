@@ -334,6 +334,8 @@ export class DocumentToolGateway implements ToolGateway {
     return input
   }
 
+  get hasHostServices() { return this.hostServicesConfigured }
+
   /** Main finishes service wiring once, before any task has started. */
   configureHostServices(services: HostToolServices): void {
     if (this.hostServicesConfigured || this.runs.size || this.startingRuns.size) throw new Error('宿主服务只能在首个任务前配置一次')

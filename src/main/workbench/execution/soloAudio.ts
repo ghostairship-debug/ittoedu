@@ -208,13 +208,12 @@ function audioEdits(html: string, entry: string, recordings: readonly SoloAudio[
     if (!ref || changed && !changed(ref.start, ref.end) && !a['data-recorded-duration']) continue
     let extra = 'data-video-track' in a ? '' : ' data-video-track="' + file.kind + '"'
     const duration = a['data-duration'], recorded = a['data-recorded-duration']
-    if (file.duration) {
-      const automatic = duration === undefined || !!recorded && duration === recorded
+    if (file.duration && (duration === undefined || !!recorded && duration === recorded)) {
       for (const name of ['data-duration', 'data-recorded-duration']) {
         const span = attribute(name)
         const text = String(file.duration)
         if (!(name in a)) extra += ' ' + name + '="' + text + '"'
-        else if (automatic && span && a[name] !== text) edits.push({ from: span.start, to: span.end, text })
+        else if (span && a[name] !== text) edits.push({ from: span.start, to: span.end, text })
       }
     }
     if (extra) {

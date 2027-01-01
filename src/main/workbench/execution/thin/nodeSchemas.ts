@@ -5,9 +5,10 @@ import { filmQuery } from '../filmRead'
 const name = z.string().min(1)
 const destinations = { to: name, offline: name.optional(), playback: name.optional(), mp4: name.optional(),
   video: videoOptionsSchema.partial().optional() }
-export const produceModeGuide = '代码动画、有声动画、动态漫画、定格或序列帧、视频作品选 animation，即使只保存 HTML 不导出 MP4。普通静态或轻量互动单页选 html，多文件工程选 project。'
+export const produceModeGuide = '代码动画、有声动画、动态漫画、定格或序列帧、视频作品选 animation，即使只保存 HTML 不导出 MP4。普通静态或轻量互动单页选 html，多文件工程选 project，原生 Office 选 office，果铃工程选 glx。'
 const produce = z.strictObject({ ...destinations, action: z.enum(['create', 'edit']),
-  mode: z.enum(['html', 'project', 'animation']).optional().describe(produceModeGuide),
+  mode: z.enum(['html', 'project', 'animation', 'office', 'glx']).optional().describe(produceModeGuide),
+  save: z.boolean().optional().describe('默认 true 保存本次修改的原稿。用户明确要求先别保存或仅改草稿时设为 false。'),
   observe: z.boolean().optional().describe('仅在用户明确要求视觉核查、查看渲染画面或视觉返修时设为 true，日常创作与常规修改省略。'),
   needReply: z.boolean().optional(), instruction: name.optional() })
 const deliver = z.strictObject({ ...destinations, save: z.boolean().optional() })

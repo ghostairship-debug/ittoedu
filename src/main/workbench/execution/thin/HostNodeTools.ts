@@ -16,7 +16,7 @@ import type { ModelJsonObject } from '../../../../shared/workbench/modelProvider
 import { localSoundCues, localSoundNotation } from '../../../../shared/workbench/localSoundCues'
 import { nodeSchemas, produceModeGuide } from './nodeSchemas'
 import { mediaFileInput } from '../../admittedMediaResource'
-import type { MediaGenerateInput } from '../../media/MediaCapabilityService'
+import { MediaSubmissionError, type MediaGenerateInput } from '../../media/MediaCapabilityService'
 import { errorMessage, type BrainToolExecutor } from '../executors/types'
 import { scopedArtifactParent, type SoundWriteReceipt } from '../HostArtifactDeliveryService'
 import { readFilmAudio } from '../filmRead'
@@ -24,7 +24,7 @@ import { completeSoloAudio, type SoloAudio } from '../soloAudio'
 import { authorFile, type AuthorSession } from './AuthorSessionStore'
 import { imageContent, imageUrl } from './GuolingStreamBridge'
 import { authorizedFile, projectPath, readSource, validateDeliveryPaths } from './HostDeliveryCoordinator'
-import type { Handoff, Produce, SourceCommit, ThinHost } from './types'
+import type { Handoff, NativeAuthor, Produce, SourceCommit, ThinHost } from './types'
 
 export type { GuolingToolProjection, BrainToolExecutor }
 
@@ -36,9 +36,9 @@ export const AUTHOR_SYSTEM_PROMPT = `${authorBrief}
 纯代码动画必须按宿主统一时钟绘制：import { film } from 'guoling/film'; film(duration, (t, progress) => { ... })
 音轨使用 audio[src][data-at]，宿主补入本轮录音实长和类别。按实测秒数同步对白、口型和动作。绝不自写播放控件，宿主提供画面点播、暂停和底部自动隐藏时间轴。`
 
-export const MAIN_SYSTEM_PROMPT = `可直接回答、轻读或局改。创作和较大修改交给 produce，明确指定 mode。${produceModeGuide}
+export const MAIN_SYSTEM_PROMPT = `可直接回答、轻读或局改。patch 修改已有稿只进可撤销草稿，用户要求保存时再用 deliver。创作和较大修改交给 produce，明确指定 mode。${produceModeGuide}
 用户明确要按当前稿直接导出或交付、不改原稿时直接调用 deliver，不要先反复 read。无需保存原稿时传 save:false。交接即结束，不要在同批追加操作。只有用户还需要额外答复时才设 needReply。`
-const selectionBrief = '仅处理本次授权目标，保留人工修改。根据工具回执区分已改草稿、已保存和未应用。'
+const selectionBrief = '仅处理本次授权目标，选区已有 content 可直接用，保留人工修改。根据工具回执区分已改草稿、已保存和未应用。'
 
 const { main_session: { read: mainRead, patch: mainPatch, produce, deliver },
   author: { read, write, patch, observe, speak, sound, image } } = nodeSchemas
@@ -110,18 +110,22 @@ export class HostNodeTools {
   readonly brain: BrainToolExecutor
   readonly commits = new Map<string, SourceCommit>()
   readonly conflicts = new Map<string, string>()
+  hasUnknownEffect = false
+  private readonly pendingFiles = new Map<string, AuthorSession['files'][string]>()
   private readonly files: AuthorSession['files']
+  private readonly draftOnly: boolean
 
   constructor(private readonly host: ThinHost, private readonly runId: string,
     private readonly node: 'main_session' | 'author', private readonly target?: string,
-    session?: AuthorSession, options: Pick<Produce, 'mode' | 'mp4' | 'observe'> & { allowOpenAgent?: boolean } = {},
-    private readonly recordings: SoloAudio[] = []) {
+    session?: AuthorSession, options: Pick<Produce, 'mode' | 'mp4' | 'observe' | 'save'> & { allowOpenAgent?: boolean; native?: NativeAuthor } = {},
+    private readonly recordings: SoloAudio[] = [], private readonly generatedImages = new Set<string>()) {
     this.files = session?.files ?? {}
+    this.draftOnly = node === 'author' && options.save === false
     const simple = options.mode === 'html' && !options.mp4
-    this.systemPrompt = node === 'main_session' ? (host.selectionOnly ? selectionBrief : MAIN_SYSTEM_PROMPT) : (simple ? authorBrief : AUTHOR_SYSTEM_PROMPT)
-      + (options.observe === true ? '\nobserve ' + observeGuide : '')
-    this.tools = node === 'author' ? this.authorTools(simple, options.observe === true)
-      : [...(host.selectionOnly ? [] : this.mainTools(!!options.allowOpenAgent)), ...host.mainTools ?? []]
+    this.systemPrompt = options.native?.systemPrompt ?? (node === 'main_session' ? (host.selectionOnly ? selectionBrief : MAIN_SYSTEM_PROMPT) : (simple ? authorBrief : AUTHOR_SYSTEM_PROMPT)
+      + (options.observe === true ? '\nobserve ' + observeGuide : ''))
+    this.tools = options.native?.tools ?? (node === 'author' ? this.authorTools(simple, options.observe === true)
+      : [...(host.selectionOnly ? [] : this.mainTools(!!options.allowOpenAgent)), ...host.mainTools ?? []])
     this.projection = projectNodeTools(this.tools.map(({ name, description, parameters }) =>
       ({ name, description, inputSchema: parameters as ModelJsonObject })), node === 'author' ? 'author' : 'main-session')
     // App-server may dispatch concurrent RPCs. Serialize its mutations just as Pi does.
@@ -138,13 +142,18 @@ export class HostNodeTools {
           const response = await pending
           return { text: response.content.filter(c => c.type === 'text').map(c => c.text).join('\n'),
             images: response.content.filter(c => c.type === 'image').map(c => ({ imageUrl: imageUrl(c) })),
-            isError: response.isError }
+            isError: response.isError, details: response.details }
         } catch (e) {
           signal.throwIfAborted()
           return { text: errorMessage(e), isError: true }
         }
       },
     }
+  }
+
+  commitReadBaselines() {
+    for (const [name, file] of this.pendingFiles) this.files[name] = file
+    this.pendingFiles.clear()
   }
 
   private mainTools(allowOpenAgent: boolean) {
@@ -187,13 +196,16 @@ export class HostNodeTools {
             try { clips.push(await this.audio(to, { ...options, engine: options.engine ?? engine, prompt: text, kind: 'speech', format: 'wav' }, signal)) }
             catch (e) {
               signal.throwIfAborted()
-              return { ...result({ clips, failed: to, error: errorMessage(e) }), isError: true }
+              return this.audioFailure(e, to, clips)
             }
           }
           return result(clips)
         }),
       tool('sound', '本机生成 WAV，给文件路径 to。' + JSON.stringify(localSoundCues) + '\n' + localSoundNotation.sfx + '\n' + localSoundNotation.music,
-        sound, async ({ to, ...input }, s) => result(await this.audio(to, input, s))),
+        sound, async ({ to, ...input }, s) => {
+          try { return result(await this.audio(to, input, s)) }
+          catch (error) { s.throwIfAborted(); return this.audioFailure(error, to) }
+        }),
       picture,
     ]
   }
@@ -209,7 +221,8 @@ export class HostNodeTools {
 
   private async current(name = this.target, signal?: AbortSignal) {
     if (!name) throw new Error('请提供 from 文件路径')
-    const doc = await readSource(this.host, this.runId, name, signal)
+    const file = projectPath(this.host.workspaceRoot, name)
+    const doc = await readSource(this.host, this.runId, file, signal, this.commits.get(file))
     if (!doc) throw new Error('未找到文件 ' + name)
     return doc
   }
@@ -259,23 +272,26 @@ export class HostNodeTools {
     if (p.audio) return result(readFilmAudio(source, { audio: p.audio, tracks: p.tracks }))
     const main = this.node === 'main_session'
     if (main && !p.find && p.start === undefined && p.end === undefined) return result(facts)
+    // A fragment can invalidate a baseline, but cannot establish a whole-file one.
+    const expose = (start: number, end: number) => {
+      const changed = (base?: { text: string }) => base && base.text.slice(start, end) !== source.slice(start, end)
+      if (changed(this.pendingFiles.get(file))) this.pendingFiles.delete(file)
+      if (changed(this.files[file])) delete this.files[file]
+    }
     if (p.find) {
       const matches = []
       let at = source.indexOf(p.find, p.start)
       while (at >= 0 && at < (p.end ?? source.length) && matches.length < (main ? 4 : 30)) {
-        matches.push({ at, text: source.slice(Math.max(0, at - 80), at + p.find.length + 80) })
+        const start = Math.max(0, at - 80), end = at + p.find.length + 80
+        expose(start, end)
+        matches.push({ at, text: source.slice(start, end) })
         at = source.indexOf(p.find, at + p.find.length)
       }
       return result({ ...facts, matches })
     }
     const start = p.start ?? 0, end = Math.min(p.end ?? source.length, main ? start + 1600 : source.length)
-    if (!start && end >= source.length) {
-      this.files[file] = authorFile(source, doc.revision)
-    } else if (this.files[file] && this.files[file].text.slice(start, end) !== source.slice(start, end)) {
-      // Partial read exposed an unseen edit; drop stale full-file baseline so later
-      // patches never disambiguate against an outdated line offset.
-      delete this.files[file]
-    }
+    if (!start && end >= source.length) this.pendingFiles.set(file, authorFile(source, doc.revision))
+    else expose(start, end)
     return result({ ...facts, start, text: source.slice(start, end) })
   }
 
@@ -291,7 +307,7 @@ export class HostNodeTools {
     const name = this.relative(to)
     const { file } = await authorizedFile(this.host, this.runId, name, 'write')
     const docs = this.host.documents
-    const doc = await readSource(this.host, this.runId, file, signal)
+    const doc = await readSource(this.host, this.runId, file, signal, this.commits.get(file))
     const previous = this.files[name]?.text
     let next = text ?? ''
     let acknowledged: string | undefined
@@ -303,13 +319,18 @@ export class HostNodeTools {
       if (changes) throw new Error('未找到待改文件 ' + name)
       next = this.completeAudio(name, next)
       const active = () => signal.throwIfAborted()
-      const dir = await scopedArtifactParent(this.host.workspaceRoot, path.dirname(file), active)
-      const parent = await docs.files.registerRoot(dir)
-      active()
-      const created = await docs.files.createFile({ workspaceId: parent.workspaceId, targetDirectoryId: parent.rootEntryId,
-        name: path.basename(file), operationId, format: 'file', bytes: Buffer.from(next), exclusive: true }, active)
-      if (created.status !== 'success') throw new Error('创建失败 ' + JSON.stringify(created.items))
-      committed = await docs.open(file)
+      if (this.draftOnly) {
+        const kind = /\.html?$/i.test(name) ? 'html' : fileCapabilities(name).sourceKind === 'markdown' ? 'markdown' : 'text'
+        committed = await docs.createSourceDraft(kind, next, { assets: {}, components: {} }, this.runId, operationId, active)
+      } else {
+        const dir = await scopedArtifactParent(this.host.workspaceRoot, path.dirname(file), active)
+        const parent = await docs.files.registerRoot(dir)
+        active()
+        const created = await docs.files.createFile({ workspaceId: parent.workspaceId, targetDirectoryId: parent.rootEntryId,
+          name: path.basename(file), operationId, format: 'file', bytes: Buffer.from(next), exclusive: true }, active)
+        if (created.status !== 'success') throw new Error('创建失败 ' + JSON.stringify(created.items))
+        committed = await docs.open(file)
+      }
       acknowledged = next
     } else {
       const source = doc.model.source
@@ -358,10 +379,11 @@ export class HostNodeTools {
     const checks = syntaxErrors.length || missingAssets.length ? { syntaxErrors, missingAssets } : undefined
     const done = 'done' in input && input.done === true && !syntaxErrors.length
     const response = { ...result({ file: name, revision, dirty, operationId, notice, checks }),
-      details: { done, ...(syntaxErrors.length && { syntaxError: true }) } }
+      details: { done, modified, ...(syntaxErrors.length && { syntaxError: true }) } }
+    this.pendingFiles.delete(name)
     if (!modified) return response
     const savedVersion = !dirty && committed.binding.kind === 'file' ? committed.binding.version ?? undefined : undefined
-    const commit = { path: file, documentId, revision, savedVersion, operationId }
+    const commit = { path: file, documentId, revision, savedVersion, operationId, untitled: committed.binding.kind === 'untitled' }
     this.commits.set(file, commit)
     if (acknowledged !== undefined) this.files[name] = authorFile(acknowledged, revision)
     else delete this.files[name]
@@ -396,14 +418,24 @@ export class HostNodeTools {
     return receipt
   }
 
+  private audioFailure(error: unknown, failed: string, clips: unknown[] = []) {
+    const unknown = error instanceof MediaSubmissionError && error.outcome === 'unknown'
+    this.hasUnknownEffect ||= unknown
+    const message = errorMessage(error) + (unknown ? '，媒体请求结果未知，请先核对原请求，未重发' : '')
+    const receipt = { kind: 'error', code: unknown ? 'tool-outcome-unknown' : 'tool-error', message, data: { clips, failed } }
+    return { ...result({ clips, failed, error: message, code: receipt.code }), isError: true, details: { receipt } }
+  }
+
   private async audio(to: string, input: MediaGenerateInput, signal: AbortSignal) {
     const { media } = this.host
     if (!media || !/\.wav$/i.test(to)) throw new Error('需要已配置的声音通道及 WAV 目标')
     const file = await this.newAsset(to, signal)
+    if (this.hasUnknownEffect) throw new MediaSubmissionError('unknown', '上次提交仍待核对')
     const started = await media.start(this.runId, input, { signal })
+    if (started.status === 'unknown') throw new MediaSubmissionError('unknown', started.reason)
     if (started.status !== 'started') throw new Error(started.status + ' ' + started.reason)
     const { job } = started, resource = job.resources?.[0]
-    if (job.status !== 'ready' || !resource) throw new Error(job.jobId + ' ' + job.status + '，请查询原请求')
+    if (job.status !== 'ready' || !resource) throw new MediaSubmissionError('unknown', job.jobId + ' ' + job.status + '，请查询原请求')
     const { bytes } = await media.readResource(this.runId, resource.resourceId)
     const written = await this.publish(file, 'media', resource.resourceId, bytes, signal, {
       relativePath: this.relative(file), soundKind: input.kind === 'video' ? undefined : input.kind, role: input.role,
@@ -423,11 +455,16 @@ export class HostNodeTools {
     const file = await this.newAsset(p.to, signal)
     const format = /\.png$/i.test(file) ? 'png' : /\.webp$/i.test(file) ? 'webp' : /\.jpe?g$/i.test(file) ? 'jpeg' : undefined
     if (!format) throw new Error('图片目标须为 PNG、JPEG 或 WebP')
-    const references = await Promise.all((p.references ?? []).map(async name => {
+    const references = []
+    for (const name of p.references ?? []) {
       const { file } = await authorizedFile(this.host, this.runId, name, 'read')
+      if (!this.generatedImages.has(file)) {
+        if (this.host.authorizeImageReference) await this.host.authorizeImageReference(file)
+        else await this.host.authorize(file, 'write', this.runId)
+      }
       const { bytes, version } = await this.host.documents.readCurrentMediaMaterial(file, undefined, () => signal.throwIfAborted())
-      return { ...mediaFileInput({ name: path.basename(file), bytes }), referenceId: version }
-    }))
+      references.push({ ...mediaFileInput({ name: path.basename(file), bytes }), referenceId: version })
+    }
     signal.throwIfAborted()
     const jobId = randomUUID()
     const response = await channel.provider.generate({ runId: this.runId, jobId,
@@ -438,6 +475,7 @@ export class HostNodeTools {
     if (response.status === 'failed') throw new Error(jobId + ' ' + response.failure.message)
     const { bytes, mimeType } = response.images[0]
     const written = await this.publish(file, 'image', jobId, bytes, signal)
+    this.generatedImages.add(written.path)
     return result({ path: this.relative(written.path), jobId }, [{ type: 'image', mimeType, data: Buffer.from(bytes).toString('base64') }])
   }
 }

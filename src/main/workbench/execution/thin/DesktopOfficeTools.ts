@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { sameWorkspacePath } from '../../../../shared/workspaceIdentity'
 import { z } from 'zod'
 import { agentFileSchemas, fileReadDescription, type AgentFileContext } from '../../../../core/tools/AgentFileTools'
 import { isOfficeContentTool, officeCardMutationSchema, officeContentSchemas, projectOfficePath } from '../../../../core/tools/OfficeContentTools'
@@ -18,7 +19,7 @@ import type { ThinExecutionEngineOptions } from './ThinExecutionEngine'
 import type { TurnJournal } from './TurnJournal'
 
 async function authorizeOfficeWrite({ documents, gateway }: ThinExecutionEngineOptions, log: TurnJournal,
-  desktop: DesktopInput, context: AgentFileContext, tool: ExecutionToolRecord) {
+  desktop: DesktopInput, context: AgentFileContext, tool: ExecutionToolRecord, destination?: string) {
   const { runId, input, tools } = log.record
   const { call, callId } = tool
   const { name } = call
@@ -30,6 +31,7 @@ async function authorizeOfficeWrite({ documents, gateway }: ThinExecutionEngineO
     prepareOfficeCardEdit(card, tool, tools.slice(0, tools.indexOf(tool)))
   }
   const scope = project ? { paths: [], outside: false } : await documents.agentFiles.preflightOffice(context, name, call.input)
+  if (destination && !sameWorkspacePath(scope.paths[0], destination)) throw new ToolError('office-selection', '只能修改受托的 Office 原件')
   if (card && !project) validateOfficeCardPath(card, scope.paths[0]!)
   tool.effectPaths = scope.paths
   const unknown = tools.filter(t => isOfficeContentTool(t.call.name) && t.result?.kind === 'error'
@@ -37,7 +39,7 @@ async function authorizeOfficeWrite({ documents, gateway }: ThinExecutionEngineO
   if (conflictsWithUnresolvedEffects(unknown, ['office'], undefined, scope.paths))
     throw new ToolError('unresolved-prior-tool', '此原件上次写入结果未知，未重复写入。')
   await log.save()
-  await desktop.authorize(scope.paths[0] ?? card?.path ?? '工程原件', { name, outside: scope.outside,
+  await desktop.authorize(scope.paths[0] ?? card?.project?.documentId ?? card?.path ?? '工程原件', { name,
     preview: card && name === 'office.edit' ? officeCardProposal(card, call) : undefined })
   if (scope.outside) gateway.authorizeOperationPaths(runId, callId, scope.paths)
 }
@@ -45,7 +47,8 @@ async function authorizeOfficeWrite({ documents, gateway }: ThinExecutionEngineO
 /** Card tools and delegated discovery share the gateway's catalog. A reference
  * alone grants only the file reader, never discovery or an Office writer. */
 export async function installOfficeTools(options: ThinExecutionEngineOptions,
-  log: TurnJournal, desktop: DesktopInput, signal: AbortSignal) {
+  log: TurnJournal, desktop: DesktopInput, signal: AbortSignal, author?: { destination: string; tools: DesktopInput['tools']; draftOnly: boolean }) {
+  const mounted = author?.tools ?? desktop.tools
   const { gateway, documents } = options
   const { input, runId, delegatedBy, tools: journal } = log.record
   const card = input.fileContext?.officeCard
@@ -61,8 +64,8 @@ export async function installOfficeTools(options: ThinExecutionEngineOptions,
   const office = new Map<string, ModelToolDefinition>()
 
   function mount({ name, description, inputSchema }: ModelToolDefinition) {
-    if (desktop.tools.some(tool => tool.name === name)) return
-    desktop.tools.push({ name, label: name, description, parameters: inputSchema, executionMode: 'sequential',
+    if (mounted.some(tool => tool.name === name)) return
+    mounted.push({ name, label: name, description, parameters: inputSchema, executionMode: 'sequential',
       async execute(id) {
         const tool = journal.findLast(t => t.providerCallId === id && t.state === 'executing')!
         let receipt: ToolResult, pictures: ModelJsonObject[] = []
@@ -129,17 +132,20 @@ export async function installOfficeTools(options: ThinExecutionEngineOptions,
       await desktop.authorize('Python', { name, native: !!native, preview: JSON.stringify(native?.preview ?? call.input) })
       native?.approve()
     }
-    await authorizeOfficeWrite(options, log, desktop, context, tool)
+    await authorizeOfficeWrite(options, log, desktop, context, tool, author?.destination)
     signal.throwIfAborted()
     return gateway.execute(runId, callId, call)
   }
 
   if (access.workspaceRoot) mount({ name: 'file.read', description: fileReadDescription,
     inputSchema: z.toJSONSchema(agentFileSchemas['file.read']) as ModelJsonObject })
-  if (!card && (!delegatedBy || desktop.selectionOnly)) return
-  mount(loadToolsDefinition)
-  mount(contextReadTool)
-  const names = card ? ['office.inspect', 'office.edit', 'office.deepEdit', ...card.project ? [] : ['office.acceptCandidate']]
+  if (!author) {
+    if (!card && (!delegatedBy || desktop.selectionOnly)) return
+    mount(loadToolsDefinition)
+    mount(contextReadTool)
+  }
+  const names = author ? [...author.draftOnly ? [] : ['office.create'], 'office.inspect', 'office.edit', 'office.deepEdit']
+    : card ? ['office.inspect', 'office.edit', 'office.deepEdit', ...card.project ? [] : ['office.acceptCandidate']]
     : Object.keys(officeContentSchemas)
   const format = card && path.extname(card.path).slice(1).toLowerCase()
   await gateway.loadToolFamilies(runId, [], names, signal)
@@ -148,6 +154,6 @@ export async function installOfficeTools(options: ThinExecutionEngineOptions,
     const inputSchema = officeCardMutationSchema(name, format, card?.selection) ?? schema as ModelJsonObject
     const definition = { name, description, inputSchema }
     office.set(name, definition)
-    if (card) mount(definition)
+    if (card || author) mount(definition)
   }
 }

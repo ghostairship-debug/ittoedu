@@ -58,7 +58,7 @@ async function fixture() {
       expect(JSON.stringify(request.messages)).not.toContain('PARENT_PRIVATE_HISTORY')
       const text = String(message.content), brief = JSON.parse(text.slice(text.indexOf(marker) + marker.length))
       expect(brief.goal).toBe('NATIVE_SOURCE')
-      if (nativeRequests.length === 1) yield response(request, [{ name: 'file.write', input: { path: 'native.txt', mode: 'create', content: 'NATIVE_ORIGINAL_BYTES' } }])
+      if (nativeRequests.length === 1) yield response(request, [{ name: 'patch', input: { to: 'native.txt', text: 'NATIVE_ORIGINAL_BYTES' } }])
       else yield response(request)
     } catch (error) { errors.push(error); throw error }
   } }
@@ -138,7 +138,7 @@ it('mixes native work, independent Codex/OpenCode ACP workers and a mechanical j
   expect(ended.workflow?.status).toBe('completed')
   expect(ended.tools.filter(tool => tool.call.name === 'delegate.agent')).toHaveLength(1)
   expect(ended.tools.filter(tool => tool.call.name === 'delegate.acp')).toHaveLength(2)
-  expect(h.nativeRequests).toHaveLength(2); expect(h.parentRequests).toHaveLength(1)
+  expect(h.nativeRequests).toHaveLength(2); expect(h.parentRequests).toHaveLength(0)
   const native = await h.delegation.status(ended.runId, ended.workflow!.nodes.native.jobId!)
   expect(native).toMatchObject({ executionKind: 'native', status: 'ready' })
   expect(native.childRunId).toBeTruthy()

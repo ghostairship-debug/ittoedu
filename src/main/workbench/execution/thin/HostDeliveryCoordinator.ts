@@ -50,6 +50,7 @@ export async function readSource(host: ThinHost, runId: string, name: string, si
   if (sourceFileKind(file) === 'glx-v2') throw new Error('不能按源文改写 GLX')
   const docs = host.documents
   signal?.throwIfAborted()
+  if (commit?.untitled) return docs.internalAPI.read(commit.documentId)
   const opened = await docs.readOpenedSource(file, { refresh: true, assertActive: () => signal?.throwIfAborted() })
   if (opened) return opened
   if (commit && !commit.savedVersion) {
@@ -81,6 +82,26 @@ function failedOperation(kind: TargetKind, destination: string, error: unknown, 
 export class HostDeliveryCoordinator {
   constructor(private readonly host: ThinHost) {}
 
+  async recover(kind: TargetKind, destination: string, doc: DocumentSnapshot): Promise<TargetReceipt | undefined> {
+    const prior = this.host.priorDeliveries?.find(op => op.kind === kind &&
+      (sameWorkspacePath(op.destination, destination) || sameWorkspacePath(op.fact?.path, destination)))
+    if (!prior) return
+    const { operationId, runId, requestDigest, revision } = prior
+    const original = { operationId, reusedFrom: runId, revision }
+    const fact = prior.fact ?? (requestDigest && await this.host.delivery.lookup?.({ runId, operationId, requestDigest }).catch(() => null))
+    if (!fact || fact.status === 'generated')
+      return { ...failure(kind, destination, 'tool-outcome-unknown 上次操作结果未知，须先核对原目标，未重放'), ...original, unknown: true }
+    const saved = fact.status === 'saved' && !fact.dirty && fact.savedRevision === fact.currentRevision
+    const written = fact.status === 'written' && fact.exportedRevision === fact.currentRevision
+    const stale = fact.documentId === doc.documentId && fact.epoch === doc.epoch
+      ? fact.currentRevision !== doc.revision : doc.dirty
+    const issues = fact.status === 'saved' ? [...fact.syntaxErrors ?? [], ...fact.missing ?? []]
+      : fact.status === 'written' ? fact.playbackMissing : undefined
+    const error = stale ? '当前稿与原交付版本不同，未重放' : issues?.length ? issues.join('\n')
+      : (kind === 'source' ? saved : written) ? undefined : fact.reason ?? '上次交付未完成，未重放'
+    return { ...original, destination: fact.path ?? destination, kind, fact, status: error ? 'failed' : 'delivered', error }
+  }
+
   async deliver(runId: string, plan: DeliveryPlan, options: DeliveryOptions = {}): Promise<DeliveryResult> {
     const { workspaceRoot: root, delivery } = this.host
     validateDeliveryPaths(plan, root)
@@ -95,25 +116,30 @@ export class HostDeliveryCoordinator {
       if (target.operationId || target.status === 'failed') await this.host.onDelivery?.(target)
     }
     const prior = (kind: TargetKind) => previous?.targets.find(t => !t.related && t.kind === kind)
-    const requested = (kind: TargetKind, dest?: string) => kind === 'source' ? plan.save !== false : !!dest
+    const binding = (file: string) => commits.find(c => sameWorkspacePath(c.path, file))
+    const saveEntry = plan.save !== false && (plan.action === 'deliver' || !!binding(source))
+    const requested = (kind: TargetKind, dest?: string) => kind === 'source' ? saveEntry : !!dest
     const finish = (): DeliveryResult => {
       const missing = goals.filter(([kind, dest]) => requested(kind, dest) &&
         !targets.some(t => !t.related && t.kind === kind && t.status === 'delivered')).map(([kind]) => kind)
-      return { status: missing.length ? 'partial' : 'completed', targets, missing }
+      return { status: missing.length || targets.some(t => t.status === 'failed') ? 'partial' : 'completed', targets, missing }
     }
     const blocked = async (reason: string, code?: TargetReceipt['failureCode']) => {
       for (const [kind, dest] of goals) {
         if (!requested(kind, dest) || targets.some(t => t.kind === kind)) continue
         await record(failure(kind, projectPath(root, dest!), reason, code))
       }
+      if (!targets.length) await record(failure('source', source, reason, code))
       return finish()
     }
     signal?.throwIfAborted()
     if (conflicts.length) return blocked(conflicts.join('\n'), 'write-conflict')
-    const binding = (file: string) => commits.find(c => sameWorkspacePath(c.path, file))
     let entry: DocumentSnapshot | undefined
     try {
-      entry = await readSource(this.host, runId, source, signal, binding(source))
+      if (sourceFileKind(source) === 'glx-v2') {
+        const { file } = await authorizedFile(this.host, runId, source, 'read')
+        entry = await this.host.documents.open(file)
+      } else entry = await readSource(this.host, runId, source, signal, binding(source))
     } catch (e) {
       signal?.throwIfAborted()
       return blocked(errorMessage(e))
@@ -142,15 +168,19 @@ export class HostDeliveryCoordinator {
     }
     const save = async (file: string, doc: DocumentSnapshot): Promise<TargetReceipt> => {
       signal?.throwIfAborted()
+      const prior = await this.recover('source', file, doc)
+      if (prior) return prior
       const receipt: TargetReceipt = { kind: 'source', destination: file, revision: doc.revision, status: 'delivered' }
       if (doc.dirty || doc.binding.kind !== 'file') {
         if (!binding(file)) await this.host.authorize(file, 'write', runId)
         signal?.throwIfAborted()
         const request = { runId, documentId: doc.documentId, epoch: doc.epoch, baseRevision: doc.revision, destination: file }
-        const operationId = randomUUID()
+        const operationId = randomUUID(), requestDigest = documentDigest(request)
         receipt.operationId = operationId
+        await this.host.onDeliveryStart?.({ runId, operationId, requestDigest, destination: file, kind: 'source', revision: doc.revision })
         try {
-          receipt.fact = await delivery.save({ ...request, operationId, requestDigest: documentDigest(request) })
+          signal?.throwIfAborted()
+          receipt.fact = await delivery.save({ ...request, operationId, requestDigest })
         } catch (error) {
           return failedOperation('source', file, error, operationId)
         }
@@ -181,6 +211,10 @@ export class HostDeliveryCoordinator {
         const files = commits.filter(c => !sameWorkspacePath(c.path, source)).map(c => c.path)
         for (const file of [...files, source]) {
           const related = file !== source
+          if (!related && !saveEntry) {
+            targets.push({ kind: 'source', destination: source, revision, status: 'skipped' })
+            continue
+          }
           let target: TargetReceipt
           try {
             const doc = related ? await readSource(this.host, runId, file, signal, binding(file)) : snapshot
@@ -206,7 +240,9 @@ export class HostDeliveryCoordinator {
           await record(failure(kind, destination, '另存原稿与导出目标重名'))
           continue
         }
-        const operationId = randomUUID()
+        const prior = await this.recover(kind, destination, snapshot)
+        if (prior) { await record(prior); continue }
+        let operationId: string | undefined
         let target: TargetReceipt
         try {
           if (kind !== 'html-offline' && video?.duration === undefined) {
@@ -221,7 +257,11 @@ export class HostDeliveryCoordinator {
             ...(kind !== 'html-offline' && { options: video }) }
           await this.host.authorize(destination, 'write', runId)
           signal?.throwIfAborted()
-          const result = await delivery.export({ ...request, operationId, requestDigest: documentDigest(request) })
+          const requestDigest = documentDigest(request)
+          operationId = randomUUID()
+          await this.host.onDeliveryStart?.({ runId, operationId, requestDigest, destination, kind, revision })
+          signal?.throwIfAborted()
+          const result = await delivery.export({ ...request, operationId, requestDigest })
           const conflict = result.status === 'written' && (result.exportedRevision !== revision || result.currentRevision !== revision)
           const silent = kind !== 'html-offline' && (video?.audio ?? result.video?.audio) === true && result.hasAudio === false
           const failureCode = conflict ? 'write-conflict' : result.playbackMissing?.length ? 'missing-resource'
@@ -232,7 +272,9 @@ export class HostDeliveryCoordinator {
           target = { kind, destination: result.path ?? destination, operationId, revision, fact: result,
             status: error ? 'failed' : 'delivered', error, failureCode }
         } catch (error) {
-          target = failedOperation(kind, destination, error, operationId)
+          signal?.throwIfAborted()
+          target = operationId ? failedOperation(kind, destination, error, operationId)
+            : failure(kind, destination, errorMessage(error), (error as { code?: string }).code === 'missing-duration' ? 'missing-duration' : undefined)
         }
         await record(target)
       }

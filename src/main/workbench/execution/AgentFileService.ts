@@ -260,8 +260,15 @@ export class AgentFileService implements AgentFilePort {
     return (await observedEntry(this.capturedOfficeDrafts.get(runId), filename))?.session
       ?? officeDraftSession((await observedEntry(this.officeBindings.get(runId), filename))?.latest.fileVersion)
   }
-  private async bindOfficeForRun(runId: string, service: OfficeFileService, filename: string): Promise<FileArtifactBinding> {
-    const binding = await service.bindWorking(filename), captured = await this.capturedOfficeSession(runId, filename)
+  async openOfficeDraftForRun(runId: string, filename: string) {
+    const binding = await this.bindOfficeForRun(runId, await this.officeService(), filename, true)
+    const targets = this.capturedOfficeDrafts.get(runId) ?? new Map<string, CapturedOfficeTarget>()
+    const key = fileEntryKey(binding.path)
+    targets.set(key, { session: officeDraftSession(binding.fileVersion), references: targets.get(key)?.references ?? [] })
+    this.capturedOfficeDrafts.set(runId, targets)
+  }
+  private async bindOfficeForRun(runId: string, service: OfficeFileService, filename: string, open = false): Promise<FileArtifactBinding> {
+    const binding = await service.bindWorking(filename, open), captured = await this.capturedOfficeSession(runId, filename)
     if (captured && officeDraftSession(binding.fileVersion) !== captured)
       throw new Error('本次任务引用的 Office 草稿已关闭或重新打开，请从当前标签重新发起。')
     return binding

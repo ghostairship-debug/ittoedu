@@ -15,16 +15,14 @@ it.each(['undo', 'resume-read', 'resume', 'manual', 'reopen', 'flush', 'shell'])
   const name = '展板.glx', saved = '<main>已交展板</main>', draft = '<main>待定标题</main><footer>教师未发布批注</footer>'
   const blank = '<!doctype html><meta charset="utf-8">'
   const patch = (oldText: string, newText: string) => ({ name: 'file.patch',
-    input: { source: 'project', project: target, path: 'index.html', oldText, newText } })
-  let documentId = '', target = ''
+    input: { source: 'project', path: 'index.html', oldText, newText } })
+  let documentId = ''
   const { host, workspaceRoot, runs, events, provider, materials } = await creationWorkspace(async (turn, request) => {
-    if (turn === 1) return { name: 'file.write', input: { name, kind: 'glx-v2', mode: 'create', content: '' } }
+    if (turn === 1) return { name: 'produce', input: { to: name, action: 'create', mode: 'glx' } }
     if (turn === 2) {
-      const receipt = request.messages.findLast(message => message.role === 'tool')!
-      const data = JSON.parse(String(receipt.content)).data
-      documentId = data.documentId
-      target = data.target
-      if (mode === 'shell') return { name: 'file.save', input: { target } }
+      expect(request.tools?.map(t => t.name)).toContain('project.edit')
+      documentId = host.registry.list()[0]!.documentId
+      if (mode === 'shell') return { name: 'file.save', input: {} }
       return patch(blank, saved)
     }
     if (mode === 'shell') return turn === 3 ? patch(blank, saved) : '已生成。'
@@ -37,17 +35,16 @@ it.each(['undo', 'resume-read', 'resume', 'manual', 'reopen', 'flush', 'shell'])
     }
     if (turn === 3 && mode === 'manual') {
       await host.internalAPI.save(documentId)
-      return { name: 'file.read', input: { source: 'project', project: target, path: 'index.html' } }
+      return { name: 'file.read', input: { source: 'project', path: 'index.html' } }
     }
-    if (turn === 3) return { name: 'file.save', input: { target } }
+    if (turn === 3) return { name: 'file.save', input: {} }
     if (turn === 4) {
       if (mode !== 'undo') throw new Error('模型在保存后中断')
       await undo()
     }
-    if (turn === 5) return { name: 'file.read', input: { path: name, detail: 'object' } }
+    if (turn === 5) return { name: 'produce', input: { to: name, action: 'edit', save: false } }
     if (turn === 6 && mode !== 'resume-read') {
-      const receipt = request.messages.findLast(message => message.role === 'tool')!
-      target = JSON.parse(String(receipt.content)).data.target
+      expect(request.tools?.map(t => t.name)).not.toContain('file.save')
       return patch('待定标题', '试排标题')
     }
     return '已收到保存回执。'
@@ -66,6 +63,7 @@ it.each(['undo', 'resume-read', 'resume', 'manual', 'reopen', 'flush', 'shell'])
   const start = await engine.start({ conversationId: 'course', taskId: 'new', documents: [], workspaceRoot,
     permission: 'workspace', selection, instruction: '新建并保存展板，后续试排标题只改草稿。' })
   const first = await engine.wait(start.runId)
+  expect(first.failure, JSON.stringify(first.tools.map(t => [t.call.name, t.result?.kind === 'error' && t.result]))).toBeUndefined()
   if (mode === 'flush') {
     expect(first.tools.find(t => t.call.name === 'task.delivery')?.result).toMatchObject({ kind: 'error', code: 'save-version-changed' })
     expect(first.status).toBe('partial')

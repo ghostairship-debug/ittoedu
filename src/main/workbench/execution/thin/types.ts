@@ -27,6 +27,7 @@ export interface ModelChannel {
 }
 export type NodeName = 'main_session' | 'author' | 'host_deliver' | 'final_reply' | 'open_agent'
 export interface DeliveryPlan {
+  action?: 'create' | 'edit' | 'deliver'
   to: string
   offline?: string
   playback?: string
@@ -36,14 +37,23 @@ export interface DeliveryPlan {
 }
 export type Produce = DeliveryPlan & {
   action: 'create' | 'edit'
-  mode?: 'html' | 'project' | 'animation'
+  mode?: 'html' | 'project' | 'animation' | 'office' | 'glx'
   observe?: boolean
   instruction?: string
   needReply?: boolean
 }
 export type Handoff = Produce | (DeliveryPlan & { action: 'deliver' }) | { action: 'open_task'; instruction: string }
 export type TargetKind = 'source' | 'html-offline' | 'playback-html' | 'mp4'
+export interface DeliveryOperation {
+  runId: string
+  operationId: string
+  requestDigest: string
+  destination: string
+  kind: TargetKind
+  revision: number
+}
 export interface TargetReceipt {
+  reusedFrom?: string
   kind: TargetKind
   destination: string
   status: 'delivered' | 'failed' | 'skipped'
@@ -64,20 +74,30 @@ export interface SourceCommit {
   path: string
   documentId: string
   revision: number
+  untitled?: boolean
   savedVersion?: string
   operationId?: string
 }
+export interface NativeAuthor {
+  tools: NonNullable<ThinHost['mainTools']>
+  systemPrompt: string
+  finish(): Promise<TargetReceipt>
+}
 export interface ThinHost {
+  nativeAuthor?(plan: Produce, kind: 'glx' | 'office'): Promise<NativeAuthor>
   /** Frozen, authorized project directory. The desktop owner retains per-file approvals. */
   workspaceRoot: string
   documents: DocumentHostService
-  delivery: Pick<DocumentDeliveryServicePort, 'save' | 'export'>
+  delivery: Pick<DocumentDeliveryServicePort, 'save' | 'export'> & Partial<Pick<DocumentDeliveryServicePort, 'lookup'>>
   authorize(path: string, access: 'read' | 'write', runId: string): Promise<void>
+  authorizeImageReference?(file: string): Promise<void>
   samplePageFrames?: import('../hostObserveService').FrameSampler
   mainTools?: import('@earendil-works/pi-agent-core').AgentTool<object, unknown>[]
   missingToolError?(name: string): Extract<ToolResult, { kind: 'error' }> | undefined
   selectionOnly?: boolean
   onCommit?(commit: SourceCommit): Promise<void>
+  priorDeliveries?: (DeliveryOperation & { fact?: TargetReceipt['fact'] })[]
+  onDeliveryStart?(operation: DeliveryOperation): Promise<void>
   onDelivery?(target: TargetReceipt): Promise<void>
   imageFor?(operation: 'generate' | 'edit'): ThinHost['image']
   media?: Pick<MediaCapabilityService, 'start' | 'readResource'> & Partial<Pick<MediaCapabilityService, 'authorSpeechEngine'>>
