@@ -992,3 +992,35 @@ it('preserves a real save when followed by a case-variant unchanged patch on Win
   expect(run.status).toBe('completed')
   expect(await fs.readFile(file, 'utf8')).toBe('<main>NEW</main>')
 })
+
+it('rejects a stale partial-read quote after human reorders objects onto another item', async () => {
+  for (const [before, after] of [
+    ['a: 红花\nb: 绿叶', 'b: 红花\na: 荷花'],
+    ['{a:"红花",b:"绿叶"}', '{b:"红花",a:"荷花"}'],
+  ]) {
+    const f = await fixture()
+    const file = path.join(f.host.workspaceRoot, 'items.txt')
+    await fs.writeFile(file, before)
+    const doc = await f.host.documents.open(file)
+    const tools = new HostNodeTools(f.host, 'run-order', 'author', 'items.txt', { messages: [], files: {} })
+    const exec = (name: string, args: object) => tools.tools.find(t => t.name === name)!.execute(randomUUID(), args, new AbortController().signal)
+    await exec('read', { from: 'items.txt', start: 0, end: before.indexOf('绿叶') })
+    tools.commitReadBaselines()
+    await f.host.documents.internalAPI.dispatch({ documentId: doc.documentId, epoch: doc.epoch, actor: 'human',
+      operationId: randomUUID(), baseRevision: doc.revision, mutation: { type: 'command', command: { type: 'markdown.replace', source: after } } })
+    await exec('read', { from: 'items.txt', start: after.indexOf('荷花'), end: after.length })
+    tools.commitReadBaselines()
+    await expect(exec('patch', { to: 'items.txt', changes: [{ old: '红花', text: '玫瑰' }] })).rejects.toThrow(/重叠或存在歧义/)
+    expect((await f.host.documents.internalAPI.read(doc.documentId)).model.source).toBe(after)
+  }
+})
+
+it('marks empty-handed create as partial even when the entry file already exists', async () => {
+  const f = await fixture(script('未执行写入'))
+  await fs.writeFile(path.join(f.host.workspaceRoot, to), '<main>OLD</main>')
+  const run = await f.graph().run(start({ direct: { action: 'create', to, offline: 'out.html' } }))
+  expect(run).toMatchObject({ status: 'partial', delivery: undefined, reply: '未执行写入',
+    unresolved: [expect.stringContaining('未创建目标入口或成品')] })
+  expect(await fs.readFile(path.join(f.host.workspaceRoot, to), 'utf8')).toBe('<main>OLD</main>')
+  expect(await fs.access(path.join(f.host.workspaceRoot, 'out.html')).then(() => true, () => false)).toBe(false)
+})

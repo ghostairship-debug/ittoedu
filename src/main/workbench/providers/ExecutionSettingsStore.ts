@@ -23,7 +23,6 @@ import { normalizeModelOutputParameters } from '../../../shared/workbench/modelO
 import { readModelReasoningEffort, resolveModelReasoning, withoutManagedModelReasoning } from '../../../shared/workbench/modelReasoning'
 import { ModelKnowledgeService } from './ModelKnowledgeService'
 import { serializeModelPayload } from './ModelProviderRouter'
-import { hasChatGPTLogin } from '../speechSelection'
 
 const identity = z.string().trim().min(1)
 const capability = z.enum(['supported', 'unsupported', 'unknown'])
@@ -266,8 +265,7 @@ export class ExecutionSettingsStore {
       const chat = await preview(conversation)
       const withImages = chat && needsVisionRole(chat.connection.capabilities.vision) && vision ? await preview(vision) : chat
       const audioInput = { conversation: !!chat && supportsWavInput(chat), withImages: !!withImages && supportsWavInput(withImages) }
-      const codexSound = preference !== false && (hasChatGPTLogin({ connections, secureStorageAvailable })
-        || await this.options.codexLoggedIn?.() === true)
+      const codexSound = preference !== false && await this.options.codexLoggedIn?.() === true
       return { connections, codexSound, ...(audioInput.conversation || audioInput.withImages ? { audioInput } : {}),
         profile: { ...structuredClone(state.profile), nativeConcurrencyLimit: state.profile.nativeConcurrencyLimit ?? DEFAULT_NATIVE_CONCURRENCY_LIMIT, search: (structuredClone(state.profile.search) ?? defaultSearchSettings()) as import('../../../shared/workbench/searchSettings').SearchSettings }, bodyStreamingObservations: structuredClone(state.bodyStreamingObservations),
         capabilityRecords: structuredClone(state.capabilityRecords), modelFavorites: structuredClone(state.modelFavorites), secureStorageAvailable }

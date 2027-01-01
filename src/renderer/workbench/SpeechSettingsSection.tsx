@@ -36,7 +36,7 @@ function CodexSoundSettings({ settings, api, onSaved, disabled }: SpeechSettings
     <h3>默认配音</h3>
     <label><input type="checkbox" checked={!!settings.codexSound} disabled={busy || disabled}
       onChange={event => void change(event.target.checked)} /> 新任务默认使用 Codex Sound 配音</label>
-    <small>登录 ChatGPT 或本机 Codex 后默认启用 OpenAI Sound。配音通过本机 Codex 联网发送台词，使用订阅额度，需要本机 Codex 已登录。关闭后默认使用本机配音。</small>
+    <small>本机 Codex 已用 ChatGPT 账号登录时默认启用 OpenAI Sound。配音通过本机 Codex 联网发送台词，使用订阅额度。关闭后默认使用本机配音。</small>
     <DismissibleError message={error} onDismiss={() => setError('')} />
   </section>
 }

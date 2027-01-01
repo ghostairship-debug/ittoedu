@@ -547,13 +547,17 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
       if (!record) throw new Error('原交付记录不可读，未重放')
       for (const tool of record.tools.slice().reverse()) {
         const { name, input } = tool.call
-        if (['speak', 'sound', 'image'].includes(name) && !tool.notInvokedReason &&
-          tool.result?.kind === 'error' && tool.result.code === 'tool-outcome-unknown') {
-          const data = tool.result.data
-          const failed = isObject(data) && typeof data.failed === 'string' ? data.failed
-            : isObject(input) ? input.to : undefined
-          if (typeof failed === 'string' && record.input.workspaceRoot)
-            priorUnknownMedia.add(mediaKey(record.input.workspaceRoot, name, failed))
+        if (['speak', 'sound', 'image'].includes(name) && !tool.notInvokedReason) {
+          const unknown = tool.state === 'executing' || tool.observationFailure?.outcome === 'unknown'
+            || tool.result?.kind === 'error' && tool.result.code === 'tool-outcome-unknown'
+          if (unknown && record.input.workspaceRoot) {
+            const data = tool.result?.kind === 'error' ? tool.result.data : undefined
+            const targets = isObject(data) && typeof data.failed === 'string' ? [data.failed]
+              : name === 'speak' && isObject(input) && Array.isArray(input.lines)
+                ? input.lines.map(item => isObject(item) && typeof item.to === 'string' ? item.to : '').filter(Boolean)
+              : isObject(input) && typeof input.to === 'string' ? [input.to] : []
+            for (const target of targets) priorUnknownMedia.add(mediaKey(record.input.workspaceRoot, name, target))
+          }
           continue
         }
         const gatewaySave = (name === 'file.save' || name === 'task.delivery') && !!tool.hostExpectedDocument

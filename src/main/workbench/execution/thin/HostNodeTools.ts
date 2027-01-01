@@ -237,7 +237,11 @@ export class HostNodeTools {
     ]
     const picture = tool('image', '生成图片，或用 references 中的工程内图片改图。返回文件和图像。', image, async (p, s) => {
       try { return await this.image(p, s) }
-      catch (error) { s.throwIfAborted(); return this.mediaFailure('image', error, p.to) }
+      catch (error) {
+        if (error instanceof MediaSubmissionError && error.outcome === 'unknown') return this.mediaFailure('image', error, p.to)
+        s.throwIfAborted()
+        return this.mediaFailure('image', error, p.to)
+      }
     })
     if (simple) return [...editing, picture]
     const engine = this.host.media?.authorSpeechEngine?.(this.runId)
@@ -253,6 +257,7 @@ export class HostNodeTools {
           for (const { to, text, ...options } of lines) {
             try { clips.push(await this.audio(to, { ...options, engine: options.engine ?? engine, prompt: text, kind: 'speech', format: 'wav' }, signal)) }
             catch (e) {
+              if (e instanceof MediaSubmissionError && e.outcome === 'unknown') return this.mediaFailure('speak', e, to, clips)
               signal.throwIfAborted()
               return this.mediaFailure('speak', e, to, clips)
             }
@@ -262,7 +267,11 @@ export class HostNodeTools {
       tool('sound', '本机生成 WAV，给文件路径 to。' + JSON.stringify(localSoundCues) + '\n' + localSoundNotation.sfx + '\n' + localSoundNotation.music,
         sound, async ({ to, ...input }, s) => {
           try { return result(await this.audio(to, input, s)) }
-          catch (error) { s.throwIfAborted(); return this.mediaFailure('sound', error, to) }
+          catch (error) {
+            if (error instanceof MediaSubmissionError && error.outcome === 'unknown') return this.mediaFailure('sound', error, to)
+            s.throwIfAborted()
+            return this.mediaFailure('sound', error, to)
+          }
         }),
       picture,
     ]
@@ -518,7 +527,12 @@ export class HostNodeTools {
     const { media } = this.host
     if (!media || !/\.wav$/i.test(to)) throw new Error('需要已配置的声音通道及 WAV 目标')
     const file = await this.newAsset(input.kind === 'speech' ? 'speak' : 'sound', to, signal)
-    const started = await media.start(this.runId, input, { signal })
+    let started
+    try { started = await media.start(this.runId, input, { signal }) }
+    catch (error) {
+      if (signal.aborted && !(error instanceof MediaSubmissionError)) throw new MediaSubmissionError('unknown', errorMessage(error))
+      throw error
+    }
     if (started.status === 'unknown') throw new MediaSubmissionError('unknown', started.reason)
     if (started.status !== 'started') throw new Error(started.status + ' ' + started.reason)
     const { job } = started, resource = job.resources?.[0]
@@ -554,11 +568,17 @@ export class HostNodeTools {
     }
     signal.throwIfAborted()
     const jobId = randomUUID()
-    const response = await channel.provider.generate({ runId: this.runId, jobId,
-      documentId: this.commits.values().next().value?.documentId ?? this.runId,
-      selection: channel.selection, operation: references.length ? 'edit' : 'generate', prompt: p.prompt,
-      referenceIds: references.map(r => r.referenceId),
-      output: { format, size: p.size, quality: p.quality, background: p.background } }, references, { signal })
+    let response
+    try {
+      response = await channel.provider.generate({ runId: this.runId, jobId,
+        documentId: this.commits.values().next().value?.documentId ?? this.runId,
+        selection: channel.selection, operation: references.length ? 'edit' : 'generate', prompt: p.prompt,
+        referenceIds: references.map(r => r.referenceId),
+        output: { format, size: p.size, quality: p.quality, background: p.background } }, references, { signal })
+    } catch (error) {
+      if (signal.aborted && !(error instanceof MediaSubmissionError)) throw new MediaSubmissionError('unknown', errorMessage(error))
+      throw error
+    }
     if (response.status === 'failed') {
       const reason = jobId + ' ' + response.failure.message
       if (response.failure.outcome === 'unknown') throw new MediaSubmissionError('unknown', reason)

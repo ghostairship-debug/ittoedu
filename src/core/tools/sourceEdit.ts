@@ -33,8 +33,17 @@ export function observedPatch(file: ObservedBaseline | undefined, doc: DocumentS
       if (before === undefined || before.slice(fragment.from, fragment.from + fragment.text.length) !== fragment.text) throw conflict()
       try {
         const literal = matchTextPatch(fragment.text, oldText, newText)
-        const mapped = mapMarkdownRange(before, source, { kind: 'markdown-range',
-          from: fragment.from + literal.from, to: fragment.from + literal.to })
+        const from = fragment.from + literal.from, to = fragment.from + literal.to
+        const mapped = mapMarkdownRange(before, source, { kind: 'markdown-range', from, to })
+        if (before !== source) {
+          if (before.includes('\n') && !oldText.includes('\n')) {
+            const line = (s: string, a: number, b: number) => s.slice(s.lastIndexOf('\n', a - 1) + 1, (s.indexOf('\n', b) + 1 || s.length + 1) - 1)
+            if (line(before, from, to) !== line(source, mapped.from, mapped.to)) throw conflict()
+          } else {
+            const span = mapMarkdownRange(before, source, { kind: 'markdown-range', from: fragment.from, to: fragment.from + fragment.text.length })
+            if (source.slice(span.from, span.to) !== fragment.text) throw conflict()
+          }
+        }
         if (range && (range.from !== mapped.from || range.to !== mapped.to)) throw conflict()
         range = { from: mapped.from, to: mapped.to }
       } catch { throw conflict() }

@@ -2,15 +2,10 @@ import type { ExecutionSettingsView } from '../../shared/workbench/executionSett
 import type { SpeechSelectionSnapshot } from '../../shared/workbench/speechSettings'
 import type { MediaConnectionCapability } from './media/MediaCapabilityService'
 
-export function hasChatGPTLogin(view: Pick<ExecutionSettingsView, 'connections' | 'secureStorageAvailable'>) {
-  return view.secureStorageAvailable && view.connections.some(({ connection, hasCredential, revoked }) =>
-    hasCredential && !revoked && connection.protocol === 'chatgpt-responses' && connection.auth.kind === 'oauth')
-}
-
 /** Freeze the Sound default independently of the optional API key route. */
 export function freezeSpeechSelection(view: ExecutionSettingsView): SpeechSelectionSnapshot {
   const local: SpeechSelectionSnapshot = {}
-  if (view.codexSound ?? hasChatGPTLogin(view)) local.codexSound = true
+  if (view.codexSound) local.codexSound = true
   if (view.profile.localSpeech) local.local = structuredClone(view.profile.localSpeech)
   const selected = view.profile.speech
   if (!selected) return { ...local, unavailableReason: '未配置语音 API；本机语音可独立使用。' }

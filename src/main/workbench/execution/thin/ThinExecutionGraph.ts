@@ -12,7 +12,7 @@ import type { SoloAudio } from '../soloAudio'
 import { errorMessage, isObject } from '../executors/types'
 import { humanChanges, type AuthorSession } from './AuthorSessionStore'
 import { createGuolingStreamFn, imageContent, piModel, piUsage, providerMessages, providerStopReason } from './GuolingStreamBridge'
-import { authorizedFile, HostDeliveryCoordinator, projectPath, validateDeliveryPaths } from './HostDeliveryCoordinator'
+import { HostDeliveryCoordinator, projectPath, validateDeliveryPaths } from './HostDeliveryCoordinator'
 import { HostNodeTools } from './HostNodeTools'
 import type { DeliveryResult, GuolingAssistant, Handoff, ModelChannel, NodeName, SourceCommit,
   ThinResult, ThinRun, ThinRuntimeOptions } from './types'
@@ -357,11 +357,10 @@ export class ThinExecutionGraph {
           return new Command({ goto: handoff.needReply && !failed ? 'final_reply' : END,
             update: { reply, delivery, unresolved, hasUnknownEffect, pendingSteer: [] } })
         }
-        if (handoff.action === 'create' && !tools.commits.size && !tools.confirmed.size && !state.commits.length
-          && !(await authorizedFile(host, runId, handoff.to, 'read')).exists) {
+        if (handoff.action === 'create' && !tools.commits.size && !tools.confirmed.size && !state.commits.length) {
           const missing = [handoff.to, handoff.offline, handoff.playback, handoff.mp4].filter(Boolean).join('、')
           unresolved.push({ target: handoff.to, unknown: false, message: '未创建目标入口或成品：' + missing })
-          return new Command({ goto: END, update: { reply: '', unresolved, hasUnknownEffect, pendingSteer: [] } })
+          return new Command({ goto: END, update: { reply, unresolved, hasUnknownEffect, pendingSteer: [] } })
         }
         if (!tools.commits.size && (!exporting || !tools.confirmed.size || tools.conflicts.size || unresolved.length || hasUnknownEffect))
           return new Command({ goto: END, update: { reply, unresolved, hasUnknownEffect, pendingSteer: [] } })

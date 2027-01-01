@@ -30,14 +30,17 @@ async function fixture(codexLoggedIn = vi.fn(async () => false)) {
   return { directory, encryption, options, store: new ExecutionSettingsStore(options) }
 }
 
-it('uses a connected ChatGPT account by default and respects an explicit opt-out across restarts', async () => {
-  const f = await fixture()
+it('does not enable OpenAI Sound from workbench ChatGPT OAuth alone when local Codex is signed out, and respects explicit opt-out when signed in', async () => {
+  const loggedIn = vi.fn(async () => false)
+  const f = await fixture(loggedIn)
   const saved = await f.store.saveConnection({ connection: { ...connection, provider: 'openai', protocol: 'chatgpt-responses',
     baseURL: 'https://chatgpt.com/backend-api/codex', accountId: 'pending-login', authKind: 'oauth', billing: { kind: 'subscription' } } })
-  expect(freezeSpeechSelection(await f.store.read()).codexSound).toBeFalsy()
   const target = await f.store.reserveOAuthLogin(saved.connection.id, saved.connection.revision)
   expect(await f.store.compareAndSetOAuthCredential(target.credentialRef, 0, { connectionId: target.connectionId,
     revision: target.revision, accountId: 'fixture', accessToken: 'fixture', refreshToken: 'fixture', expiresAt: Date.now() + 3600000 })).toBe(true)
+  expect((await f.store.read()).codexSound).toBe(false)
+  expect(freezeSpeechSelection(await f.store.read()).codexSound).toBeFalsy()
+  loggedIn.mockResolvedValue(true)
   const view = await f.store.read()
   expect(view.codexSound).toBe(true)
   expect(freezeSpeechSelection(view).codexSound).toBe(true)

@@ -48,12 +48,18 @@ it('两行同值的独立字段不能被当成共享模板', async () => {
   expect(() => applySourceEdits(source, plan)).toThrow('局部手改冲突')
 })
 
-it('仅有序号且行已互换时，即使两处改字不重叠也不能转给另一行', async () => {
+it('仅有序号且行已互换时，即使两处改字不重叠或按钮同名也不能转给另一行', async () => {
   const base = '<main><p>甲 Click</p><p>乙 Click</p></main>'
   const source = writeHtmlTextOverrides(base, [{ selector: 'main > p:nth-child(1)', index: 0, before: '甲 Click', after: '甲 手改' }])
   const plan = await planSourceEdit({ base, source, filename: 'a.html', version: '1', operationId: randomUUID(),
     edit: { oldText: '<p>甲 Click</p><p>乙 Click</p>', newText: '<p>乙 Click</p><p>甲 Click</p>' } })
   expect(() => applySourceEdits(source, plan)).toThrow('局部手改冲突')
+  const sameBtn = '<main><article><i>甲题</i><b>Click</b></article><article><i>乙题</i><b>Click</b></article></main>'
+  const sameBtnSource = writeHtmlTextOverrides(sameBtn, [{ selector: 'main > article:nth-child(1) > b', index: 0, before: 'Click', after: '手改' }])
+  const swapPlan = await planSourceEdit({ base: sameBtn, source: sameBtnSource, filename: 'a.html', version: '1', operationId: randomUUID(),
+    edit: { oldText: '<article><i>甲题</i><b>Click</b></article><article><i>乙题</i><b>Click</b></article>',
+      newText: '<article><i>乙题</i><b>Click</b></article><article><i>甲题</i><b>Click</b></article>' } })
+  expect(() => applySourceEdits(sameBtnSource, swapPlan)).toThrow('局部手改冲突')
 })
 
 it.each([

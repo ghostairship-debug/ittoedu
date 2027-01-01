@@ -31,7 +31,7 @@ it.each([true, false])('shows the effective Sound default (%s) and saves the opp
   render(<SpeechSettingsSection settings={f.state} api={api} onSaved={f.onSaved} />)
   const toggle = screen.getByRole('checkbox', { name: '新任务默认使用 Codex Sound 配音' })
   expect(toggle).toHaveProperty('checked', enabled)
-  expect(screen.getByText(/登录 ChatGPT 或本机 Codex 后默认启用/)).toBeInTheDocument()
+  expect(screen.getByText(/本机 Codex 已用 ChatGPT 账号登录时默认启用/)).toBeInTheDocument()
   fireEvent.click(toggle)
   await waitFor(() => expect(f.onSaved).toHaveBeenCalledWith(expect.objectContaining({ codexSound: !enabled })))
   expect(api.setCodexSoundDefault).toHaveBeenCalledWith(!enabled)

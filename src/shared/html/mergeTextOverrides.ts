@@ -6,7 +6,7 @@ import { parseHtmlSourceWithAdapter } from './htmlSourceParser'
 import { hasHtmlTextOverrides, readHtmlTextOverrides, readHtmlTextRegion, writeHtmlTextOverrides, type HtmlTextOverride } from './liveEdit'
 import { literalListMarkup, literalTextOwner } from './liveLiteral'
 
-type Owner = { tag: string; text: string; selector?: string; shared?: boolean }
+type Owner = { tag: string; text: string; selector?: string; shared?: boolean; context?: string }
 type Row = ReturnType<typeof readHtmlTextOverrides>[number]
 
 function listDocument(source: string) {
@@ -41,7 +41,16 @@ function instanceOwner({ document, lists }: ReturnType<typeof listDocument>, row
   let match: Owner | null = null
   for (const el of peers) {
     const child = el.children.filter(adapter.isTextNode)[row.index]
-    if (!guard || !('up' in guard)) return peers.length === 1 && child ? { tag: el.name, text: child.data } : null
+    if (!guard || !('up' in guard)) {
+      if (peers.length !== 1 || !child) return null
+      const nth = parts.findLastIndex(part => position.test(part))
+      let scope: Dom['element'] = el
+      for (let i = parts.length - 1; nth >= 0 && i > nth; i--) {
+        if (!scope.parent || !adapter.isElementNode(scope.parent)) return null
+        scope = scope.parent
+      }
+      return { tag: el.name, text: child.data, ...(nth >= 0 && { context: labelText(scope) }) }
+    }
     let owner = el
     for (let i = 0; i < guard.up; i++) {
       if (!owner.parent || !adapter.isElementNode(owner.parent)) return null
@@ -128,7 +137,8 @@ export function mergeTextOverrides(before: string, next: string, basis?: string)
       rows.push({ ...row, selector: now.selector, before: now.text })
       continue
     }
-    if (was?.text === row.before && (now === null || now && was.tag !== now.tag)) {
+    if (was?.text === row.before && (now === null || now && was.tag !== now.tag
+      || !row.guard && was.context !== undefined && now?.context !== was.context)) {
       detach(row)
       continue
     }
