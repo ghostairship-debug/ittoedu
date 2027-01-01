@@ -1044,3 +1044,56 @@ it('marks empty-handed create as partial even when the entry file already exists
   expect(await fs.readFile(path.join(f.host.workspaceRoot, to), 'utf8')).toBe('<main>OLD</main>')
   expect(await fs.access(path.join(f.host.workspaceRoot, 'out.html')).then(() => true, () => false)).toBe(false)
 })
+
+it('runs independent image calls and online speak lines concurrently while waiting for referenced images', async () => {
+  const f = await fixture()
+  let activeImages = 0, maxImages = 0
+  let activeSpeak = 0, maxSpeak = 0
+  const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  const tinyWav = Buffer.concat([Buffer.from('RIFF$\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x44\xac\0\0\x88\x58\x01\0\x02\0\x10\0data\x04\0\0\0\0\0\0\0', 'binary')])
+  f.host.image = {
+    selection: {} as never,
+    provider: {
+      generate: async () => {
+        activeImages++; maxImages = Math.max(maxImages, activeImages)
+        await new Promise(r => setTimeout(r, 60))
+        activeImages--
+        return { status: 'completed', images: [{ bytes: new Uint8Array(tinyPng), mimeType: 'image/png' }] }
+      },
+    } as never,
+  }
+  f.host.media = {
+    authorSpeechEngine: () => 'codex',
+    start: async (_runId, input) => {
+      activeSpeak++; maxSpeak = Math.max(maxSpeak, activeSpeak)
+      await new Promise(r => setTimeout(r, 60))
+      activeSpeak--
+      return { status: 'started', kind: 'speech', job: { jobId: randomUUID(), status: 'ready', configuredModel: 'OpenAI Sound',
+        resources: [{ resourceId: input.prompt, source: 'local', mimeType: 'audio/wav', filename: 'a.wav', byteLength: tinyWav.length, durationSeconds: 1.5 }] } }
+    },
+    readResource: async () => ({ bytes: new Uint8Array(tinyWav), mimeType: 'audio/wav', filename: 'a.wav' }),
+  }
+  const tools = new HostNodeTools(f.host, 'run-par', 'author', to)
+  const imgTool = tools.tools.find(t => t.name === 'image')!
+  const speakTool = tools.tools.find(t => t.name === 'speak')!
+  expect(imgTool.executionMode).toBe('parallel')
+  const signal = new AbortController().signal
+  const [r1, r2, r3, rEdit] = await Promise.all([
+    imgTool.execute('c1', { to: 'a.png', prompt: 'a' }, signal),
+    imgTool.execute('c2', { to: 'b.png', prompt: 'b' }, signal),
+    imgTool.execute('c3', { to: 'c.png', prompt: 'c' }, signal),
+    imgTool.execute('c4', { to: 'edit.png', prompt: 'edit a', references: ['a.png'] }, signal),
+  ])
+  expect([r1.isError, r2.isError, r3.isError, rEdit.isError]).toEqual([undefined, undefined, undefined, undefined])
+  expect(maxImages).toBeGreaterThanOrEqual(3)
+
+  const sp = await speakTool.execute('s1', { lines: [
+    { to: 'l1.wav', text: 'one', role: 'a' },
+    { to: 'l2.wav', text: 'two', role: 'b' },
+    { to: 'l3.wav', text: 'three', role: 'a' },
+    { to: 'l4.wav', text: 'four', role: 'b' },
+  ] }, signal)
+  expect(sp.isError).toBeUndefined()
+  expect(maxSpeak).toBeGreaterThanOrEqual(3)
+  expect(JSON.parse((sp.content[0] as { text: string }).text).map((c: { path: string }) => c.path)).toEqual(['l1.wav', 'l2.wav', 'l3.wav', 'l4.wav'])
+})

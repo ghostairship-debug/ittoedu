@@ -31,7 +31,7 @@ import type { Handoff, NativeAuthor, Produce, SourceCommit, ThinHost, VisualRevi
 export type { GuolingToolProjection, BrainToolExecutor }
 
 const authorBrief = `你是作品的独立作者。按用户要求直接创作，保留当前稿里的手改。所有路径相对工程根目录。
-常规单文件一次 write(done: true) 完整交稿，无需续轮。局改用 patch(done: true)。仅多文件工程、超长复杂作品、还需素材、checks.syntaxErrors 报错待修时省略 done，分步 write 或 patch，最后一次设 done: true。宿主负责保存和交付。
+常规单文件一次 write(done: true) 完整交稿，无需续轮。局改用 patch(done: true)。仅多文件工程、超长复杂作品、还需素材、checks.syntaxErrors 报错待修时省略 done，分步 write 或 patch，最后一次设 done: true。无依赖的多张图片和音效可同批并行调用，配音尽量一次 speak 传齐全部台词。宿主负责保存和交付。
 ${inlineThreeGuide}`
 const observeGuide = '只核查指定作品的真实渲染画面。用 observe 查看所问时刻，尽可能少用。按时间和位置报告白屏、截断、遮挡、错位或音画脱节等客观问题，区分未核实项。只回报结论，不改稿。'
 export const AUTHOR_SYSTEM_PROMPT = `${authorBrief}
@@ -121,6 +121,8 @@ export class HostNodeTools {
   hasUnknownEffect = false
   observed = false
   private readonly pendingFiles = new Map<string, AuthorSession['files'][string]>()
+  private readonly activeAssets = new Set<string>()
+  private readonly inFlightImages = new Set<Promise<unknown>>()
   private readonly files: AuthorSession['files']
   private readonly draftOnly: boolean
 
@@ -235,34 +237,59 @@ export class HostNodeTools {
       tool('write', '常规单文件一次完整写入并设 done: true。已有稿未随上下文提供时先读，局改用 patch。', write, (p, s) => this.edit(p, s)),
       tool('patch', '在同一当前稿上用唯一 old 一次精确替换多处。冲突时整批不写。', patch, (p, s) => this.edit(p, s)),
     ]
-    const picture = tool('image', '生成图片，或用 references 中的工程内图片改图。返回文件和图像。', image, async (p, s) => {
+    const picture = tool('image', '生成图片，或用 references 中的工程内图片改图。无参考图依赖的多张图片可同批并行调用。返回文件和图像。', image, async (p, s) => {
       try { return await this.image(p, s) }
       catch (error) {
         if (error instanceof MediaSubmissionError && error.outcome === 'unknown') return this.mediaFailure('image', error, p.to)
         s.throwIfAborted()
         return this.mediaFailure('image', error, p.to)
       }
-    })
+    }, 'parallel')
     if (simple) return [...editing, picture]
     const engine = this.host.media?.authorSpeechEngine?.(this.runId)
     const speechGuide = engine === 'codex'
       ? '默认在线使用 OpenAI Sound（Codex Sound）。text 只写台词，instructions 指导语气、节奏和重音，语速用文字描述。voice 可选女1、男1、女2、男2，按需传 durationSeconds（最多 180 秒）。'
       : engine === 'remote' ? '默认使用已配置的在线语音 API，按通道能力提供 instructions，省略 durationSeconds。' : ''
     return [...editing,
-      tool('speak', '批量配音，每句给独立 WAV 路径 to、固定角色 role 和语言 language，返回实测秒数。' + speechGuide
+      tool('speak', '批量配音，每句给独立 WAV 路径 to、固定角色 role 和语言 language，返回实测秒数。尽量一次传齐全部台词以便并发合成。' + speechGuide
         + '不要猜测 voice 名称。通常省略 voice，传固定角色 role 和 language，由宿主自动分配不同声线。仅使用已明确列出的声线时才填 voice。'
         + '仅用户要求离线或未配置在线通道时使用本机 Kokoro，指定 engine:local 并省略 instructions 和 durationSeconds。',
         speak, async ({ lines }, signal) => {
-          const clips = []
-          for (const { to, text, ...options } of lines) {
-            try { clips.push(await this.audio(to, { ...options, engine: options.engine ?? engine, prompt: text, kind: 'speech', format: 'wav' }, signal)) }
-            catch (e) {
-              if (e instanceof MediaSubmissionError && e.outcome === 'unknown') return this.mediaFailure('speak', e, to, clips)
-              signal.throwIfAborted()
-              return this.mediaFailure('speak', e, to, clips)
+          const canParallel = lines.length > 1 && lines.every(l => (l.engine ?? engine) !== 'local' && (l.engine ?? engine) !== undefined)
+          if (!canParallel) {
+            const clips = []
+            for (const { to, text, ...options } of lines) {
+              try { clips.push(await this.audio(to, { ...options, engine: options.engine ?? engine, prompt: text, kind: 'speech', format: 'wav' }, signal)) }
+              catch (e) {
+                if (e instanceof MediaSubmissionError && e.outcome === 'unknown') return this.mediaFailure('speak', e, to, clips)
+                signal.throwIfAborted()
+                return this.mediaFailure('speak', e, to, clips)
+              }
             }
+            return result(clips)
           }
-          return result(clips)
+          const ordered: (Awaited<ReturnType<HostNodeTools['audio']>> | undefined)[] = new Array(lines.length)
+          const failures: { to: string; error: unknown }[] = []
+          let cursor = 0
+          const workers = Array.from({ length: Math.min(4, lines.length) }, async () => {
+            while (cursor < lines.length) {
+              const idx = cursor++
+              const { to, text, ...options } = lines[idx]!
+              try { ordered[idx] = await this.audio(to, { ...options, engine: options.engine ?? engine, prompt: text, kind: 'speech', format: 'wav' }, signal) }
+              catch (error) { failures.push({ to, error }) }
+            }
+          })
+          await Promise.all(workers)
+          const clips = ordered.filter((c): c is NonNullable<typeof c> => !!c)
+          if (!failures.length) return result(clips)
+          const unknownFailures = failures.filter(f => f.error instanceof MediaSubmissionError && f.error.outcome === 'unknown')
+          for (const u of unknownFailures) {
+            this.hasUnknownEffect = true
+            ;(this.host.priorUnknownMedia ??= new Set()).add(mediaKey(this.host.workspaceRoot, 'speak', u.to))
+          }
+          if (unknownFailures.length) return this.mediaFailure('speak', unknownFailures[0]!.error, unknownFailures[0]!.to, clips)
+          signal.throwIfAborted()
+          return this.mediaFailure('speak', failures[0]!.error, failures[0]!.to, clips)
         }),
       tool('sound', '本机生成 WAV，给文件路径 to。' + JSON.stringify(localSoundCues) + '\n' + localSoundNotation.sfx + '\n' + localSoundNotation.music,
         sound, async ({ to, ...input }, s) => {
@@ -272,7 +299,7 @@ export class HostNodeTools {
             s.throwIfAborted()
             return this.mediaFailure('sound', error, to)
           }
-        }),
+        }, 'parallel'),
       picture,
     ]
   }
@@ -498,8 +525,11 @@ export class HostNodeTools {
       throw new MediaSubmissionError('unknown', '上次提交仍待核对')
     const { exists, file } = await authorizedFile(this.host, this.runId, to, 'write')
     if (exists) throw new Error('目标已存在，请指定新文件名 ' + to)
+    const key = normalizeWorkspacePath(file)
+    if (this.activeAssets.has(key)) throw new Error('同一批不能重复写入相同目标 ' + to)
     signal.throwIfAborted()
-    return file
+    this.activeAssets.add(key)
+    return { file, release: () => { this.activeAssets.delete(key) } }
   }
 
   private async publish(destination: string, sourceKind: 'media' | 'image', sourceId: string,
@@ -526,7 +556,7 @@ export class HostNodeTools {
   private async audio(to: string, input: MediaGenerateInput, signal: AbortSignal) {
     const { media } = this.host
     if (!media || !/\.wav$/i.test(to)) throw new Error('需要已配置的声音通道及 WAV 目标')
-    const file = await this.newAsset(input.kind === 'speech' ? 'speak' : 'sound', to, signal)
+    const { file, release } = await this.newAsset(input.kind === 'speech' ? 'speak' : 'sound', to, signal)
     try {
       const started = await media.start(this.runId, input, { signal })
       if (started.status === 'unknown') throw new MediaSubmissionError('unknown', started.reason)
@@ -547,45 +577,56 @@ export class HostNodeTools {
     } catch (error) {
       if (signal.aborted && !(error instanceof MediaSubmissionError)) throw new MediaSubmissionError('unknown', errorMessage(error))
       throw error
-    }
+    } finally { release() }
   }
 
   private async image(p: z.infer<typeof image>, signal: AbortSignal) {
     const channel = this.host.imageFor?.(p.references?.length ? 'edit' : 'generate') ?? this.host.image
     if (!channel) throw new Error('未配置图像通道')
-    const file = await this.newAsset('image', p.to, signal)
-    const format = /\.png$/i.test(file) ? 'png' : /\.webp$/i.test(file) ? 'webp' : /\.jpe?g$/i.test(file) ? 'jpeg' : undefined
-    if (!format) throw new Error('图片目标须为 PNG、JPEG 或 WebP')
-    const references = []
-    for (const name of p.references ?? []) {
-      const { file } = await authorizedFile(this.host, this.runId, name, 'read')
-      if (!this.generatedImages.has(file)) {
-        if (this.host.authorizeImageReference) await this.host.authorizeImageReference(file)
-        else await this.host.authorize(file, 'write', this.runId)
-      }
-      const { bytes, version } = await this.host.documents.readCurrentMediaMaterial(file, undefined, () => signal.throwIfAborted())
-      references.push({ ...mediaFileInput({ name: path.basename(file), bytes }), referenceId: version })
+    if (p.references?.length && this.inFlightImages.size) await Promise.allSettled([...this.inFlightImages])
+    const run = (async () => {
+      const { file, release } = await this.newAsset('image', p.to, signal)
+      try {
+        const format = /\.png$/i.test(file) ? 'png' : /\.webp$/i.test(file) ? 'webp' : /\.jpe?g$/i.test(file) ? 'jpeg' : undefined
+        if (!format) throw new Error('图片目标须为 PNG、JPEG 或 WebP')
+        const references = []
+        for (const name of p.references ?? []) {
+          const { file } = await authorizedFile(this.host, this.runId, name, 'read')
+          if (!this.generatedImages.has(file)) {
+            if (this.host.authorizeImageReference) await this.host.authorizeImageReference(file)
+            else await this.host.authorize(file, 'write', this.runId)
+          }
+          const { bytes, version } = await this.host.documents.readCurrentMediaMaterial(file, undefined, () => signal.throwIfAborted())
+          references.push({ ...mediaFileInput({ name: path.basename(file), bytes }), referenceId: version })
+        }
+        signal.throwIfAborted()
+        const jobId = randomUUID()
+        try {
+          const response = await channel.provider.generate({ runId: this.runId, jobId,
+            documentId: this.commits.values().next().value?.documentId ?? this.runId,
+            selection: channel.selection, operation: references.length ? 'edit' : 'generate', prompt: p.prompt,
+            referenceIds: references.map(r => r.referenceId),
+            output: { format, size: p.size, quality: p.quality, background: p.background } }, references, { signal })
+          if (response.status === 'failed') {
+            const reason = jobId + ' ' + response.failure.message
+            if (response.failure.outcome === 'unknown') throw new MediaSubmissionError('unknown', reason)
+            throw new Error(reason)
+          }
+          const { bytes, mimeType } = response.images[0]
+          const written = await this.publish(file, 'image', jobId, bytes, signal)
+          this.generatedImages.add(written.path)
+          return result({ path: this.relative(written.path), jobId }, [{ type: 'image', mimeType, data: Buffer.from(bytes).toString('base64') }])
+        } catch (error) {
+          if (signal.aborted && !(error instanceof MediaSubmissionError)) throw new MediaSubmissionError('unknown', errorMessage(error))
+          throw error
+        }
+      } finally { release() }
+    })()
+    if (!p.references?.length) {
+      this.inFlightImages.add(run)
+      try { return await run }
+      finally { this.inFlightImages.delete(run) }
     }
-    signal.throwIfAborted()
-    const jobId = randomUUID()
-    try {
-      const response = await channel.provider.generate({ runId: this.runId, jobId,
-        documentId: this.commits.values().next().value?.documentId ?? this.runId,
-        selection: channel.selection, operation: references.length ? 'edit' : 'generate', prompt: p.prompt,
-        referenceIds: references.map(r => r.referenceId),
-        output: { format, size: p.size, quality: p.quality, background: p.background } }, references, { signal })
-      if (response.status === 'failed') {
-        const reason = jobId + ' ' + response.failure.message
-        if (response.failure.outcome === 'unknown') throw new MediaSubmissionError('unknown', reason)
-        throw new Error(reason)
-      }
-      const { bytes, mimeType } = response.images[0]
-      const written = await this.publish(file, 'image', jobId, bytes, signal)
-      this.generatedImages.add(written.path)
-      return result({ path: this.relative(written.path), jobId }, [{ type: 'image', mimeType, data: Buffer.from(bytes).toString('base64') }])
-    } catch (error) {
-      if (signal.aborted && !(error instanceof MediaSubmissionError)) throw new MediaSubmissionError('unknown', errorMessage(error))
-      throw error
-    }
+    return run
   }
 }
