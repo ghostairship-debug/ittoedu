@@ -19,7 +19,7 @@ import { nodeSchemas, produceModeGuide } from './nodeSchemas'
 import { mediaFileInput } from '../../admittedMediaResource'
 import { inlineThreeGuide } from '../../htmlImport/packagedModules'
 import { transcodeGeneratedImage } from '../../images/imageTranscode'
-import { MediaSubmissionError, type MediaGenerateInput } from '../../media/MediaCapabilityService'
+import { MediaSubmissionError, type MediaGenerateInput, type MediaStartResult } from '../../media/MediaCapabilityService'
 import { contactSheetFrameBudget, stitchContactSheets } from '../contactSheet'
 import { errorMessage, type BrainToolExecutor } from '../executors/types'
 import { scopedArtifactParent, type SoundWriteReceipt } from '../HostArtifactDeliveryService'
@@ -267,46 +267,50 @@ export class HostNodeTools {
       return result(clips.map((clip, i) => i === 0 ? { ...clip, totalSpeechSeconds } : clip))
     }
     const speechGuide = engine === 'codex'
-      ? '默认在线使用 OpenAI Sound（Codex Sound）。text 只写台词，instructions 指导语气、节奏和重音，语速用文字描述。voice 可选女1、男1、女2、男2，按需传 durationSeconds（最多 180 秒）。'
+      ? '默认在线使用 OpenAI Sound（Codex Sound）。text 只写台词（需明显笑声或叹气可在台词中加极短 [laughs]）。instructions 写该角色整体语气与节奏，绝不写性别、年龄、口音或音色描述，以免与声线冲突。同角色多句由宿主自动合批长录，保持音色连贯。voice 可选女1、男1、女2、男2，按需传 durationSeconds（单句含留白最多 170 秒）。'
       : engine === 'remote' ? '默认使用已配置的在线语音 API，按通道能力提供 instructions，省略 durationSeconds。' : ''
     return [...editing,
       tool('speak', '批量配音，每句给独立 WAV 路径 to、固定角色 role 和语言 language，返回实测秒数。尽量一次传齐全部台词以便并发合成。' + speechGuide
         + '不要猜测 voice 名称。通常省略 voice，传固定角色 role 和 language，由宿主自动分配不同声线。仅使用已明确列出的声线时才填 voice。'
         + '仅用户要求离线或未配置在线通道时使用本机 Kokoro，指定 engine:local 并省略 instructions 和 durationSeconds。',
         speak, async ({ lines }, signal) => {
-          const canParallel = lines.length > 1 && lines.every(l => (l.engine ?? engine) !== 'local' && (l.engine ?? engine) !== undefined)
-          if (!canParallel) {
-            const clips = []
-            for (const { to, text, ...options } of lines) {
-              try { clips.push(await this.audio(to, { ...options, engine: options.engine ?? engine, prompt: text, kind: 'speech', format: 'wav' }, signal)) }
-              catch (e) {
-                if (e instanceof MediaSubmissionError && e.outcome === 'unknown') return this.mediaFailure('speak', e, to, clips)
-                signal.throwIfAborted()
-                return this.mediaFailure('speak', e, to, clips)
-              }
-            }
-            return speechResult(clips)
-          }
+          const inputs = lines.map(({ to, text, ...options }): MediaGenerateInput =>
+            ({ ...options, engine: options.engine ?? engine, prompt: text, kind: 'speech', format: 'wav' }))
           const ordered: (Awaited<ReturnType<HostNodeTools['audio']>> | undefined)[] = new Array(lines.length)
           const failures: { to: string; error: unknown }[] = []
-          let cursor = 0
-          const workers = Array.from({ length: Math.min(4, lines.length) }, async () => {
-            while (cursor < lines.length) {
-              const idx = cursor++
-              const { to, text, ...options } = lines[idx]!
-              try { ordered[idx] = await this.audio(to, { ...options, engine: options.engine ?? engine, prompt: text, kind: 'speech', format: 'wav' }, signal) }
-              catch (error) { failures.push({ to, error }) }
-            }
-          })
-          await Promise.all(workers)
+          const { media } = this.host
+          if (lines.length > 1 && media?.startSpeechBatch && inputs.every(input => input.engine === 'codex')) {
+            const assets: Awaited<ReturnType<HostNodeTools['newAsset']>>[] = []
+            try {
+              for (const { to } of lines) assets.push(await this.reserveAudio(to, 'speak', signal))
+              const starts = await media.startSpeechBatch(this.runId, inputs, { signal })
+              for (const [i, { to }] of lines.entries()) {
+                try { ordered[i] = await this.finishAudio(assets[i]!.file, inputs[i]!, starts[i]!, signal) }
+                catch (error) { failures.push({ to, error }) }
+              }
+            } catch (error) {
+              if (assets.length < lines.length) failures.push({ to: lines[assets.length]!.to, error })
+              else for (const { to } of lines) failures.push({ to, error })
+            } finally { for (const asset of assets) asset.release() }
+          } else {
+            const parallel = inputs.every(input => input.engine && input.engine !== 'local')
+            let cursor = 0
+            await Promise.all(Array.from({ length: parallel ? Math.min(4, lines.length) : 1 }, async () => {
+              while (cursor < lines.length) {
+                const idx = cursor++, { to } = lines[idx]!
+                try { ordered[idx] = await this.audio(to, inputs[idx]!, signal) }
+                catch (error) {
+                  failures.push({ to, error })
+                  if (!parallel) break
+                }
+              }
+            }))
+          }
           const clips = ordered.filter((c): c is NonNullable<typeof c> => !!c)
           if (!failures.length) return speechResult(clips)
           const unknownFailures = failures.filter(f => f.error instanceof MediaSubmissionError && f.error.outcome === 'unknown')
-          for (const u of unknownFailures) {
-            this.hasUnknownEffect = true
-            ;(this.host.priorUnknownMedia ??= new Set()).add(mediaKey(this.host.workspaceRoot, 'speak', u.to))
-          }
-          if (unknownFailures.length) return this.mediaFailure('speak', unknownFailures[0]!.error, unknownFailures[0]!.to, clips)
+          if (unknownFailures.length) return this.mediaFailure('speak', unknownFailures[0]!.error, unknownFailures[0]!.to,
+            clips, unknownFailures.map(f => f.to))
           signal.throwIfAborted()
           return this.mediaFailure('speak', failures[0]!.error, failures[0]!.to, clips)
         }),
@@ -591,21 +595,31 @@ export class HostNodeTools {
     return receipt
   }
 
-  private mediaFailure(tool: string, error: unknown, failed: string, clips: unknown[] = []) {
+  private mediaFailure(tool: string, error: unknown, failed: string, clips: unknown[] = [], targets = [failed]) {
     const unknown = error instanceof MediaSubmissionError && error.outcome === 'unknown'
     this.hasUnknownEffect ||= unknown
-    if (unknown) (this.host.priorUnknownMedia ??= new Set()).add(mediaKey(this.host.workspaceRoot, tool, failed))
+    if (unknown) for (const to of targets) (this.host.priorUnknownMedia ??= new Set()).add(mediaKey(this.host.workspaceRoot, tool, to))
     const message = errorMessage(error) + (unknown ? '，媒体请求结果未知，请先核对原请求，未重发' : '')
     const receipt = { kind: 'error', code: unknown ? 'tool-outcome-unknown' : 'tool-error', message, data: { clips, failed } }
     return { ...result({ clips, failed, error: message, code: receipt.code }), isError: true, details: { receipt } }
   }
 
+  private reserveAudio(to: string, tool: 'speak' | 'sound', signal: AbortSignal) {
+    if (!this.host.media || !/\.wav$/i.test(to)) throw new Error('需要已配置的声音通道及 WAV 目标')
+    return this.newAsset(tool, to, signal)
+  }
+
   private async audio(to: string, input: MediaGenerateInput, signal: AbortSignal) {
-    const { media } = this.host
-    if (!media || !/\.wav$/i.test(to)) throw new Error('需要已配置的声音通道及 WAV 目标')
-    const { file, release } = await this.newAsset(input.kind === 'speech' ? 'speak' : 'sound', to, signal)
+    const { file, release } = await this.reserveAudio(to, input.kind === 'speech' ? 'speak' : 'sound', signal)
     try {
-      const started = await media.start(this.runId, input, { signal })
+      return await this.finishAudio(file, input, this.host.media!.start(this.runId, input, { signal }), signal)
+    } finally { release() }
+  }
+
+  private async finishAudio(file: string, input: MediaGenerateInput, start: MediaStartResult | Promise<MediaStartResult>, signal: AbortSignal) {
+    const media = this.host.media!
+    try {
+      const started = await start
       if (started.status === 'unknown') throw new MediaSubmissionError('unknown', started.reason)
       if (started.status !== 'started') throw new Error(started.status + ' ' + started.reason)
       const { job } = started, resource = job.resources?.[0]
@@ -620,12 +634,13 @@ export class HostNodeTools {
       const name = this.relative(written.path)
       if (input.kind !== 'video') this.recordings.push({ kind: input.kind,
         result: { kind: 'read', data: { status: written.status, relativePath: name, durationSeconds } } })
-      const { speechSpans, clippedAtEnd } = resource as SpeechTiming
-      return { path: name, durationSeconds, role: input.role, voice: job.voice, model: job.configuredModel, speechSpans, clippedAtEnd }
+      const { speechSpans, clippedAtEnd, collapsedTake } = resource as SpeechTiming
+      return { path: name, durationSeconds, role: input.role, voice: job.voice, model: job.configuredModel, speechSpans, clippedAtEnd,
+        ...(collapsedTake ? { collapsedTake } : {}) }
     } catch (error) {
       if (signal.aborted && !(error instanceof MediaSubmissionError)) throw new MediaSubmissionError('unknown', errorMessage(error))
       throw error
-    } finally { release() }
+    }
   }
 
   private async image(p: z.infer<typeof image>, signal: AbortSignal) {

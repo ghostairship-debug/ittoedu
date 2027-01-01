@@ -97,6 +97,7 @@ export interface GeneratedMediaResource {
   durationSeconds?: number
   speechSpans?: readonly (readonly [number, number])[]
   clippedAtEnd?: boolean
+  collapsedTake?: boolean
 }
 
 export interface MediaJobStart {
@@ -111,18 +112,26 @@ export interface MediaJobStart {
   speed?: number
 }
 
+export type MediaJobInput = MediaGenerateInput & { runId: string; capability: MediaCapability; signal: AbortSignal }
+
 /** Implemented by an actually connected provider through the common job owner. */
 export interface MediaJobAdapter {
   readonly kind: GeneratedMediaKind
   /** Built-in PCM synthesis is available without looking up accounts or installed voices. */
   readonly localSound?: MediaLocalSoundCapability
-  submit(input: MediaGenerateInput & { runId: string; capability: MediaCapability; signal: AbortSignal }): Promise<MediaJobStart>
+  submit(input: MediaJobInput): Promise<MediaJobStart>
+  submitBatch?(items: readonly MediaJobInput[]): Promise<MediaJobStart[]>
   cancelRun(runId: string): Promise<void>
   readResource?(runId: string, resourceId: string): Promise<HostMediaInput>
 }
 
 export class MediaSubmissionError extends Error {
   constructor(readonly outcome: 'not-sent' | 'rejected' | 'unknown', message: string) { super(message) }
+}
+
+// A failed role must not hide completed jobs or unknown submissions for other roles.
+export class MediaBatchError extends Error {
+  constructor(readonly results: (MediaJobStart | MediaSubmissionError)[]) { super('部分录音未完成') }
 }
 
 export type MediaStartResult =
@@ -308,12 +317,33 @@ export class MediaCapabilityService {
   }
 
   async start(runId: string, input: MediaGenerateInput, options?: { signal?: AbortSignal }): Promise<MediaStartResult> {
+    return (await this.startGroup(runId, [input], false, options))[0]!
+  }
+
+  async startSpeechBatch(runId: string, inputs: readonly MediaGenerateInput[], options?: { signal?: AbortSignal }): Promise<MediaStartResult[]> {
+    if (this.adapters.get('speech')?.submitBatch && this.usesCodexSound(runId)
+      && inputs.every(input => input.kind === 'speech' && (input.engine ?? 'codex') === 'codex'))
+      return this.startGroup(runId, inputs, true, options)
+    const results = []
+    for (const input of inputs) results.push(await this.start(runId, input, options))
+    return results
+  }
+
+  private async startGroup(runId: string, requests: readonly MediaGenerateInput[], batch: boolean,
+    options?: { signal?: AbortSignal }): Promise<MediaStartResult[]> {
+    if (!requests.length) return []
     const run = this.requireRun(runId)
-    if (input.engine === undefined && input.kind !== 'video' && run.capabilities.has(capabilityKey(input.kind, 'codex')))
-      input = { ...input, engine: 'codex' }
-    const bad = validInput(input)
-    if (bad) return { status: 'rejected', kind: input.kind, reason: bad }
-    if (run.stopped || options?.signal?.aborted) return { status: 'rejected', kind: input.kind, reason: '任务已停止' }
+    const inputs = requests.map((item): MediaGenerateInput =>
+      item.engine === undefined && item.kind !== 'video' && run.capabilities.has(capabilityKey(item.kind, 'codex'))
+        ? { ...item, engine: 'codex' } : item)
+    const input = inputs[0]!, kind = input.kind
+    const fail = (reason: string, status: 'rejected' | 'not-configured' | 'unknown' = 'rejected') =>
+      inputs.map(() => ({ status, kind, reason }))
+    for (const item of inputs) {
+      const bad = validInput(item)
+      if (bad) return fail(bad)
+    }
+    if (run.stopped || options?.signal?.aborted) return fail('任务已停止')
     const key = capabilityKey(input.kind, input.engine)
     const controller = new AbortController()
     const onAbort = () => controller.abort()
@@ -325,29 +355,37 @@ export class MediaCapabilityService {
       let resolved
       if (key === 'speech:local' && run.resolveLocalSpeech)
         resolved = await run.resolveLocalSpeech(input, controller.signal, run.writable, !this.usesCodexSound(runId))
-      if (!run.writable) return { status: 'rejected', kind: input.kind,
-        reason: '当前任务没有媒体生成授权' + (resolved?.reason ? '。' + resolved.reason : '') }
+      if (!run.writable) return fail('当前任务没有媒体生成授权' + (resolved?.reason ? '。' + resolved.reason : ''))
       const preparing = key === 'speech:local' && !resolved && run.prepareLocalSpeech
       const prepared = !preparing || await preparing(controller.signal)
       if (run.stopped || this.runs.get(runId) !== run || controller.signal.aborted)
-        return { status: 'rejected', kind: input.kind, reason: '任务已停止' }
-      if (!prepared) return { status: 'rejected', kind: input.kind, reason: '语音准备已中止' }
+        return fail('任务已停止')
+      if (!prepared) return fail('语音准备已中止')
       const capability = resolved ? resolved.capability : run.capabilities.get(key)
       const adapter = this.adapters.get(input.kind)
       const diagnostic = (!capability ? resolved?.reason ?? run.unavailableReasons?.[key]
         ?? (input.engine !== 'remote' ? run.unavailableReasons?.[input.kind] : undefined) : undefined) ?? capabilityDiagnostic(capability)
-      if (diagnostic || !capability || !adapter) return { status: 'not-configured', kind: input.kind, reason: diagnostic ?? '当前连接没有已验证可用的媒体生成通道' }
-      const job = await adapter.submit({ ...structuredClone(input), runId, capability: structuredClone(capability), signal: controller.signal })
+      if (diagnostic || !capability || !adapter) return fail(diagnostic ?? '当前连接没有已验证可用的媒体生成通道', 'not-configured')
+      const items = inputs.map(item => ({ ...structuredClone(item), runId, capability: structuredClone(capability), signal: controller.signal }))
+      const jobs = batch ? await adapter.submitBatch!(items).catch(error => {
+        if (error instanceof MediaBatchError) return error.results
+        throw error
+      }) : [await adapter.submit(items[0]!)]
       // A provider may finish after Stop. Preserve its job fact, but do not
       // make it an actionable result for the stopped task.
-      if (run.stopped || controller.signal.aborted) return { status: 'unknown', kind: input.kind, reason: '任务停止后媒体请求结果待核对，不会自动应用' }
-      if (!job.jobId || !['submitted', 'running', 'ready', 'unknown'].includes(job.status))
-        return { status: 'unknown', kind: input.kind, reason: '媒体提供方回执无效，结果待核对' }
-      return { status: 'started', kind: input.kind, job }
+      if (run.stopped || controller.signal.aborted) return fail('任务停止后媒体请求结果待核对，不会自动应用', 'unknown')
+      return inputs.map((_, i): MediaStartResult => {
+        const job = jobs[i]
+        if (job instanceof MediaSubmissionError)
+          return { status: job.outcome === 'unknown' ? 'unknown' : 'rejected', kind, reason: job.message }
+        if (!job?.jobId || !['submitted', 'running', 'ready', 'unknown'].includes(job.status))
+          return { status: 'unknown', kind, reason: '媒体提供方回执无效，结果待核对' }
+        return { status: 'started', kind, job }
+      })
     } catch (error) {
       if (error instanceof MediaSubmissionError)
-        return { status: error.outcome === 'unknown' ? 'unknown' : 'rejected', kind: input.kind, reason: error.message }
-      return { status: 'unknown', kind: input.kind, reason: '媒体请求可能已发送，需按原请求身份核对；不会自动重试' }
+        return fail(error.message, error.outcome === 'unknown' ? 'unknown' : 'rejected')
+      return fail('媒体请求可能已发送，需按原请求身份核对；不会自动重试', 'unknown')
     } finally {
       run.controllers.delete(controller)
       options?.signal?.removeEventListener('abort', onAbort)

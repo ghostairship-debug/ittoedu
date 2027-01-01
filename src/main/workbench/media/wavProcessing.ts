@@ -68,6 +68,70 @@ function sliceWav({ fmt, data, stride, float }: Wav, start: number, end: number)
   return out
 }
 
+// Step by 10 ms and measure 50 ms on each side, matching the tail check in
+// processWavAudio. For equally quiet windows prefer the planned boundary.
+function quietCut({ data, rate, stride, width, float }: Wav, mid: number, low: number, high: number) {
+  const length = data.length / stride
+  let best = Math.min(length, Math.round(mid * rate)), minimum = Infinity, distance = Infinity
+  const first = Math.ceil((low - mid) * 100 - 1e-8), last = Math.floor((high - mid) * 100 + 1e-8)
+  for (let step = first; step <= last; step++) {
+    const time = mid + step / 100
+    const start = Math.round((time - .05) * rate), end = Math.round((time + .05) * rate)
+    if (start < 0 || end > length || end <= start) continue
+    let sum = 0
+    for (let offset = start * stride; offset < end * stride; offset += width) {
+      const sample = float ? data.readFloatLE(offset) : data.readIntLE(offset, width)
+      sum += sample * sample
+    }
+    const rms = Math.sqrt(sum / ((end - start) * stride / width))
+    if (rms < minimum || rms === minimum && Math.abs(step) < distance) {
+      best = Math.round(time * rate)
+      minimum = rms
+      distance = Math.abs(step)
+    }
+  }
+  return best
+}
+
+export function sliceWavSeconds(bytes: Uint8Array, startSec: number, endSec: number, quietRadius = 0): Uint8Array {
+  const wav = parseWav(bytes)
+  if (!wav) return bytes
+  const length = wav.data.length / wav.stride
+  const start = Math.max(0, Math.round(startSec * wav.rate))
+  const end = quietRadius > 0 && Number.isFinite(endSec)
+    ? quietCut(wav, endSec, endSec - quietRadius, endSec + quietRadius)
+    : Math.min(length, Math.round(endSec * wav.rate))
+  return end > start && (start > 0 || end < length) ? sliceWav(wav, start, end) : bytes
+}
+
+export function splitWavByTimedSegments(bytes: Uint8Array, segments: ReadonlyArray<{ start: number; end: number }>): Uint8Array[] {
+  // A single take already ends at its block boundary. Keep its natural tail.
+  if (segments.length <= 1) return [bytes]
+  const wav = parseWav(bytes)
+  if (!wav) return [bytes]
+  let start = 0
+  return segments.map((segment, i) => {
+    const next = segments[i + 1]
+    let end: number
+    if (next) {
+      const mid = (segment.end + next.start) / 2
+      end = quietCut(wav, mid, Math.max(segment.start + .15, mid - .55), Math.min(next.end - .15, mid + .55))
+    } else end = Math.min(wav.data.length / wav.stride, Math.round((segment.end + .8) * wav.rate))
+    end = Math.max(start, end)
+    const part = sliceWav(wav, start, end)
+    start = end
+    return part
+  })
+}
+
+export function isCollapsedSpeechTake(text: string, speechSpans: readonly (readonly [number, number])[]): boolean {
+  const words = text.replace(/\[[^\]]*\]/g, ' ')
+  const cjk = words.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu)?.length ?? 0
+  const latin = words.match(/\p{Script=Latin}+(?:['’]\p{Script=Latin}+)*/gu)?.length ?? 0
+  const voicedSeconds = speechSpans.reduce((sum, [start, end]) => sum + end - start, 0)
+  return cjk + latin >= 4 && voicedSeconds < Math.max(.35, latin * .14 + cjk * .09)
+}
+
 export function processWavAudio(bytes: Uint8Array, options: WavTrimOptions = {}): WavTrimResult {
   const original: WavTrimResult = { bytes, speechSpans: [], clippedAtEnd: false, trimmed: false }
   const wav = parseWav(bytes)
@@ -85,24 +149,33 @@ export function processWavAudio(bytes: Uint8Array, options: WavTrimOptions = {})
     return Math.sqrt(sum / ((end - start) * stride / width))
   }
 
-  const threshold = 10 ** ((options.thresholdDb ?? -42) / 20)
-  const spans: [number, number][] = []
   // Round absolute window boundaries so fractional samples (e.g. 22.05 kHz)
   // never accumulate timing drift.
   const boundary = (window: number) => Math.min(length, Math.round(window * rate / 100))
-  let lastActive = -1
+  const windows: [number, number, number, number][] = []
+  let peak = 0
   for (let window = 0, start = 0; start < length; window++) {
     const end = boundary(window + 1)
     if (end === start) continue
     const energy = rms(start, end)
     if (!Number.isFinite(energy)) return original
+    if (energy > peak) peak = energy
+    windows.push([window, start, end, energy])
+    start = end
+  }
+
+  // Keep quiet expressive tails intact when overall level is soft, without pulling in floor noise.
+  const threshold = options.thresholdDb !== undefined ? 10 ** (options.thresholdDb / 20)
+    : Math.min(10 ** (-42 / 20), Math.max(10 ** (-54 / 20), peak * 10 ** (-30 / 20)))
+  const spans: [number, number][] = []
+  let lastActive = -1
+  for (const [window, start, end, energy] of windows) {
     if (energy > threshold) {
       const previous = spans.at(-1)
       if (previous && window - lastActive - 1 < 18) previous[1] = end
       else spans.push([start, end])
       lastActive = window
     }
-    start = end
   }
 
   const clippedAtEnd = rms(Math.max(0, length - Math.max(1, Math.round(rate * .05))), length) > 10 ** (-28 / 20)

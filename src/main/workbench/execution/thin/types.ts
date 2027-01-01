@@ -89,6 +89,7 @@ export interface NativeAuthor {
 export type SpeechTiming = {
   speechSpans?: readonly (readonly [number, number])[]
   clippedAtEnd?: boolean
+  collapsedTake?: boolean
 }
 export interface ThinHost {
   nativeAuthor?(plan: Produce, kind: 'glx' | 'office'): Promise<NativeAuthor>
@@ -111,6 +112,7 @@ export interface ThinHost {
   onDelivery?(target: TargetReceipt): Promise<void>
   imageFor?(operation: 'generate' | 'edit'): ThinHost['image']
   media?: Pick<MediaCapabilityService, 'start' | 'readResource'> & Partial<Pick<MediaCapabilityService, 'authorSpeechEngine'>> & {
+    startSpeechBatch?: MediaCapabilityService['startSpeechBatch']
     authorSoundEngine?(runId: string): 'codex' | 'local'
     usesCodexSound?(runId: string): boolean
   }

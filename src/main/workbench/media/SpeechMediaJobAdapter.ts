@@ -4,17 +4,18 @@ import path from 'node:path'
 import type { HostMediaInput } from '../../../core/tools/mediaResource'
 import type { ModelConnectionSnapshot } from '../../../shared/workbench/modelProvider'
 import { prepareMediaResource } from '../admittedMediaResource'
-import { processWavAudio } from './wavProcessing'
+import { isCollapsedSpeechTake, processWavAudio } from './wavProcessing'
 import { modelFetch } from '../providers/modelFetch'
 import { waitForModelOperation } from '../providers/OpenAIChatProvider'
-import { MediaSubmissionError, speechEngine, type GeneratedMediaResource, type MediaCapability, type MediaLocalSpeechCapability, type CodexSoundCapability, type MediaConnectionCapability, type MediaGenerateInput,
+import { MediaBatchError, MediaSubmissionError, speechEngine, type GeneratedMediaResource, type MediaJobInput,
+  type MediaLocalSpeechCapability, type CodexSoundCapability, type MediaConnectionCapability, type MediaGenerateInput,
   type MediaJobAdapter, type MediaJobStart, type SpeechFormat } from './MediaCapabilityService'
 import type { LocalSpeechSynthesizer } from './WindowsSpeechSynthesizer'
 import { LocalSpeech, type LocalSpeechRequest } from './LocalSpeech'
 import type { LocalSpeechSelection } from '../../../shared/workbench/speechSettings'
 import type { ExecutionPermissionMode } from '../../../shared/workbench/executionPermission'
 import { LocalSpeechCast } from '../execution/speechCast'
-import { synthesizeCodexSound } from './CodexSound'
+import { synthesizeCodexSoundBatch } from './CodexSound'
 
 export interface SpeechMediaJobAdapterOptions {
   directory: string
@@ -80,7 +81,7 @@ export class SpeechMediaJobAdapter implements MediaJobAdapter {
   }
 
   private async persist(input: { runId: string; capability: MediaLocalSpeechCapability | MediaConnectionCapability | CodexSoundCapability; voice: string; format: SpeechFormat;
-    continuation?: Uint8Array;
+    continuation?: Uint8Array; prompt?: string;
     bytes: Uint8Array; signal: AbortSignal; providerRequestId?: string; instructions?: string; speed?: number }): Promise<MediaJobStart> {
     input.signal.throwIfAborted()
     if (!audioMatches(input.bytes, input.format)) throw new MediaSubmissionError('unknown', '语音通道未返回所选格式的完整音频；不会把响应当作可用录音或自动重试')
@@ -90,7 +91,8 @@ export class SpeechMediaJobAdapter implements MediaJobAdapter {
     const resource: GeneratedMediaResource = { resourceId, source: `media:${resourceId}`, filename,
       mimeType: admitted.meta.mimeType, byteLength: admitted.bytes.byteLength,
       ...(wav?.durationSeconds !== undefined ? { durationSeconds: wav.durationSeconds,
-        speechSpans: wav.speechSpans, clippedAtEnd: wav.clippedAtEnd } : {}) }
+        speechSpans: wav.speechSpans, clippedAtEnd: wav.clippedAtEnd,
+        ...(input.prompt && isCollapsedSpeechTake(input.prompt, wav.speechSpans) ? { collapsedTake: true } : {}) } : {}) }
     const receipt: SpeechReceipt = { runId: input.runId, route: input.capability.route ?? 'remote', model: input.capability.model,
       ...('connectionId' in input.capability ? { connectionId: input.capability.connectionId, connectionRevision: input.capability.connectionRevision } : {}),
       voice: input.voice, format: input.format, resource, ...(input.providerRequestId ? { providerRequestId: input.providerRequestId } : {}),
@@ -105,49 +107,102 @@ export class SpeechMediaJobAdapter implements MediaJobAdapter {
       ...(input.providerRequestId ? { providerRequestId: input.providerRequestId } : {}) }
   }
 
-  async submit(input: MediaGenerateInput & { runId: string; capability: MediaCapability; signal: AbortSignal }): Promise<MediaJobStart> {
+  private validate(input: MediaJobInput, index = 0) {
+    const capability = input.capability, speech = capability.speech
+    if (input.kind !== 'speech' || capability.kind !== 'speech' || !capability.verified || !speech)
+      throw new MediaSubmissionError('not-sent', '当前连接没有已验证的语音模型、声音角色与格式')
+    const voice = input.voice ?? speech.defaultVoice
+    if (!speech.voices.includes(voice))
+      throw new MediaSubmissionError('not-sent', `${capability.model} 不支持该 voice。可用声线有 ${speech.voices.join('、')}。`
+        + (capability.route === 'remote' ? '' : '也可省略 voice，用 role 自动分配。'))
+    if (input.instructions !== undefined && (capability.route === 'windows-local' || speech.instructions !== true))
+      throw new MediaSubmissionError('not-sent', '当前语音引擎不支持表演 instructions；如需情绪、语调或风格，请明确选择已声明支持该能力的语音通道')
+    if (input.speed !== undefined && !speech.speed)
+      throw new MediaSubmissionError('not-sent', `${capability.model} 不支持 speed 语速参数。请省略 speed 或选择支持语速的引擎。`)
+    if (speech.maxInputCharacters !== undefined && input.prompt.length > speech.maxInputCharacters)
+      throw new MediaSubmissionError('not-sent', `当前语音模型台词最多 ${speech.maxInputCharacters} 字符，请分段生成录音`)
+    if (input.speed !== undefined && speech.speed && (input.speed < speech.speed.min || input.speed > speech.speed.max))
+      throw new MediaSubmissionError('not-sent', `当前语音模型 speed 语速范围为 ${speech.speed.min}–${speech.speed.max}`)
+    const format = input.format ?? speech.defaultFormat
+    if (!speech.formats.includes(format) || !['mp3', 'wav'].includes(format))
+      throw new MediaSubmissionError('not-sent', `${capability.model} 支持的音频格式为 ${speech.formats.join('、')}。`)
+    if (input.durationSeconds !== undefined && capability.route !== 'codex-sound' || input.referenceResources?.length)
+      throw new MediaSubmissionError('not-sent', '当前语音通道按台词生成录音，不支持指定时长或参考音频；请调整台词或选用已配置支持该能力的通道')
+    return { input, index, capability, voice, format }
+  }
+
+  private cast(runId: string) {
+    const cast = this.casts.get(runId) ?? new LocalSpeechCast()
+    this.casts.set(runId, cast)
+    return cast
+  }
+
+  async submitBatch(items: readonly MediaJobInput[]): Promise<MediaJobStart[]> {
+    const validated = items.map((input, index) => this.validate(input, index))
+    if (!validated.every(line => line.capability.route === 'codex-sound'))
+      return Promise.all(items.map(item => this.submit(item)))
+    return this.submitCodex(validated)
+  }
+
+  private async submitCodex(lines: ReturnType<SpeechMediaJobAdapter['validate']>[]) {
+    const groups = new Map<string, typeof lines>()
+    try {
+      for (const line of lines) {
+        const { input, capability } = line
+        if (input.role) line.voice = this.cast(input.runId).assign('codex-sound', capability.speech!.voices, input.role, input.voice)
+        const key = JSON.stringify([line.voice, input.language])
+        const group = groups.get(key) ?? []
+        group.push(line)
+        groups.set(key, group)
+      }
+      await fs.mkdir(this.options.directory, { recursive: true })
+    } catch (error) {
+      throw new MediaSubmissionError('not-sent', error instanceof Error ? error.message : '录音准备失败')
+    }
+
+    const results: (MediaJobStart | MediaSubmissionError)[] = new Array(lines.length)
+    const queue = [...groups.values()]
+    let cursor = 0
+    // Cap concurrent Sound renders to avoid provider-side concurrency rejections on large casts.
+    await Promise.all(Array.from({ length: Math.min(2, queue.length) }, async () => {
+      while (cursor < queue.length) {
+        const group = queue[cursor++]!
+        const { voice, input: { language, signal } } = group[0]!
+        try {
+          signal.throwIfAborted()
+          const takes = await synthesizeCodexSoundBatch(group.map(line => line.input), voice, language, signal, this.options.directory)
+          await Promise.all(group.map(async ({ input, capability, format, index }, i) => {
+            results[index] = await this.persist({ ...takes[i]!, runId: input.runId, capability, voice, format, signal: input.signal,
+              prompt: input.prompt, instructions: input.instructions }).catch(error => error instanceof MediaSubmissionError
+                ? error : new MediaSubmissionError('unknown', '语音已合成，保存结果待核对。'))
+          }))
+        } catch (error) {
+          const failure = error instanceof MediaSubmissionError ? error : new MediaSubmissionError('unknown', '语音请求结果待核对。')
+          for (const { index } of group) results[index] = failure
+        }
+      }
+    }))
+    if (results.every((result): result is MediaJobStart => !(result instanceof MediaSubmissionError))) return results
+    if (lines.length === 1) throw results[0]
+    throw new MediaBatchError(results)
+  }
+
+  async submit(input: MediaJobInput): Promise<MediaJobStart> {
     let attempted = false
     let response: Response | undefined
     try {
-      const capability = input.capability, speech = capability.speech
-      if (input.kind !== 'speech' || capability.kind !== 'speech' || !capability.verified || !speech)
-        throw new MediaSubmissionError('not-sent', '当前连接没有已验证的语音模型、声音角色与格式')
-      const voice = input.voice ?? speech.defaultVoice
-      if (!speech.voices.includes(voice))
-        throw new MediaSubmissionError('not-sent', `${capability.model} 不支持该 voice。可用声线有 ${speech.voices.join('、')}。`
-          + (capability.route === 'remote' ? '' : '也可省略 voice，用 role 自动分配。'))
-      if (input.instructions !== undefined && (capability.route === 'windows-local' || speech.instructions !== true))
-        throw new MediaSubmissionError('not-sent', '当前语音引擎不支持表演 instructions；如需情绪、语调或风格，请明确选择已声明支持该能力的语音通道')
-      if (input.speed !== undefined && !speech.speed)
-        throw new MediaSubmissionError('not-sent', `${capability.model} 不支持 speed 语速参数。请省略 speed 或选择支持语速的引擎。`)
-      if (speech.maxInputCharacters !== undefined && input.prompt.length > speech.maxInputCharacters)
-        throw new MediaSubmissionError('not-sent', `当前语音模型台词最多 ${speech.maxInputCharacters} 字符，请分段生成录音`)
-      if (input.speed !== undefined && speech.speed && (input.speed < speech.speed.min || input.speed > speech.speed.max))
-        throw new MediaSubmissionError('not-sent', `当前语音模型 speed 语速范围为 ${speech.speed.min}–${speech.speed.max}`)
-      const format = input.format ?? speech.defaultFormat
-      if (!speech.formats.includes(format) || !['mp3', 'wav'].includes(format))
-        throw new MediaSubmissionError('not-sent', `${capability.model} 支持的音频格式为 ${speech.formats.join('、')}。`)
-      if (input.durationSeconds !== undefined && capability.route !== 'codex-sound' || input.referenceResources?.length)
-        throw new MediaSubmissionError('not-sent', '当前语音通道按台词生成录音，不支持指定时长或参考音频；请调整台词或选用已配置支持该能力的通道')
-      if (capability.route === 'codex-sound') {
-        const cast = this.casts.get(input.runId) ?? new LocalSpeechCast()
-        this.casts.set(input.runId, cast)
-        const assigned = input.role ? cast.assign('codex-sound', speech.voices, input.role, input.voice) : voice
-        await fs.mkdir(this.options.directory, { recursive: true })
-        const sound = await synthesizeCodexSound(input, assigned, input.signal, this.options.directory)
-        attempted = true
-        return await this.persist({ runId: input.runId, capability, voice: assigned, format, ...sound,
-          signal: input.signal, instructions: input.instructions })
-      }
+      const line = this.validate(input)
+      const { capability, voice, format } = line
+      if (capability.route === 'codex-sound') return (await this.submitCodex([line]))[0]!
       if (capability.route === 'windows-local') {
-        const cast = this.casts.get(input.runId) ?? new LocalSpeechCast()
-        this.casts.set(input.runId, cast)
+        const cast = this.cast(input.runId)
         const result = await this.desktop.synthesize(capability, input, input.signal, cast).catch(error => {
           throw new MediaSubmissionError('rejected', error instanceof Error ? error.message : '本机语音合成失败')
         })
-        return this.persist({ runId: input.runId, capability, format, ...result, signal: input.signal })
+        return this.persist({ runId: input.runId, capability, format, ...result, signal: input.signal, prompt: input.prompt })
       }
-      if (!this.options.resolveConnection || !this.options.credentialResolver) throw new MediaSubmissionError('not-sent', '远程语音 API 连接尚未配置')
+      if (!this.options.resolveConnection || !this.options.credentialResolver)
+        throw new MediaSubmissionError('not-sent', '远程语音 API 连接尚未配置')
       const connection = await waitForModelOperation(() => this.options.resolveConnection!(capability, input.runId), input.signal)
       if (connection.id !== capability.connectionId || connection.revision !== capability.connectionRevision || connection.auth.kind !== 'api-key'
         || connection.protocol === 'chatgpt-responses')
@@ -172,7 +227,7 @@ export class SpeechMediaJobAdapter implements MediaJobAdapter {
       const rawRequestId = response.headers.get('x-request-id')
       const providerRequestId = rawRequestId && !rawRequestId.includes(credential) && /^[A-Za-z0-9_.:-]{1,200}$/.test(rawRequestId) ? rawRequestId : undefined
       return this.persist({ runId: input.runId, capability, voice, format, bytes, signal: input.signal, providerRequestId,
-        instructions: input.instructions, speed: input.speed })
+        prompt: input.prompt, instructions: input.instructions, speed: input.speed })
     } catch (error) {
       if (error instanceof MediaSubmissionError) throw error
       throw new MediaSubmissionError(attempted ? 'unknown' : 'not-sent', attempted
