@@ -48,6 +48,7 @@ export type Handoff = Produce | (DeliveryPlan & { action: 'deliver' }) | { actio
 export type TargetKind = 'source' | 'html-offline' | 'playback-html' | 'mp4'
 export interface DeliveryOperation {
   source?: { path: string; digest: string }
+  companion?: string
   runId: string
   operationId: string
   requestDigest: string

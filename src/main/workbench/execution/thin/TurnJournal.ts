@@ -199,9 +199,9 @@ export class TurnJournal {
       ? { kind: 'error', code: 'tool-error', message: text } : { kind: 'read', data }))
   }
 
-  async beginDelivery({ operationId, destination, kind, requestDigest, revision, source }: DeliveryOperation) {
+  async beginDelivery({ operationId, destination, kind, requestDigest, revision, source, companion }: DeliveryOperation) {
     await this.call(operationId, kind === 'source' ? 'document.save' : 'document.export',
-      { destination, format: kind, requestDigest, revision, source }, true)
+      { destination, format: kind, requestDigest, revision, source, ...(companion && { companion }) }, true)
   }
 
   async delivered(target: TargetReceipt) {

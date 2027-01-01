@@ -80,6 +80,13 @@ function failedOperation(kind: TargetKind, destination: string, error: unknown, 
   return { ...failure(kind, destination, errorMessage(error), cause), operationId, unknown: !cause }
 }
 
+// Both exports share one render plan. Only the MP4 owns picture replacement.
+function movieSettings(target?: TargetReceipt) {
+  if (target?.status !== 'delivered' || target.fact?.status !== 'written' || !target.fact.video) return
+  const { pictureFrom: _picture, keepUntil: _cut, ...settings } = target.fact.video
+  return settings
+}
+
 export class HostDeliveryCoordinator {
   constructor(private readonly host: ThinHost) {}
 
@@ -176,12 +183,7 @@ export class HostDeliveryCoordinator {
     if (only && stale && only !== 'source') return blocked('原稿修订已改变，不能拼接不同版本的交付回执')
     const retain = (kind: TargetKind) => {
       const old = prior(kind)
-      if (old?.unknown || !stale && (only && kind !== only || old?.status === 'delivered')) {
-        if (kind === 'source') targets.push(...previous?.targets.filter(t => t.related) ?? [])
-        if (old) targets.push(old)
-        return true
-      }
-      return false
+      return old?.unknown || !stale && (only && kind !== only || old?.status === 'delivered')
     }
     const save = async (file: string, doc: DocumentSnapshot): Promise<TargetReceipt> => {
       signal?.throwIfAborted()
@@ -222,7 +224,9 @@ export class HostDeliveryCoordinator {
         failureCode: syntaxErrors.length ? 'source-syntax' : 'missing-resource', error: [...syntaxErrors, ...missing].join('\n') }
       return receipt
     }
-    if (!retain('source')) {
+    if (retain('source')) {
+      targets.push(...previous?.targets.filter(t => t.kind === 'source') ?? [])
+    } else {
       if (plan.save === false) targets.push({ kind: 'source', destination: source, revision, status: 'skipped' })
       else {
         const files = commits.filter(c => !c.unchanged && !sameWorkspacePath(c.path, source)).map(c => c.path)
@@ -250,16 +254,47 @@ export class HostDeliveryCoordinator {
     let video = plan.video
     let sourceDigest: string | undefined
     const exportTargets = async () => {
+      // Resolve both receipts before rendering either missing companion. The player
+      // may have been the only successful export, even though MP4 comes first.
+      const queue = []
+      let inherited: ReturnType<typeof movieSettings>
+      let mismatch = false
       for (const [kind, dest] of goals) {
-        if (kind === 'source' || !dest || retain(kind)) continue
+        if (kind === 'source' || !dest) continue
         signal?.throwIfAborted()
         const destination = projectPath(root, dest)
-        if (sameWorkspacePath(destination, sourceResult?.destination)) {
-          await record(failure(kind, destination, '另存原稿与导出目标重名'))
+        const keep = retain(kind)
+        const receipt = keep ? prior(kind) : sameWorkspacePath(destination, sourceResult?.destination)
+          ? failure(kind, destination, '另存原稿与导出目标重名') : await this.recover(kind, destination, snapshot)
+        const companion = kind === 'mp4' ? plan.playback : kind === 'playback-html' ? plan.mp4 : undefined
+        queue.push({ kind, destination, receipt, keep, companion })
+        let settings = movieSettings(receipt)
+        // A continuation may name just the missing file. Require an explicit
+        // pair in this task's journal, then verify the same source and output.
+        if (!companion && !receipt && !keep && kind !== 'html-offline') {
+          const other = kind === 'mp4' ? 'playback-html' : 'mp4'
+          const paired = this.host.priorDeliveries?.find(op => op.kind === other && sameWorkspacePath(op.companion, destination))
+          if (paired) {
+            const prior = await this.recover(other, paired.destination, snapshot)
+            if (prior?.operationId === paired.operationId) settings = movieSettings(prior)
+          }
+        }
+        if (settings) {
+          const requested = inherited ?? video
+          const keys = Object.keys({ ...settings, ...requested }) as (keyof typeof settings)[]
+          mismatch ||= keys.some(key => (inherited || requested?.[key] !== undefined) && requested?.[key] !== settings[key])
+          inherited = settings
+        }
+      }
+      if (inherited) video = inherited
+      for (const { kind, destination, receipt, keep, companion } of queue) {
+        if (mismatch && kind !== 'html-offline' && receipt?.status !== 'failed') {
+          await record(failure(kind, destination, '上次成片与本次交付规格不一致，已保留原成品，请另选目标或沿用原规格'))
           continue
         }
-        const prior = await this.recover(kind, destination, snapshot)
-        if (prior) { await record(prior); continue }
+        if (keep) { if (receipt) targets.push(receipt); continue }
+        if (receipt) { await record(receipt); continue }
+        signal?.throwIfAborted()
         let operationId: string | undefined
         let target: TargetReceipt
         try {
@@ -278,6 +313,7 @@ export class HostDeliveryCoordinator {
           const requestDigest = documentDigest(request)
           operationId = randomUUID()
           await this.host.onDeliveryStart?.({ runId, operationId, requestDigest, destination, kind, revision,
+            ...(companion && { companion: projectPath(root, companion) }),
             source: { path: source, digest: sourceDigest ??= documentOperationDigest(snapshot.model) } })
           signal?.throwIfAborted()
           const result = await delivery.export({ ...request, operationId, requestDigest })
