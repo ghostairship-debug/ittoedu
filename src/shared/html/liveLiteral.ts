@@ -630,6 +630,50 @@ function renderOutputs(ast: Syntax, hosts: Map<string, Tag>) {
   return { out, writes, created, renderedCalls, toggles, repeatedSites, classRecords, labels }
 }
 
+// Project only a single, literal list write. Use the same binding and mutation
+// checks as live editing. Never execute the author's script to recover a row.
+export function literalListMarkup(source: string) {
+  const hosts = new Map<string, Tag>()
+  const ast = syntax(renderScripts(source, hosts))
+  const { writes, renderedCalls } = renderOutputs(ast, hosts)
+  const { read, scopes, escaped } = records(ast, renderedCalls)
+  const lists = new Map<string, { html: string; fields: Range[] }>()
+  for (const node of ast.nodes) {
+    if (node.type !== 'CallExpression' || node.callee.type !== 'MemberExpression' ||
+      keyOf(node.callee) !== 'join' || string(node.arguments[0]) !== '') continue
+    const offset = ast.script(node).offset + node.start
+    const selector = [...writes].find(([, start]) => start === offset)?.[0]
+    const loop = node.callee.object
+    if (!selector || loop.type !== 'CallExpression' || keyOf(loop.callee) !== 'map') continue
+    const fn = loop.arguments[0]
+    if (!isFunction(fn)) continue
+    const template = fn.body.type === 'BlockStatement' && fn.body.body.length === 1 && fn.body.body[0].type === 'ReturnStatement'
+      ? fn.body.body[0].argument : fn.body
+    const rows = scopes(loop)
+    if (template?.type !== 'TemplateLiteral' || !rows) continue
+    // Equal values in two data records are still independent fields. Keep
+    // their spans separate from the text supplied by the common template.
+    const fields: Range[] = []
+    let html = ''
+    const resolved = rows.every(scope => {
+      html += template.quasis[0].value.cooked
+      for (const [i, expr] of template.expressions.entries()) {
+        const safe = escaped(expr)
+        const literal = read(safe ?? expr, scope)
+        const value = string(literal) ?? number(literal)
+        if (value == null) return false
+        const from = html.length
+        html += safe ? escapeHtmlAttribute(String(value), '"') : String(value)
+        fields.push({ from, to: html.length })
+        html += template.quasis[i + 1].value.cooked
+      }
+      return true
+    })
+    if (resolved) lists.set(selector, { html, fields })
+  }
+  return lists
+}
+
 // Template offsets in Acorn refer to the raw source. A CRLF or an escaped
 // quote before a label must not move the write by one character.
 function rawOffset(raw: string, cooked: string, at: number) {

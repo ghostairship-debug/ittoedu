@@ -55,7 +55,26 @@ import type { CreationSceneLink } from '../../shared/workbench/creationWorkflow'
 import { currentGlxSourceIssues, formalCreationScopeChanged } from './creationReviewScope'
 import { freezeGlxPage, glxPageContext, glxWorkflowPage, type GlxWorkflowSnapshot } from './GlxWorkflowScope'
 
-type RunSource = { text: string; document?: { epoch: string; revision: number; footprint: string } }
+type RunSource = { text: string; document?: {
+  epoch: string; revision: number; footprint: string
+  reads?: Map<string, [number, number][]>
+} }
+
+// Pages can arrive out of order. Keep disjoint intervals per view of this revision.
+function recordSourcePage(document: NonNullable<RunSource['document']>, digest: string, start: number, end: number, total: number) {
+  const reads = document.reads ??= new Map()
+  const ranges = reads.get(digest) ?? []
+  let i = 0
+  while (i < ranges.length && ranges[i][1] < start) i++
+  let j = i
+  while (j < ranges.length && ranges[j][0] <= end) {
+    start = Math.min(start, ranges[j][0])
+    end = Math.max(end, ranges[j++][1])
+  }
+  ranges.splice(i, j - i, [start, end])
+  reads.set(digest, ranges)
+  return ranges[0][0] === 0 && ranges[0][1] === total
+}
 type ExportedPage = { path: string; fileVersion: string }
 
 function assertExportedPage(page: ExportedPage | undefined, snapshot?: DocumentSnapshot) {
@@ -118,7 +137,7 @@ interface Handle {
   footprint: string
   expectedFootprint: string
   conflicted: boolean
-  /** Whole source returned for this handle. A locator or excerpt is not a read. */
+  /** Complete coverage at the revision captured by this read. */
   completeSource?: true
   /** Only an uninterrupted canonical undo/redo sequence can restore this acknowledged target. */
   historyConflict?: boolean
@@ -1880,13 +1899,16 @@ export class DocumentToolGateway implements ToolGateway {
       }
     }
   }
-  private refreshReadHandle(handle: Handle, snapshot: DocumentSnapshot, target: ToolTarget): string {
+  private refreshReadHandle(handle: Handle, snapshot: DocumentSnapshot, target: ToolTarget, explicitRead = false): string {
     const run = this.run(handle.runId)
     const unchanged = !handle.conflicted && targetFootprint(snapshot.model, target) === handle.expectedFootprint
     const stableCourseTarget = !!snapshot.model.resources.glx && (target.kind === 'document' || target.kind === 'course-surface')
-    const renewable = unchanged || stableCourseTarget || !!handle.recoveryTarget
-    return this.capture(handle.runId, snapshot, target,
-      renewable && handle.writable && this.canWrite(run, snapshot, target), handle.readOnly || !renewable)
+    const sameLease = handle.lease === run.documentLeases.get(snapshot.documentId)
+    const writable = sameLease && !handle.readOnly && handle.writable && this.canWrite(run, snapshot, target)
+    const rereadDocument = explicitRead && writable && handle.target.kind === 'document' && target.kind === 'document'
+      && isSourceDocumentModel(snapshot.model)
+    const renewable = sameLease && (unchanged || stableCourseTarget || !!handle.recoveryTarget || rereadDocument)
+    return this.capture(handle.runId, snapshot, target, renewable && writable, handle.readOnly || !renewable)
   }
   private resolve(handle: Handle, snapshot: DocumentSnapshot, write: boolean, verifyFootprint = write): ToolTarget {
     const run = this.run(handle.runId)
@@ -3342,10 +3364,14 @@ export class DocumentToolGateway implements ToolGateway {
     const end = typeof content === 'string'
       ? textPageEnd(content, offset, Math.min(input.limit ?? DEFAULT_READ_CHARS, 64_000))
       : Math.min(offset + Math.min(input.limit ?? 100, 1000), content.length)
-    const refreshed = this.refreshReadHandle(handle, snapshot, target)
+    const refreshed = this.refreshReadHandle(handle, snapshot, target, method === 'read')
     const refreshedHandle = this.handle(runId, refreshed)
-    if (target.kind === 'document' && isSourceDocumentModel(snapshot.model) && typeof content === 'string'
-      && offset === 0 && end === content.length) refreshedHandle.completeSource = true
+    if (method === 'read' && target.kind === 'document' && isSourceDocumentModel(snapshot.model) && typeof content === 'string') {
+      const document = this.run(runId).sources.get(snapshot.documentId)?.document
+      if (document?.epoch === snapshot.epoch && document.revision === snapshot.revision
+        ? recordSourcePage(document, digest, offset, end, content.length)
+        : offset === 0 && end === content.length) refreshedHandle.completeSource = true
+    }
     let data: unknown
     if (typeof content === 'string') data = { target: refreshed, text: content.slice(offset, end), offset, total: content.length, truncated: end < content.length,
       ...(author && { view: 'author', version: sourceDocumentVersion(snapshot) }),

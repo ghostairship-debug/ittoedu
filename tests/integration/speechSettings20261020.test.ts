@@ -22,20 +22,41 @@ const connection: ExecutionConnectionConfiguration = { provider: 'speech-fixture
   baseURL: 'https://speech.invalid/v1', accountId: 'fixture-account', authKind: 'api-key', billing: { kind: 'metered' },
   capabilities: { tools: 'unknown', stream: 'unknown', reasoning: 'unknown', vision: 'unknown' } }
 const speech = (connectionId: string) => ({ connectionId, model: 'provider-speech-v1', voice: 'provider-voice-37', format: 'mp3' as const })
-async function fixture() {
+async function fixture(codexLoggedIn = vi.fn(async () => false)) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'guoling-speech-settings-')); directories.push(directory)
   const encryption = { isEncryptionAvailable: vi.fn(() => true), encryptString: vi.fn(() => Buffer.from('unused-fixture')),
     decryptString: vi.fn(() => { throw new Error('settings-only operation must not decrypt credentials') }) }
-  const options = { directory, encryption }
+  const options = { directory, encryption, codexLoggedIn }
   return { directory, encryption, options, store: new ExecutionSettingsStore(options) }
 }
 
-it('persists Codex Sound for new tasks without changing the shared profile or a previous task', async () => {
-  const f = await fixture(), service = new ExecutionSettingsDesktopService(f.store)
+it('uses a connected ChatGPT account by default and respects an explicit opt-out across restarts', async () => {
+  const f = await fixture()
+  const saved = await f.store.saveConnection({ connection: { ...connection, provider: 'openai', protocol: 'chatgpt-responses',
+    baseURL: 'https://chatgpt.com/backend-api/codex', accountId: 'pending-login', authKind: 'oauth', billing: { kind: 'subscription' } } })
+  expect(freezeSpeechSelection(await f.store.read()).codexSound).toBeFalsy()
+  const target = await f.store.reserveOAuthLogin(saved.connection.id, saved.connection.revision)
+  expect(await f.store.compareAndSetOAuthCredential(target.credentialRef, 0, { connectionId: target.connectionId,
+    revision: target.revision, accountId: 'fixture', accessToken: 'fixture', refreshToken: 'fixture', expiresAt: Date.now() + 3600000 })).toBe(true)
+  const view = await f.store.read()
+  expect(view.codexSound).toBe(true)
+  expect(freezeSpeechSelection(view).codexSound).toBe(true)
+  await f.store.setCodexSoundDefault(false)
+  const disabled = await new ExecutionSettingsStore(f.options).read()
+  expect(disabled.codexSound).toBe(false)
+  expect(freezeSpeechSelection(disabled).codexSound).toBeFalsy()
+  expect(f.encryption.decryptString).not.toHaveBeenCalled()
+})
+
+it('follows local Codex login and persists the switch without changing the shared profile or a previous task', async () => {
+  const loggedIn = vi.fn(async () => false)
+  const f = await fixture(loggedIn), service = new ExecutionSettingsDesktopService(f.store)
   const key = await f.store.saveConnection({ connection, apiKey: 'fixture' })
   await f.store.saveProfile({ roles, localSpeech: { engine: 'windows' }, speech: speech(key.connection.id) })
   const original = await f.store.read()
   expect(original.codexSound).toBeFalsy()
+  loggedIn.mockResolvedValue(true)
+  expect((await f.store.read()).codexSound).toBe(true)
   await service.operate({ type: 'set-codex-sound-default', enabled: true })
   const reopened = new ExecutionSettingsStore(f.options), view = await reopened.read()
   expect(view.profile).toEqual(original.profile)
@@ -44,6 +65,9 @@ it('persists Codex Sound for new tasks without changing the shared profile or a 
   await service.operate({ type: 'set-codex-sound-default', enabled: false })
   expect(freezeSpeechSelection(await reopened.read())).toEqual(freezeSpeechSelection(original))
   expect(frozen.codexSound).toBe(true)
+  loggedIn.mockResolvedValue(false)
+  await service.operate({ type: 'set-codex-sound-default', enabled: true })
+  expect(freezeSpeechSelection(await reopened.read()).codexSound).toBeFalsy()
 })
 
 it('stores speech only after explicit selection, preserves it through old saves, and cold reads the same configuration', async () => {

@@ -6,12 +6,16 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { MediaCapabilityService, type MediaCapability, type MediaConnectionCapability } from '../../src/main/workbench/media/MediaCapabilityService'
 import { SpeechMediaJobAdapter } from '../../src/main/workbench/media/SpeechMediaJobAdapter'
 import { codexSoundCapability } from '../../src/main/workbench/media/CodexSound'
+import { LocalSpeech } from '../../src/main/workbench/media/LocalSpeech'
+import { KokoroInstaller } from '../../src/main/workbench/media/KokoroInstaller'
+import { KokoroSpeechSynthesizer } from '../../src/main/workbench/media/KokoroSpeechSynthesizer'
 import { CodexAppServerClient } from '../../src/main/workbench/execution/executors/CodexAppServerClient'
 import type { LocalSpeechSynthesizer } from '../../src/main/workbench/media/WindowsSpeechSynthesizer'
 import type { ModelConnectionSnapshot } from '../../src/shared/workbench/modelProvider'
 
 const roots: string[] = []
 afterEach(async () => {
+  vi.restoreAllMocks()
   for (const root of roots.splice(0)) {
     if (!path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('fixture outside temp')
     await fs.rm(root, { recursive: true, force: true })
@@ -55,6 +59,45 @@ async function fixture(fetchImpl?: typeof fetch, localImpl?: LocalSpeechSynthesi
   service.beginRun('author', { writable: true, capabilities })
   return { service, adapter, directory, local, fetcher, resolveConnection, credentialResolver, capabilities }
 }
+
+it('keeps Sound discovery and speech off the installer and reports engine-specific voices before sending', async () => {
+  const f = await fixture()
+  const installer = new KokoroInstaller(f.directory)
+  const install = vi.spyOn(installer, 'prepare').mockRejectedValue(new Error('unexpected installation'))
+  const voices = vi.spyOn(KokoroSpeechSynthesizer.prototype, 'voices').mockRejectedValue(new Error('pack missing'))
+  const desktop = new LocalSpeech(f.local, f.directory, 'windows', installer)
+  const adapter = new SpeechMediaJobAdapter({ directory: f.directory, desktop })
+  const service = new MediaCapabilityService([adapter])
+  service.beginRun('sound', { writable: true, capabilities: [codexSoundCapability], ...adapter.localRoute(undefined, 'full') })
+  expect(service.authorSpeechEngine('sound')).toBe('codex')
+  expect((await service.discover('sound'))[0]).toMatchObject({ route: 'codex-sound', status: 'available' })
+  const line = { kind: 'speech' as const, prompt: 'Hello', role: 'teacher' }
+  expect(await service.start('sound', { ...line, voice: 'bogus' })).toMatchObject({
+    status: 'rejected', reason: expect.stringMatching(/女1、男1、女2、男2.*role/),
+  })
+  expect(voices).not.toHaveBeenCalled()
+  expect(await service.start('sound', { ...line, engine: 'local' })).toMatchObject({ status: 'not-configured', reason: expect.stringContaining('不自动安装') })
+  expect(install).not.toHaveBeenCalled()
+  expect(f.service.authorSpeechEngine('author')).toBe('local')
+  expect(await f.service.start('author', { ...line, voice: 'bogus' })).toMatchObject({
+    status: 'rejected', reason: expect.stringContaining('Fixture local voice'),
+  })
+})
+
+it('selects Kokoro for local speed and forwards the declared limits to synthesis', async () => {
+  const f = await fixture()
+  vi.spyOn(KokoroSpeechSynthesizer.prototype, 'voices').mockResolvedValue([{ name: 'af_heart', culture: 'en-US' }])
+  const synth = vi.spyOn(KokoroSpeechSynthesizer.prototype, 'synthesize').mockResolvedValue(Buffer.from(wavFixture()))
+  const desktop = new LocalSpeech(f.local, f.directory, 'windows')
+  const adapter = new SpeechMediaJobAdapter({ directory: f.directory, desktop })
+  const service = new MediaCapabilityService([adapter])
+  service.beginRun('local', { writable: true, ...adapter.localRoute(undefined, 'full') })
+  expect((await desktop.capability()).speech.speed).toMatchObject({ min: .5, max: 2 })
+  for (const speed of [.5, 2]) {
+    expect(await service.start('local', { kind: 'speech', prompt: 'Hello', speed })).toMatchObject({ status: 'started', job: { engine: 'local', speed } })
+    expect(synth).toHaveBeenLastCalledWith({ text: 'Hello', voice: 'af_heart', speed }, expect.any(AbortSignal))
+  }
+})
 
 it('never buys or resubmits speech if Codex Sound loses the reply and keeps explicit offline speech available', async () => {
   const f = await fixture()

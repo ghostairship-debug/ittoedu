@@ -24,12 +24,17 @@ function fixture() {
   return { state, api, onSaved: vi.fn() }
 }
 
-it('switches the Codex Sound preference independently of the speech API', async () => {
+it.each([true, false])('shows the effective Sound default (%s) and saves the opposite preference independently', async enabled => {
   const f = fixture()
+  f.state.codexSound = enabled
   const api = { ...f.api, setCodexSoundDefault: vi.fn(async (enabled: boolean) => { f.state.codexSound = enabled }) }
   render(<SpeechSettingsSection settings={f.state} api={api} onSaved={f.onSaved} />)
-  fireEvent.click(screen.getByRole('checkbox', { name: '新任务默认使用 Codex Sound 配音' }))
-  await waitFor(() => expect(f.onSaved).toHaveBeenCalledWith(expect.objectContaining({ codexSound: true })))
+  const toggle = screen.getByRole('checkbox', { name: '新任务默认使用 Codex Sound 配音' })
+  expect(toggle).toHaveProperty('checked', enabled)
+  expect(screen.getByText(/登录 ChatGPT 或本机 Codex 后默认启用/)).toBeInTheDocument()
+  fireEvent.click(toggle)
+  await waitFor(() => expect(f.onSaved).toHaveBeenCalledWith(expect.objectContaining({ codexSound: !enabled })))
+  expect(api.setCodexSoundDefault).toHaveBeenCalledWith(!enabled)
   expect(f.api.saveProfile).not.toHaveBeenCalled()
 })
 

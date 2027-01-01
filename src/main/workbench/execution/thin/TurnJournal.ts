@@ -11,7 +11,7 @@ import type { BrainExecutor } from '../executors/types'
 import type { NodeName, SourceCommit, ThinRuntimeOptions, DeliveryOperation, DeliveryResult, TargetReceipt } from './types'
 
 const labels: Record<NodeName, string> = { main_session: '主会话', author: '作者', host_deliver: '保存与交付',
-  final_reply: '整理交付回执', open_agent: '开放任务' }
+  visual_review: '核查渲染画面', final_reply: '整理交付回执', open_agent: '开放任务' }
 
 /** One projection of provider, Pi, CLI and delivery facts into the existing desktop journal. */
 export class TurnJournal {
@@ -51,7 +51,7 @@ export class TurnJournal {
   private async begin(requestId: string, selection: ModelSelection) {
     const { connection, model } = selection
     const request: ExecutionModelRecord = { requestId, state: 'sending',
-      ...(this.node === 'author' && { kind: 'file-author' }),
+      ...((this.node === 'author' || this.node === 'visual_review') && { kind: 'file-author' }),
       selection: { connectionId: connection.id, connectionRevision: connection.revision,
         model, provider: connection.provider, billingKind: connection.billing.kind } }
     this.record.requests.push(request)
@@ -126,7 +126,7 @@ export class TurnJournal {
     } }
   }
 
-  codex(executor: BrainExecutor): ThinRuntimeOptions['codex'] {
+  codex(executor: BrainExecutor): NonNullable<ThinRuntimeOptions['codex']> {
     return { runTurn: async (input, notify) => {
       const request = await this.begin(randomUUID(), this.record.input.selection)
       try {

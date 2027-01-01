@@ -9,7 +9,6 @@ export const produceModeGuide = '代码动画、有声动画、动态漫画、�
 const produce = z.strictObject({ ...destinations, action: z.enum(['create', 'edit']),
   mode: z.enum(['html', 'project', 'animation', 'office', 'glx']).optional().describe(produceModeGuide),
   save: z.boolean().optional().describe('默认 true 保存本次修改的原稿。用户明确要求先别保存或仅改草稿时设为 false。'),
-  observe: z.boolean().optional().describe('仅在用户明确要求视觉核查、查看渲染画面或视觉返修时设为 true，日常创作与常规修改省略。'),
   needReply: z.boolean().optional(), instruction: name.optional() })
 const deliver = z.strictObject({ ...destinations, save: z.boolean().optional() })
 const rangeRead = { from: name.optional(), directory: name.optional(), start: z.int().nonnegative().optional(),
@@ -34,7 +33,9 @@ const image = z.strictObject({ to: name, prompt: name, references: z.array(name)
   quality: z.enum(['auto', 'low', 'medium', 'high']).optional(), background: z.enum(['auto', 'opaque', 'transparent']).optional() })
 
 export const nodeSchemas = {
-  main_session: { read: z.strictObject(rangeRead), patch: mainPatch, produce, deliver },
-  author: { read, write, patch, observe, speak, sound, image },
+  main_session: { read: z.strictObject(rangeRead), patch: mainPatch, produce, deliver,
+    review_visual: observe.extend({ from: name, question: name.optional() }) },
+  author: { read, write, patch, speak, sound, image },
+  visual_review: { read, observe },
   final_reply: {},
 }

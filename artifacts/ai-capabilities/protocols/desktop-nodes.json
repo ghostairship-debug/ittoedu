@@ -49,90 +49,6 @@
         ],
         "type": "object"
       },
-      "observe": {
-        "$schema": "http://json-schema.org/draft-07/schema#",
-        "additionalProperties": false,
-        "properties": {
-          "count": {
-            "maximum": 8,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "duration": {
-            "type": "number"
-          },
-          "fps": {
-            "type": "number"
-          },
-          "from": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "height": {
-            "maximum": 720,
-            "minimum": 90,
-            "type": "integer"
-          },
-          "includeAudio": {
-            "type": "boolean"
-          },
-          "range": {
-            "items": {
-              "type": "number"
-            },
-            "maxItems": 2,
-            "minItems": 2,
-            "type": "array"
-          },
-          "region": {
-            "additionalProperties": false,
-            "properties": {
-              "height": {
-                "exclusiveMinimum": 0,
-                "maximum": 9007199254740991,
-                "type": "integer"
-              },
-              "width": {
-                "exclusiveMinimum": 0,
-                "maximum": 9007199254740991,
-                "type": "integer"
-              },
-              "x": {
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
-              },
-              "y": {
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
-              }
-            },
-            "required": [
-              "x",
-              "y",
-              "width",
-              "height"
-            ],
-            "type": "object"
-          },
-          "times": {
-            "items": {
-              "minimum": 0,
-              "type": "number"
-            },
-            "maxItems": 8,
-            "minItems": 1,
-            "type": "array"
-          },
-          "width": {
-            "maximum": 1280,
-            "minimum": 160,
-            "type": "integer"
-          }
-        },
-        "type": "object"
-      },
       "patch": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
@@ -498,10 +414,6 @@
           "needReply": {
             "type": "boolean"
           },
-          "observe": {
-            "description": "仅在用户明确要求视觉核查、查看渲染画面或视觉返修时设为 true，日常创作与常规修改省略。",
-            "type": "boolean"
-          },
           "offline": {
             "minLength": 1,
             "type": "string"
@@ -604,6 +516,235 @@
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "review_visual": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "maximum": 8,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "duration": {
+            "type": "number"
+          },
+          "fps": {
+            "type": "number"
+          },
+          "from": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "height": {
+            "maximum": 720,
+            "minimum": 90,
+            "type": "integer"
+          },
+          "includeAudio": {
+            "type": "boolean"
+          },
+          "question": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "range": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "region": {
+            "additionalProperties": false,
+            "properties": {
+              "height": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "width": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "x": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "y": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ],
+            "type": "object"
+          },
+          "times": {
+            "items": {
+              "minimum": 0,
+              "type": "number"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "type": "array"
+          },
+          "width": {
+            "maximum": 1280,
+            "minimum": 160,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from"
+        ],
+        "type": "object"
+      }
+    },
+    "visual_review": {
+      "observe": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "maximum": 8,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "duration": {
+            "type": "number"
+          },
+          "fps": {
+            "type": "number"
+          },
+          "from": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "height": {
+            "maximum": 720,
+            "minimum": 90,
+            "type": "integer"
+          },
+          "includeAudio": {
+            "type": "boolean"
+          },
+          "range": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "region": {
+            "additionalProperties": false,
+            "properties": {
+              "height": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "width": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "x": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "y": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ],
+            "type": "object"
+          },
+          "times": {
+            "items": {
+              "minimum": 0,
+              "type": "number"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "type": "array"
+          },
+          "width": {
+            "maximum": 1280,
+            "minimum": 160,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "read": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "properties": {
+          "audio": {
+            "description": "当前原稿的起止秒，终点不含。按 data-at 和标注时长取相交音轨及相关原文。",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "directory": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "end": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "find": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "from": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "start": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tracks": {
+            "description": "可选类别。other 包含未分类的 audio。",
+            "items": {
+              "enum": [
+                "speech",
+                "music",
+                "sfx",
+                "other"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
           }
         },
         "type": "object"

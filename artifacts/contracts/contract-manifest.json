@@ -71,13 +71,19 @@
       "name": "execution.main_session.produce",
       "file": "execution.main_session.produce.schema.json",
       "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
-      "sha256": "20f92aef6e1a874aff460afa5b9b5f97f83eae4725a782b97f26a20b0d5e49ba"
+      "sha256": "4905a0163ddfb6bcaf9d539cfa3e57271942c3cd5300521f1b832e9c98dd1fa0"
     },
     {
       "name": "execution.main_session.deliver",
       "file": "execution.main_session.deliver.schema.json",
       "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
       "sha256": "6e84d249383166a2d86d06bfbd5ad60901520933e92d20d15411f75042766fc7"
+    },
+    {
+      "name": "execution.main_session.review_visual",
+      "file": "execution.main_session.review_visual.schema.json",
+      "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
+      "sha256": "d0ccf65abc23f758bc87d5e8afa9cb4255926a1204308d2024f1ce21e09124ff"
     },
     {
       "name": "execution.author.read",
@@ -98,12 +104,6 @@
       "sha256": "6ac9e343761bddf9d81e1a278b63d03895678479f729f6ecd3875e7293c2b542"
     },
     {
-      "name": "execution.author.observe",
-      "file": "execution.author.observe.schema.json",
-      "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
-      "sha256": "e5895347ff982f9a060d1f5088e1181de4f45e457f9e9f8c4270bf80d2a15f9e"
-    },
-    {
       "name": "execution.author.speak",
       "file": "execution.author.speak.schema.json",
       "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
@@ -120,6 +120,18 @@
       "file": "execution.author.image.schema.json",
       "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
       "sha256": "92d22b3420316f742daa7f65f24f735ce8a4536b465dbf82a81d1b49790db55a"
+    },
+    {
+      "name": "execution.visual_review.read",
+      "file": "execution.visual_review.read.schema.json",
+      "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
+      "sha256": "a13a78bebb81f8b6c79e146ef942f79e861aa85cb062ddb4ed1cd386aad14742"
+    },
+    {
+      "name": "execution.visual_review.observe",
+      "file": "execution.visual_review.observe.schema.json",
+      "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
+      "sha256": "e5895347ff982f9a060d1f5088e1181de4f45e457f9e9f8c4270bf80d2a15f9e"
     },
     {
       "name": "execution.permission-mode",

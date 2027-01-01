@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { normalizeContext } from '@earendil-works/pi-ai'
 import { wavFixture } from '../helpers/glxMediaResources'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { workbenchExportWriter } from '../../src/main/workbench/workbenchDeliveryAdapters'
 import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
 import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
@@ -63,7 +64,8 @@ function script(...answers: (string | ReturnType<typeof call>[])[]) {
   return { requests, provider, selection: { ...api, apiProtocol: 'openai-chat' as const } }
 }
 
-async function fixture(model = script(), existing?: string) {
+async function fixture(model = script(), existing?: string,
+  buildVideo?: import('../../src/main/workbench/delivery/DocumentDeliveryService').DocumentDeliveryServiceOptions['buildVideo']) {
   const root = existing ?? await fs.mkdtemp(path.join(os.tmpdir(), 'thin-core-'))
   if (!existing) roots.push(root)
   const workspaceRoot = path.join(root, 'work')
@@ -78,10 +80,7 @@ async function fixture(model = script(), existing?: string) {
     resolveSaveDestination: async ({ requested }) => requested,
     resolveExportDestination: async ({ requested }) => requested ?? null,
     buildHtml: async (_, snapshot) => ({ bytes: Buffer.from(snapshot.model.source), warnings: [] }),
-    writer: { inspect: async () => null, async writeNew(file, bytes) {
-      await fs.writeFile(file, bytes, { flag: 'wx' })
-      return { fileVersion: 'test-version' }
-    } },
+    buildVideo, writer: workbenchExportWriter,
   })
   const host: ThinHost = { workspaceRoot, documents, delivery, authorize: async () => {} }
   const authors = new AuthorSessionStore(path.join(root, 'authors'))
@@ -205,7 +204,7 @@ it('rejects whole-page writes and seals the main batch on handoff, including mix
   expect(f.nodes).toEqual(['main_session', 'author', 'host_deliver', 'final_reply'])
   expect(run.reply).toBe('只依据回执简答')
   expect(model.requests).toHaveLength(3)
-  expect(model.requests[0].tools?.map(t => t.name)).toEqual(['read', 'patch', 'produce', 'deliver'])
+  expect(model.requests[0].tools?.map(t => t.name)).toEqual(['read', 'review_visual', 'patch', 'produce', 'deliver'])
   expect(JSON.stringify(model.requests[1].messages)).toContain('主会话禁止整写')
   expect(model.requests[2].tools).toEqual([])
   expect(JSON.stringify(model.requests[2].messages)).toContain('delivered')
@@ -315,14 +314,15 @@ it('checks relative assets against the workspace and only parses executable scri
   expect((await writeFile('bad.mjs', 'const x = ;')).checks.syntaxErrors[0]).toContain('bad.mjs: SyntaxError')
 })
 
-it.each(['html', 'animation', 'project'] as const)('offers observe only on explicit %s handoff', async mode => {
+it.each(['html', 'animation', 'project'] as const)('keeps observe outside %s authoring', async mode => {
   const f = await fixture()
-  for (const observe of [undefined, false, true]) {
-    const tools = new HostNodeTools(f.host, 'run', 'author', to, undefined, { mode, observe })
-    expect(tools.projection.admittedNames.has('observe')).toBe(observe === true)
-    expect(tools.systemPrompt).toContain('write(done: true)')
-    if (observe) expect(tools.systemPrompt).toContain('尽可能少用')
-  }
+  const main = new HostNodeTools(f.host, 'run', 'main_session')
+  expect(main.projection.apiTools.find(t => t.name === 'produce')!.inputSchema.properties).not.toHaveProperty('observe')
+  const tools = new HostNodeTools(f.host, 'run', 'author', to, undefined, { mode })
+  expect(tools.projection.admittedNames.has('observe')).toBe(false)
+  expect(tools.systemPrompt).toContain('write(done: true)')
+  expect(tools.systemPrompt).toContain('import * as THREE')
+  if (mode !== 'html') expect(tools.tools.find(t => t.name === 'speak')?.description).toContain('不要猜测 voice')
 })
 
 it('gives a cold author a small live draft as the patch basis without repeating it', async () => {
@@ -353,19 +353,39 @@ it('gives a cold author a small live draft as the patch basis without repeating 
   }
 })
 
-it('shares opted-in tools with controlled Codex and carries PNG bytes through repeated observations', async () => {
+it('isolates controlled Codex visual review and carries PNG bytes through repeated observations', async () => {
   const f = await fixture()
+  await fs.writeFile(f.file(), source)
   const video = await import('../../src/main/workbench/video/exportVideo')
   const sample = vi.spyOn(video, 'samplePageFrames').mockResolvedValue({ duration: 90, warnings: [], errors: [],
     frames: [{ seconds: 62, width: 4, height: 3, url: dataUrl, pixelHash: 'fixture' }] })
-  const apiTools = new HostNodeTools(f.host, 'api', 'author', to, undefined, { observe: true })
+  const apiTools = new HostNodeTools(f.host, 'api', 'visual_review', to)
+  expect(apiTools.projection.mcpAllowList).toEqual(['read', 'observe'])
+  expect(apiTools.systemPrompt).toContain('尽可能少用')
   const graph = f.graph()
+  let reviewed = false
+  let finishing = false
+  f.options.onTool = async event => {
+    if (event.type === 'tool_execution_end' && event.toolName === 'observe') {
+      finishing = true
+      expect(graph.steer('记录回执期间的插话')).toBe(false)
+    }
+  }
   f.options.codex = { async runTurn(req) {
     expect(req.mode).toBe('controlled')
-    expect(req.toolProjection.codexDynamicTools).toEqual(apiTools.projection.apiTools)
     const invoke = (name: string, input: Record<string, unknown>) =>
       req.toolExecutor!.execute({ name, input, callId: randomUUID() }, req.signal)
-    expect((await invoke('write', { to, text: source })).isError).toBeFalsy()
+    if (req.toolProjection.profile === 'main-session') {
+      if (reviewed) {
+        expect(JSON.stringify(req.messages)).toContain('画面正常')
+        expect((await invoke('read', { from: to })).isError).toBeFalsy()
+        return { text: '已核查', outcome: 'completed' }
+      }
+      await invoke('review_visual', { from: to, question: '是否遮挡' })
+      return { text: '', outcome: 'completed' }
+    }
+    expect(req.toolProjection.codexDynamicTools).toEqual(apiTools.projection.apiTools)
+    await expect(invoke('write', { to, text: source })).rejects.toThrow('未准入')
     for (const input of [{ region: { x: 637, y: 0, width: 4, height: 3 } }, { width: 1281 }, { height: 721 },
       { width: 159 }, { height: 89 }, { times: Array(9).fill(0) }, { count: 9 }])
       expect((await invoke('observe', input)).isError).toBe(true)
@@ -388,14 +408,14 @@ it('shares opted-in tools with controlled Codex and carries PNG bytes through re
     expect((await invoke('observe', { times: [0, 1, 2, 3, 4, 5, 6, 7] })).isError).toBeFalsy()
     expect(sample).toHaveBeenCalledTimes(4)
     await expect(invoke('run', {})).rejects.toThrow('未准入')
-    return { text: 'CLI 交稿', outcome: 'completed' }
+    reviewed = true
+    return { text: '画面正常', outcome: 'completed' }
   } }
-  const run = await graph.run(start({ direct: { ...create, mode: 'animation', observe: true }, authorEngine: 'codex' }))
-  expect(run).toMatchObject({ status: 'completed', reply: 'CLI 交稿' })
-  const history = await f.authors.load('c', 'work')
-  expect(history.messages.find(m => m.role === 'toolResult' && m.toolName === 'observe' && !m.isError)).toMatchObject({
-    content: [expect.anything(), { type: 'image', data: png, mimeType: 'image/png' }],
-  })
+  const run = await graph.run(start({ controlled: { kind: 'codex-cli' } }))
+  expect(run).toMatchObject({ status: 'completed', reply: '已核查' })
+  expect(finishing).toBe(true)
+  expect(f.nodes).toEqual(['main_session', 'visual_review', 'main_session'])
+  expect((await f.authors.load('c', 'work')).messages).toEqual([])
 })
 
 it('keeps a controlled author partial when its only edit failed', async () => {
@@ -406,8 +426,8 @@ it('keeps a controlled author partial when its only edit failed', async () => {
     expect(edit.isError).toBe(true)
     return { text: '已完成', outcome: 'completed' }
   } }
-  const run = await f.graph().run(start({ direct: create, authorEngine: 'codex' }))
-  expect(run).toMatchObject({ status: 'partial', unresolved: [expect.stringContaining('未找到待改文件')] })
+  const run = await f.graph().run(start({ direct: create, controlled: { kind: 'codex-cli' } }))
+  expect(run).toMatchObject({ status: 'partial', unresolved: [expect.stringContaining('未找到待改文件'), expect.stringContaining('未创建目标入口')] })
   expect(f.nodes).toEqual(['author'])
 })
 
@@ -482,6 +502,32 @@ it('steers an active Pi turn through the real Chat adapter and ends without a se
   expect(bodies).toHaveLength(2)
   expect(JSON.parse(bodies[1]).messages.at(-1)).toMatchObject({ role: 'user', content: '新要求' })
   expect(graph.steer('晚到')).toBe(false)
+})
+
+it('keeps steering attached to the remaining worker and never broadcasts a run-level note', async () => {
+  const model = script('first', 'second', 'updated')
+  const f = await fixture(model)
+  const graph = f.graph()
+  const signal = new AbortController().signal
+  const gates: (() => void)[] = []
+  const stream = model.provider.stream
+  model.provider.stream = async function* (request, options) {
+    if (gates.length < 2) await new Promise<void>(resolve => gates.push(resolve))
+    yield* stream(request, options)
+  }
+  const one = graph.worker('one', 'first input', 'worker', [], signal)
+  await vi.waitFor(() => expect(gates).toHaveLength(1))
+  const two = graph.worker('two', 'second input', 'worker', [], signal)
+  await vi.waitFor(() => expect(gates).toHaveLength(2))
+  expect(graph.steer('ambiguous')).toBe(false)
+  gates[0]()
+  expect(await one).toBe('first')
+  expect(graph.steer('remaining worker only')).toBe(true)
+  gates[1]()
+  expect(await two).toBe('updated')
+  expect(JSON.stringify(model.requests)).not.toContain('ambiguous')
+  expect(JSON.stringify(model.requests[2].messages.at(-1))).toContain('remaining worker only')
+  expect(graph.steer('late')).toBe(false)
 })
 
 it('ends truncated, failed and cancelled streams once and never replays an unknown outcome', async () => {
@@ -691,7 +737,8 @@ it.each(['pi', 'codex'] as const)('never treats a same-batch %s read as the mode
     expect((await edit).isError).toBeFalsy()
     return { text: '完成', outcome: 'completed' }
   } }
-  const run = await f.graph().run(start({ authorEngine, direct: { action: 'edit', to: name } }))
+  const run = await f.graph().run(start({ controlled: authorEngine === 'codex' ? { kind: 'codex-cli' } : undefined,
+    direct: { action: 'edit', to: name } }))
   expect(run.status).toBe('completed')
   expect(await fs.readFile(f.file(name), 'utf8')).toBe('title C\nfooter B')
   expect((await f.authors.load('c', 'work')).files[name].text).toBe('title C\nfooter A')
@@ -734,7 +781,53 @@ it('retains manual timing even when it equals the first recording length', () =>
   expect(completeSoloAudio(first, to, clips(5))).toContain('data-duration="1.5"')
 })
 
-it('invalidates stale full-file baseline after a partial read exposes a human edit (A/B -> B/B)', async () => {
+it.each(['author', 'main_session'] as const)('anchors a %s partial read to its original object when the old quote moves', async node => {
+  const f = await fixture()
+  const original = '<body><p id="title">初稿</p><p id="a">红花</p><p id="b">绿叶</p></body>'
+  const live = original.replace('初稿', '用户署名').replace('红花', '荷花').replace('绿叶', '红花')
+  await fs.writeFile(f.file(), original)
+  const doc = await f.host.documents.open(f.file())
+  const session = { messages: [], files: {} }
+  const tools = new HostNodeTools(f.host, 'r', node, to, session)
+  const act = (name: string, input: object) => tools.tools.find(t => t.name === name)!.execute(randomUUID(), input)
+  await act('read', { start: 0, end: node === 'author' ? original.length : original.indexOf('绿叶') })
+  tools.commitReadBaselines()
+  await f.host.documents.internalAPI.dispatch({ documentId: doc.documentId, epoch: doc.epoch, actor: 'human',
+    operationId: randomUUID(), baseRevision: doc.revision, mutation: { type: 'command', command: { type: 'markdown.replace', source: live } } })
+  await act('read', { start: 0, end: 24 })
+  tools.commitReadBaselines()
+  const patch = (old: string, text: string) => act('patch', { to, changes: [{ old, text }] })
+  await expect(patch('红花', '玫瑰')).rejects.toThrow()
+  expect((await f.host.documents.internalAPI.read(doc.documentId)).model.source).toBe(live)
+  await patch('用户署名', '新署名')
+  if (node === 'main_session') await expect(patch('id="b">红花', 'id="b">错改')).rejects.toThrow()
+  const start = live.indexOf('荷花') - 1
+  await act('read', { start, end: start + 2 })
+  tools.commitReadBaselines()
+  await patch('荷花', '玫瑰')
+  expect((await f.host.documents.internalAPI.read(doc.documentId)).model.source).toBe(live.replace('用户署名', '新署名').replace('荷花', '玫瑰'))
+})
+
+it('maps a persisted fragment across unrelated changes without granting other locations', async () => {
+  const f = await fixture()
+  const original = '<main><p id="a">红花</p><p id="b">红花</p></main>'
+  await fs.writeFile(f.file(), original)
+  const doc = await f.host.documents.open(f.file())
+  const session = { messages: [], files: {} }
+  const first = new HostNodeTools(f.host, 'r', 'author', to, session)
+  const start = original.indexOf('红花')
+  await first.tools.find(t => t.name === 'read')!.execute('read', { start, end: start + 2 })
+  first.commitReadBaselines()
+  await f.authors.save('c', 'work', session)
+  const next = new HostNodeTools(f.host, 's', 'author', to, await f.authors.load('c', 'work'))
+  const live = '<header>署名</header>' + original
+  await f.host.documents.internalAPI.dispatch({ documentId: doc.documentId, epoch: doc.epoch, actor: 'human',
+    operationId: randomUUID(), baseRevision: doc.revision, mutation: { type: 'command', command: { type: 'markdown.replace', source: live } } })
+  await next.tools.find(t => t.name === 'patch')!.execute('patch', { to, changes: [{ old: '红花', text: '玫瑰' }] })
+  expect((await f.host.documents.internalAPI.read(doc.documentId)).model.source).toBe(live.replace('红花', '玫瑰'))
+})
+
+it('rejects a stale ambiguous quote after a partial read exposes a human edit (A/B -> B/B)', async () => {
   const f = await fixture(script([]))
   const file = path.join(f.host.workspaceRoot, 'notes.txt')
   await fs.writeFile(file, 'A\nB')
@@ -753,6 +846,78 @@ it('invalidates stale full-file baseline after a partial read exposes a human ed
   const patched = await tools.brain.execute({ callId: 'c3', name: 'patch', input: { to: 'notes.txt', changes: [{ old: 'B', text: 'C' }] } }, new AbortController().signal)
   expect(patched.isError).toBe(true)
   expect((await f.host.documents.internalAPI.read(doc.documentId)).model.source).toBe('B\nB')
+})
+
+it('keeps repeated unsaved edits on the same live draft, including its undo history', async () => {
+  const model = script([call('produce', { ...create, save: false })], [write()],
+    [call('patch', { to, changes: [{ old: '原文', text: '第二版' }] })], [call('read', {})],
+    [call('write', { to, text: source.replace('原文', '第三版'), done: true })])
+  const f = await fixture(model)
+  const ids: string[] = []
+  f.host.onCommit = async commit => { ids.push(commit.documentId) }
+  expect(await f.graph().run(start())).toMatchObject({ status: 'completed', delivery: { targets: [{ status: 'skipped' }] } })
+  expect(ids).toHaveLength(3)
+  expect(new Set(ids).size).toBe(1)
+  expect(JSON.stringify(model.requests.at(-1)!.messages.at(-1))).toContain('第二版')
+  expect(await f.host.documents.internalAPI.read(ids[0])).toMatchObject({ dirty: true, undoDepth: 3,
+    binding: { kind: 'untitled' }, model: { source: source.replace('原文', '第三版') } })
+  expect(await fs.readdir(f.host.workspaceRoot)).toEqual([])
+})
+
+it('reports missing creation and export targets without a repair request', async () => {
+  const f = await fixture(script([call('produce', { ...create, offline: 'lesson.html' })], '已完成'))
+  const run = await f.graph().run(start())
+  expect(run).toMatchObject({ status: 'partial', unresolved: [expect.stringMatching(/index.html.*lesson.html/)] })
+  expect(f.nodes).toEqual(['main_session', 'author'])
+  expect(await fs.readdir(f.host.workspaceRoot)).toEqual([])
+})
+
+it('retains the complete delivery when final reply streaming breaks', async () => {
+  const f = await fixture(script([call('produce', { ...create, offline: 'copy.html', needReply: true })],
+    [call('write', { to, text: source, done: true })]))
+  const run = await f.graph().run(start())
+  expect(run).toMatchObject({ status: 'partial', unresolved: [expect.stringContaining('交付已完成，但最终说明生成失败')],
+    delivery: { status: 'completed', missing: [], targets: [{ kind: 'source', status: 'delivered' },
+      { kind: 'html-offline', status: 'delivered', fact: { path: f.file('copy.html'), fileVersion: expect.any(String) } }] } })
+  expect(await fs.readFile(f.file('copy.html'), 'utf8')).toBe(source)
+})
+
+it('recovers only the recorded export version and leaves a replacement intact', async () => {
+  const f = await fixture()
+  await fs.writeFile(f.file(), source)
+  const doc = await f.host.documents.open(f.file())
+  const coordinator = new HostDeliveryCoordinator(f.host)
+  const prior: NonNullable<ThinHost['priorDeliveries']> = []
+  f.host.onDeliveryStart = async operation => { prior.push(operation) }
+  const plan = { action: 'deliver' as const, to, offline: 'copy.html' }
+  const first = await coordinator.deliver('r', plan)
+  expect(first.status).toBe('completed')
+  f.host.priorDeliveries = prior
+  const recover = () => coordinator.recover('html-offline', f.file('copy.html'), doc)
+  expect(await recover()).toMatchObject({ status: 'delivered', reusedFrom: 'r' })
+  await fs.writeFile(f.file('copy.html'), '手改替换')
+  expect(await recover()).toMatchObject({ status: 'failed', error: expect.stringContaining('保留现文件') })
+  expect((await coordinator.deliver('s', plan)).status).toBe('partial')
+  expect(await fs.readFile(f.file('copy.html'), 'utf8')).toBe('手改替换')
+  expect(prior).toHaveLength(1)
+})
+
+it('marks submitted movies independently of pairing and never promotes dirty drafts', async () => {
+  const flags: unknown[] = []
+  const f = await fixture(script(), undefined, async (_, request, __, render) => {
+    if (request.format === 'mp4') flags.push({ paired: render?.paired, submitted: render?.submitted })
+    throw new Error('stop at renderer')
+  })
+  await fs.writeFile(f.file(), source)
+  const doc = await f.host.documents.open(f.file())
+  const coordinator = new HostDeliveryCoordinator(f.host)
+  const plan = { action: 'deliver' as const, to, mp4: 'cut.mp4', video: { duration: 2 } }
+  await coordinator.deliver('single', plan)
+  await coordinator.deliver('pair', { ...plan, playback: 'play.html' })
+  await f.host.documents.internalAPI.dispatch({ documentId: doc.documentId, epoch: doc.epoch, actor: 'human',
+    operationId: randomUUID(), baseRevision: doc.revision, mutation: { type: 'command', command: { type: 'markdown.replace', source: source + ' ' } } })
+  await coordinator.deliver('draft', { ...plan, save: false, playback: 'play.html' })
+  expect(flags).toEqual([{ paired: false, submitted: true }, { paired: true, submitted: true }, { paired: true, submitted: false }])
 })
 
 it('does not export on pure text reply and blocks export if human edits after an unchanged write', async () => {

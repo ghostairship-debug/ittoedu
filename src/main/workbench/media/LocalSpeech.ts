@@ -12,6 +12,7 @@ const alternatives = '请在本机配音设置中安装 Kokoro，或明确选择
 export interface LocalSpeechRequest {
   input: MediaGenerateInput
   permission: ExecutionPermissionMode
+  allowInstall?: boolean
   signal: AbortSignal
   preparation: { failure?: string }
 }
@@ -56,12 +57,12 @@ export class LocalSpeech {
     const language = input?.language?.toLowerCase()
     const supported = !language || localSpeechLanguages.some(l => l.toLowerCase() === language || l.startsWith(language + '-'))
     const specificVoice = input?.voice ? (isKokoroVoice(input.voice) ? 'kokoro' : 'windows') : undefined
-    const needsCast = supported && (input?.role || language === 'en' || language?.startsWith('en-'))
-    const required = selection?.engine ?? specificVoice ?? (this.defaultEngine === 'kokoro' || needsCast ? 'kokoro' : undefined)
+    const needsKokoro = supported && (input?.speed !== undefined || input?.role || language === 'en' || language?.startsWith('en-'))
+    const required = selection?.engine ?? specificVoice ?? (this.defaultEngine === 'kokoro' || needsKokoro ? 'kokoro' : undefined)
     if (required === 'kokoro' && !supported && !input?.voice)
       throw new Error(`Kokoro 没有支持 ${input?.language} 的声音。可选普通话、美式英语或英式英语。`)
     if (selection && specificVoice && selection.engine !== specificVoice)
-      throw new Error('指定声音与本机配音设置不符，请使用已选声库中的声音。')
+      throw new Error('指定声音与本机配音设置不符。请省略 voice，用 role 自动分配。')
     let engine = required ?? (supported && this.kokoro ? 'kokoro' : 'windows')
     if (request?.permission === 'read-only' && required !== 'kokoro')
       throw new Error('只读任务可查询声库，不能生成录音。')
@@ -73,8 +74,8 @@ export class LocalSpeech {
         engine = 'windows'
         voices = await this.voices(engine)
       } else {
-        if (request?.permission !== 'full' || !this.installer)
-          throw new Error(`缺少 Kokoro 模型或运行库。${request && request.permission !== 'full' ? '当前权限不自动安装。' : ''}${alternatives}`)
+        if (request?.permission !== 'full' || request.allowInstall === false || !this.installer)
+          throw new Error(`缺少 Kokoro 模型或运行库。${request?.allowInstall === false ? '已启用 OpenAI Sound，不自动安装。' : request && request.permission !== 'full' ? '当前权限不自动安装。' : ''}${alternatives}`)
         // Stop a batch from restarting a cancelled/failed download on every
         // line. A manual install still takes effect on the next voices() call.
         if (request.preparation.failure) throw new Error(request.preparation.failure)

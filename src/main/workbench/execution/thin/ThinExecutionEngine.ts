@@ -12,7 +12,7 @@ import { directOutputIssue, type ExecutionDocumentBinding, type ExecutionRunReco
 import type { ExecutionEvent } from '../../../../shared/workbench/executionEvents'
 import { recordedPermissionMode, type ApprovalDecision } from '../../../../shared/workbench/executionPermission'
 import type { UserAnswer } from '../../../../shared/workbench/userQuestion'
-import type { ModelProvider } from '../../../../shared/workbench/modelProvider'
+import { modelAcceptsImages, type ModelProvider } from '../../../../shared/workbench/modelProvider'
 import type { NativeExecutionEnginePort, NativeExecutionStartOptions } from '../../delegation/NativeTaskRunner'
 import type { WebMaterialResult } from '../../network/WebResearchService'
 import type { AttachmentService } from '../../attachments/AttachmentService'
@@ -28,7 +28,8 @@ import { trustedRunDocumentIds, delegationJobProducer } from '../executionOutcom
 import type { ExecutionEventStore } from '../ExecutionEventStore'
 import type { ExecutionRunStore } from '../ExecutionRunStore'
 import { CodexAppServerExecutor } from '../executors/CodexAppServerExecutor'
-import { errorMessage, type BrainExecutorKind, type BrainExecutor } from '../executors/types'
+import { errorMessage, isObject, type BrainExecutorKind, type BrainExecutor } from '../executors/types'
+import { mediaKey } from './HostNodeTools'
 import { AuthorSessionStore } from './AuthorSessionStore'
 import { ThinExecutionGraph } from './ThinExecutionGraph'
 import { runStudioWorkflow } from './StudioWorkflow'
@@ -538,13 +539,23 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
     return structuredClone(record)
   }
 
-  private async priorDeliveries(parent: string) {
+  private async priorEffects(parent: string) {
     const operations: NonNullable<ThinHost['priorDeliveries']> = []
+    const priorUnknownMedia = new Set<string>()
     for (const runId of await this.options.runs.taskLineage(parent)) {
       const record = await this.options.runs.read(runId)
       if (!record) throw new Error('原交付记录不可读，未重放')
       for (const tool of record.tools.slice().reverse()) {
         const { name, input } = tool.call
+        if (['speak', 'sound', 'image'].includes(name) && !tool.notInvokedReason &&
+          tool.result?.kind === 'error' && tool.result.code === 'tool-outcome-unknown') {
+          const data = tool.result.data
+          const failed = isObject(data) && typeof data.failed === 'string' ? data.failed
+            : isObject(input) ? input.to : undefined
+          if (typeof failed === 'string' && record.input.workspaceRoot)
+            priorUnknownMedia.add(mediaKey(record.input.workspaceRoot, name, failed))
+          continue
+        }
         const gatewaySave = (name === 'file.save' || name === 'task.delivery') && !!tool.hostExpectedDocument
         if (tool.notInvokedReason || !gatewaySave && name !== 'document.save' && name !== 'document.export') continue
         const args = input as Partial<DeliveryOperation> & { format?: string }
@@ -565,16 +576,17 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
           revision: args.revision ?? tool.hostExpectedDocument?.revision ?? fact?.currentRevision ?? 0, fact })
       }
     }
-    return operations
+    return { priorDeliveries: operations, priorUnknownMedia }
   }
 
   private async execute(active: Active, turn: ThinRun) {
     const { record, log, signal, input: desktop } = active
     const { input } = record
     const provider = log.provider(this.options.provider, this.options.initialCompiler)
+    const codex = log.codex(this.codex)
     const workflow = !!record.workflow || !!input.workflow || !!input.pendingStudioPlan || input.orchestration === 'workflow'
     if (!workflow && (input.directOutput === 'text' || input.directOutput === 'html' || desktop.singlePass)) {
-      await desktop.direct(provider)
+      await desktop.direct(provider, codex)
       return
     }
     const host: ThinHost = {
@@ -588,7 +600,9 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
           return { kind: 'error', code: 'office-selection', message: '仅修改选区，不能用其他写入工具绕过范围限制。' }
       },
       selectionOnly: desktop.selectionOnly, onCommit: commit => log.commit(commit),
-      priorDeliveries: record.taskContinuedFrom ? await this.priorDeliveries(record.taskContinuedFrom) : undefined,
+      readOnly: input.permission === 'read-only',
+      canObserve: !!turn.controlled || modelAcceptsImages(input.selection.connection.capabilities.vision),
+      ...(record.taskContinuedFrom && await this.priorEffects(record.taskContinuedFrom)),
       onDeliveryStart: operation => log.beginDelivery(operation),
       onDelivery: target => log.delivered(target),
       authorizeImageReference: file => desktop.authorize(file, { name: 'image', external: true }),
@@ -600,7 +614,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
     }
     const graph = active.graph = new ThinExecutionGraph({
       host, store: this.options.runs, authors: this.authors, model: { provider, selection: input.selection },
-      codex: log.codex(this.codex), onTool: log.onTool,
+      codex, controlled: turn.controlled, onTool: log.onTool,
       allowOpenAgent: input.brainExecutor?.openAgentExecutor === 'codex-cli' && input.permission === 'full',
       onNode: async node => {
         await active.browser?.wait
@@ -620,7 +634,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
     if (result.delivery) log.remaining(result.delivery)
     if (result.unresolved?.length) record.remainingGoal = [...record.remainingGoal ?? [], ...result.unresolved]
     record.status = result.status === 'paused' ? 'interrupted' : result.status
-    if (result.delivery || turn.authorEngine === 'codex' || turn.chooseEntry) {
+    if (result.delivery || result.unresolved?.length || turn.controlled) {
       const receipts = result.delivery?.targets.filter(t => t.status === 'delivered').map(t => t.destination) ?? []
       const text = [result.reply || (receipts.length ? '已交付 ' + receipts.join('、') : ''),
         ...record.remainingGoal ?? []].filter(Boolean).join('\n')

@@ -31,7 +31,7 @@ function page(html = '') {
   window.requestAnimationFrame = cb => { queueMicrotask(() => cb(0)); return 1 }
   window.cancelAnimationFrame = vi.fn()
   const film = window.eval(filmModule().replace('export const film = ', '')) as
-    (duration: number, draw: (time: number) => void) => void
+    (duration: number, draw: (time: number, progress: number) => void) => void
   return { win: window, doc: window.document, film }
 }
 
@@ -51,7 +51,7 @@ it('只在调用 film 后装载底栏，暂停、拖动、继续和片尾重播�
   film(80, draw)
   next!(0)
   next!(now = 3000)
-  expect(draw).toHaveBeenLastCalledWith(3)
+  expect(draw).toHaveBeenLastCalledWith(3, 3 / 80)
   const root = doc.querySelector('[data-guoling-player]')!.shadowRoot!
   const controls = root.getElementById('controls')!
   const seek = root.getElementById('seek') as HTMLInputElement
@@ -66,7 +66,7 @@ it('只在调用 film 后装载底栏，暂停、拖动、继续和片尾重播�
   seek.dispatchEvent(new win.PointerEvent('pointerdown', { pointerId: 5, bubbles: true, composed: true }))
   seek.value = '56.5'
   seek.dispatchEvent(new win.Event('input'))
-  expect(draw).toHaveBeenLastCalledWith(56.5)
+  expect(draw).toHaveBeenLastCalledWith(56.5, 56.5 / 80)
   win.dispatchEvent(new win.PointerEvent('pointerup', { pointerId: 5 }))
   seek.click()
   controls.click()
@@ -74,11 +74,11 @@ it('只在调用 film 后装载底栏，暂停、拖动、继续和片尾重播�
   play.click()
   expect(play.getAttribute('aria-label')).toBe('暂停')
   next!(now += 500)
-  expect(draw).toHaveBeenLastCalledWith(57)
+  expect(draw).toHaveBeenLastCalledWith(57, 57 / 80)
   next!(now += 23000)
   expect(play.getAttribute('aria-label')).toBe('重播')
   screen.click()
-  expect(draw).toHaveBeenLastCalledWith(0)
+  expect(draw).toHaveBeenLastCalledWith(0, 0)
   expect(play.getAttribute('aria-label')).toBe('暂停')
 })
 
@@ -125,14 +125,14 @@ it('逐帧渲染只认宿主 step，静音审帧只画图，声音调度保留�
   expect(Reflect.get(win, Symbol.for('guoling.playback.duration'))).toBe(90)
   expect(doc.querySelector('[data-guoling-player]')).toBeNull()
   expect(raf).not.toHaveBeenCalled()
-  await clock.playbackRenderer()(45)
-  expect(draw).toHaveBeenCalledExactlyOnceWith(45)
+  for (const t of [0, 45, 90]) await clock.playbackRenderer()(t)
+  expect(draw.mock.calls).toEqual([[0, 0], [45, .5], [90, 1]])
   expect(media).not.toHaveBeenCalled()
   await clock.playbackRenderer()(0)
   draw.mockClear()
   await clock.step(0)
   await clock.step(.04)
-  expect(draw.mock.calls).toEqual([[0], [.04]])
+  expect(draw.mock.calls).toEqual([[0, 0], [.04, .04 / 90]])
   expect(media.mock.results[0].value).toBe(.015)
   expect(raf).not.toHaveBeenCalled()
 })

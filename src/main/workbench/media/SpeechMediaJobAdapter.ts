@@ -73,8 +73,8 @@ export class SpeechMediaJobAdapter implements MediaJobAdapter {
     const preparation: LocalSpeechRequest['preparation'] = {}
     return {
       loadLocalSpeech: () => this.discoverLocal(frozen),
-      resolveLocalSpeech: (input: MediaGenerateInput, signal: AbortSignal, writable: boolean) =>
-        this.discoverLocal(frozen, { input, signal, preparation, permission: writable ? permission : 'read-only' }),
+      resolveLocalSpeech: (input: MediaGenerateInput, signal: AbortSignal, writable: boolean, allowInstall: boolean) =>
+        this.discoverLocal(frozen, { input, signal, preparation, allowInstall, permission: writable ? permission : 'read-only' }),
     }
   }
 
@@ -109,18 +109,21 @@ export class SpeechMediaJobAdapter implements MediaJobAdapter {
       const capability = input.capability, speech = capability.speech
       if (input.kind !== 'speech' || capability.kind !== 'speech' || !capability.verified || !speech)
         throw new MediaSubmissionError('not-sent', '当前连接没有已验证的语音模型、声音角色与格式')
+      const voice = input.voice ?? speech.defaultVoice
+      if (!speech.voices.includes(voice))
+        throw new MediaSubmissionError('not-sent', `${capability.model} 不支持该 voice。可用声线有 ${speech.voices.join('、')}。`
+          + (capability.route === 'remote' ? '' : '也可省略 voice，用 role 自动分配。'))
       if (input.instructions !== undefined && (capability.route === 'windows-local' || speech.instructions !== true))
         throw new MediaSubmissionError('not-sent', '当前语音引擎不支持表演 instructions；如需情绪、语调或风格，请明确选择已声明支持该能力的语音通道')
       if (input.speed !== undefined && !speech.speed)
-        throw new MediaSubmissionError('not-sent', '当前语音引擎不支持 speed 语速参数；请使用默认速度或明确选择已声明支持该参数的语音通道')
+        throw new MediaSubmissionError('not-sent', `${capability.model} 不支持 speed 语速参数。请省略 speed 或选择支持语速的引擎。`)
       if (speech.maxInputCharacters !== undefined && input.prompt.length > speech.maxInputCharacters)
         throw new MediaSubmissionError('not-sent', `当前语音模型台词最多 ${speech.maxInputCharacters} 字符，请分段生成录音`)
       if (input.speed !== undefined && speech.speed && (input.speed < speech.speed.min || input.speed > speech.speed.max))
         throw new MediaSubmissionError('not-sent', `当前语音模型 speed 语速范围为 ${speech.speed.min}–${speech.speed.max}`)
-      const voice = input.voice ?? speech.defaultVoice
       const format = input.format ?? speech.defaultFormat
-      if (!speech.voices.includes(voice) || !speech.formats.includes(format) || !['mp3', 'wav'].includes(format))
-        throw new MediaSubmissionError('not-sent', '当前语音模型不支持所选声音角色或音频格式')
+      if (!speech.formats.includes(format) || !['mp3', 'wav'].includes(format))
+        throw new MediaSubmissionError('not-sent', `${capability.model} 支持的音频格式为 ${speech.formats.join('、')}。`)
       if (input.durationSeconds !== undefined && capability.route !== 'codex-sound' || input.referenceResources?.length)
         throw new MediaSubmissionError('not-sent', '当前语音通道按台词生成录音，不支持指定时长或参考音频；请调整台词或选用已配置支持该能力的通道')
       if (capability.route === 'codex-sound') {

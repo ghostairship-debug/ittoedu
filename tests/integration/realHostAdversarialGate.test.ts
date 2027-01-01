@@ -344,17 +344,24 @@ it('4 observes the current animation at four real clock positions without hidden
         url: 'data:image/png;base64,' + bytes.toString('base64') }
     }) }
   }
-  const f = await fixture([[produce({ mode: 'animation', observe: true })], [write(film)], [call('observe', { times })], '完成'], sample)
-  completed(await f.run())
-  expect(names(f.packets[1])).toEqual(['read', 'write', 'patch', 'observe', 'speak', 'sound', 'image'])
+  const f = await fixture([[call('review_visual', { from: to, times, question: '物体有遮挡吗' })],
+    [call('observe', {})], '未见遮挡', '核查完成'], sample)
+  await writeFile(f.file(), film)
+  const run = await f.run({ permission: 'read-only' })
+  completed(run)
+  expect(names(f.packets[0])).toEqual(['read', 'review_visual'])
+  expect(names(f.packets[1])).toEqual(['read', 'observe'])
+  expect(names(f.packets[3])).toEqual(names(f.packets[0]))
+  expect(JSON.stringify(f.packets[3])).toContain('未见遮挡')
   expect(f.packets).toHaveLength(4)
-  const frames = (await f.history()).messages.flatMap(m => m.role === 'toolResult' && m.toolName === 'observe'
-    ? m.content.flatMap(c => c.type === 'image' && c.mimeType === 'image/png' ? [c.data] : []) : [])
+  const frames = Array.from(JSON.stringify(f.packets[2]).matchAll(/data:image\/png;base64,([A-Za-z0-9+/=]+)/g), m => m[1])
   expect(new Set(frames).size).toBe(4)
   for (const frame of frames) {
     expect(Buffer.from(frame, 'base64').subarray(1, 4).toString()).toBe('PNG')
-    expect(JSON.stringify(f.packets.at(-1))).toContain(frame)
+    expect(JSON.stringify(f.packets.at(-1))).not.toContain(frame)
   }
+  expect((await f.history()).messages).toEqual([])
+  expect(await readFile(f.file(), 'utf8')).toBe(film)
 })
 
 
@@ -401,12 +408,63 @@ it('6 routes text and image generation/edit through frozen OAuth, then uses cont
   const turn = await server.turn()
   const thread = await server.sent('thread/start')
   expect(thread.isolatedDynamicTools).toBe(true)
-  expect(thread.dynamicTools.map((t: { name: string }) => t.name)).toEqual(authorTools)
-  expect(await turn.call('write', { to, text: page })).toMatchObject({ success: true })
-  turn.finish('完成')
+  expect(thread.dynamicTools.map((t: { name: string }) => t.name)).toEqual(['read', 'review_visual', 'patch', 'produce', 'deliver', 'ask_user'])
+  expect(await turn.call('produce', { action: 'create', to, needReply: true })).toMatchObject({ success: true })
+  expect(await turn.call('patch', { to: 'later.txt', text: '越权' })).toMatchObject({ success: false })
+  turn.finish('已交接')
+  const author = await server.turn(1)
+  expect((await server.sent('thread/start', 1)).dynamicTools.map((t: { name: string }) => t.name)).toEqual(authorTools)
+  expect(await author.call('write', { to, text: page })).toMatchObject({ success: true })
+  author.finish('已写入')
+  const final = await server.turn(2)
+  expect((await server.sent('thread/start', 2)).dynamicTools).toEqual([])
+  expect(JSON.stringify(final.input)).toContain('delivered')
+  final.finish('完成')
   completed(await cli.service.engine.wait(id))
   expect(await readFile(cli.file(), 'utf8')).toBe(page)
+  await expect(readFile(cli.file('later.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
   expect(cli.packets).toHaveLength(0)
+})
+
+it('keeps controlled CLI chat, bound selections and explicit workflow workers on their own projections', async () => {
+  const server = new AppServer()
+  const f = await fixture([], undefined, server)
+  const brainExecutor = { kind: 'codex-cli' as const, model: 'cli-test', effort: 'high' }
+  const chat = await f.submit({ brainExecutor, text: '只回答' })
+  const first = await server.turn()
+  first.finish('只回答')
+  completed(await f.service.engine.wait(chat))
+  expect(f.host.registry.list()).toHaveLength(0)
+
+  await writeFile(f.file('draft.md'), '前文 原句 后文')
+  const { documentId, epoch, revision } = await f.host.internalAPI.open(f.file('draft.md'))
+  const target = { kind: 'markdown-range' as const, from: 3, to: 5 }
+  const bound = await f.submit({ brainExecutor, documents: [{ documentId, epoch, revision, writable: [target], selection: [target] }],
+    contentOutput: { kind: 'content', documentId, target } })
+  const selection = await server.turn(1)
+  const selected = (await server.sent('thread/start', 1)).dynamicTools.map((t: { name: string }) => t.name)
+  expect(selected).toContain('text.replace')
+  expect(selected).not.toContain('produce')
+  expect(await selection.call('text.replace', { content: '新句' })).toMatchObject({ success: true })
+  selection.finish('已修改')
+  completed(await f.service.engine.wait(bound))
+  expect((await f.host.internalAPI.read(documentId)).model.source).toBe('前文 新句 后文')
+
+  const workflow = await f.submit({ brainExecutor, text: '/workflow 新建网页', orchestration: 'workflow' })
+  const plan = await server.turn(2)
+  expect(await plan.call('plan', { tasks: [{ name: '网页', task: '新建网页', output: { path: to } }] })).toMatchObject({ success: true })
+  plan.finish('已规划')
+  const worker = await server.turn(3)
+  expect((await server.sent('thread/start', 3)).dynamicTools).toEqual([])
+  worker.finish(page)
+  completed(await f.service.engine.wait(workflow))
+  expect(await readFile(f.file(), 'utf8')).toBe(page)
+  const direct = await f.submit({ brainExecutor, directOutput: 'html' })
+  const blank = await server.turn(4)
+  expect((await server.sent('thread/start', 4)).dynamicTools).toEqual([])
+  blank.finish(page)
+  completed(await f.service.engine.wait(direct))
+  expect(f.packets).toHaveLength(0)
 })
 
 it('7 closes a single write in two requests, and makes a project member editable before the second batch', async () => {
@@ -580,7 +638,8 @@ describe('execution audit with live documents and deterministic provider events'
         toolCalls: Array.isArray(answer) ? answer : [] }
     } }
     const graph = new ThinExecutionGraph({ host, store, authors, model: { provider, selection }, onNode: n => nodes.push(n) })
-    const engine = new ThinExecutionEngine({ documents, delivery, gateway: documents.tools, provider, events, runs: store })
+    const engine = new ThinExecutionEngine({ documents, delivery, gateway: documents.tools, provider, events, runs: store,
+      media: { start: (...args) => host.media!.start(...args), readResource: (...args) => host.media!.readResource(...args) } })
     const off = events.subscribe(event => timeline.push(event))
     onTestFinished(async () => {
       off()
@@ -608,6 +667,49 @@ describe('execution audit with live documents and deterministic provider events'
     return { host, timeline, nodes, graph, requests, file, turn, manuscript, run, store, engine,
       onRequest(fn: typeof received) { received = fn } }
   }
+
+  it.each(['workspace', 'read-only'] as const)('uses a single public research tool in %s and preserves source details', async permission => {
+    const hit = { title: '公开资料', url: 'https://example.invalid/article', sourceId: 's1' }
+    const search = vi.fn(async () => ({ status: 'results', results: [hit] }))
+    const open = vi.fn(async () => ({ status: 'opened', source: hit, text: '资料正文' }))
+    const f = await fixture([call('research', { query: '公开资料' })], [call('research', { sourceId: hit.sourceId })],
+      ...permission === 'workspace' ? [[call('produce', { action: 'create', mode: 'html', to: page, instruction: '资料正文 ' + hit.url })],
+        [call('write', { to: page, text: html, done: true })]] : ['核对完毕'])
+    f.host.documents.tools.configureHostServices({ web: { search, open } })
+    const record = await f.run({ permission })
+    completed(record)
+    const names = f.requests[0].tools!.map(t => t.name)
+    if (permission === 'read-only') expect(names).toEqual(['read', 'review_visual', 'research'])
+    else {
+      expect(names).toContain('produce')
+      expect(JSON.stringify(f.requests[3].messages)).toContain('资料正文 ' + hit.url)
+      expect(f.requests[3].tools!.map(t => t.name)).not.toContain('research')
+    }
+    expect(search).toHaveBeenCalledTimes(1)
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(record.tools.slice(0, 2).map(t => t.call.name)).toEqual(['web.search', 'web.open'])
+    expect(JSON.stringify(f.requests[1].messages)).toContain(hit.url)
+    expect(JSON.stringify(f.requests[2].messages)).toContain('资料正文')
+  })
+
+  it('retains only the unresolved speech target across same-task continuations', async () => {
+    const submit = vi.fn(async () => ({ status: 'unknown' as const, kind: 'speech' as const, reason: '连接中断' }))
+    const author = () => [call('produce', { action: 'create', mode: 'animation', to: page })]
+    const speak = (to: string) => call('speak', { lines: [{ to, role: '演员', language: 'zh', text: '早安' }] })
+    const f = await fixture(author(), [speak('s.wav')], author(), [speak('./s.wav'), speak('other.wav')], author(), [speak('s.wav')])
+    f.host.media = { start: submit, readResource: vi.fn() }
+    const first = await f.run()
+    expect(first.status).toBe('partial')
+    expect(submit).toHaveBeenCalledTimes(1)
+    const second = await f.engine.wait((await f.engine.start(first.input, { runId: first.runId, facts: '', sameTask: true })).runId)
+    expect(second.tools.filter(t => t.call.name === 'speak').map(t => t.result)).toMatchObject([
+      { code: 'tool-outcome-unknown', message: expect.stringContaining('仍待核对') },
+      { code: 'tool-outcome-unknown', message: expect.stringContaining('连接中断') }])
+    expect(submit).toHaveBeenCalledTimes(2)
+    const third = await f.engine.wait((await f.engine.resume(second.runId, second.input)).runId)
+    expect(third.status).toBe('partial')
+    expect(submit).toHaveBeenCalledTimes(2)
+  })
 
   it('prompts before a scoped workspace-mode edit to an open document outside the root', async () => {
     const f = await fixture([call('text.replace', { content: '新字' })], '未改')
@@ -838,6 +940,27 @@ describe('execution audit with live documents and deterministic provider events'
     expect(await readFile(f.file(page), 'utf8')).toBe(html)
   })
 
+  it.each([false, true])('reads and patches the same Studio candidate before save (existing=%s)', async existing => {
+    const f = await fixture('story', [call('write', { to: page, text: html })],
+      [call('read', { from: page })], [call('patch', { to: page, changes: [{ old: 'story', text: 'updated' }] })],
+      [call('read', { find: 'updated' })], '交稿')
+    if (existing) await writeFile(f.file(page), 'Old')
+    let before: Promise<string | undefined> | undefined
+    f.onRequest(() => {
+      if (f.requests.length === 6) before = readFile(f.file(page), 'utf8').catch(() => undefined)
+    })
+    const record = await f.run(studio())
+    expect(before).toBeDefined()
+    expect(await before).toBe(existing ? 'Old' : undefined)
+    expect(JSON.stringify(f.requests[3].messages.at(-1))).toContain(html)
+    expect(JSON.stringify(f.requests[5].messages.at(-1))).toContain('updated')
+    expect(record.workflow!.nodes.n2.status).toBe('succeeded')
+    if (!existing) {
+      completed(record)
+      expect(await readFile(f.file(page), 'utf8')).toBe(html.replace('story', 'updated'))
+    }
+  })
+
   it('2-B carries sealed Office output through the real file.save gateway without converting it to text', async () => {
     const f = await fixture('story', [call('compute.run', { code: 'make_slides()' })], 'ready')
     const plan = canvas(), name = 'slides.pptx'
@@ -936,7 +1059,8 @@ describe('execution audit with live documents and deterministic provider events'
     let publishedAtReply = 0
     f.onRequest(() => { if (f.requests.length === 4) publishedAtReply = f.timeline.filter(savedFile).length })
     const run = await f.run()
-    expect(run.status).toBe('failed')
+    expect(run.status).toBe('partial')
+    expect(run.remainingGoal).toEqual([expect.stringContaining('交付已完成，但最终说明生成失败')])
     expect(publishedAtReply, JSON.stringify(run.failure)).toBe(3)
     const record = (await f.store.read(run.runId))!
     const items = f.timeline.filter(savedFile)

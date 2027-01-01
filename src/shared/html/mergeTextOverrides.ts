@@ -1,22 +1,84 @@
 import { selectAll, selectOne } from 'css-select'
+import { parseFragment } from 'parse5'
 import { adapter, type Htmlparser2TreeAdapterMap as Dom } from 'parse5-htmlparser2-tree-adapter'
 import { mergedDocumentSource, planDocumentSourceMerge } from '../document/sourceMerge'
 import { parseHtmlSourceWithAdapter } from './htmlSourceParser'
 import { hasHtmlTextOverrides, readHtmlTextOverrides, readHtmlTextRegion, writeHtmlTextOverrides, type HtmlTextOverride } from './liveEdit'
-import { literalTextOwner } from './liveLiteral'
+import { literalListMarkup, literalTextOwner } from './liveLiteral'
 
-type Owner = { tag: string; text: string }
+type Owner = { tag: string; text: string; selector?: string; shared?: boolean }
 type Row = ReturnType<typeof readHtmlTextOverrides>[number]
+
+function listDocument(source: string) {
+  const document = parseHtmlSourceWithAdapter(source, adapter)
+  const lists = new Map<Dom['element'], { from: number; to: number }[]>()
+  for (const [selector, { html, fields }] of literalListMarkup(source)) {
+    let hosts: Dom['element'][]
+    try { hosts = selectAll<Dom['node'], Dom['element']>(selector, document) } catch { continue }
+    if (hosts.length !== 1) continue
+    const host = hosts[0]
+    const fragment = parseFragment(host, html, { treeAdapter: adapter, sourceCodeLocationInfo: true })
+    host.children = fragment.children
+    for (const child of host.children) child.parent = host
+    lists.set(host, fields)
+  }
+  return { document, lists }
+}
+
+function labelText(node: Dom['node']): string {
+  return node.type === 'text' ? node.data : 'children' in node ? node.children.map(labelText).join('') : ''
+}
+
+function instanceOwner({ document, lists }: ReturnType<typeof listDocument>, row: Row): Owner | null {
+  const guard = row.guard
+  const parts = row.selector.split(' > ')
+  const at = guard && 'up' in guard ? parts.length - 1 - guard.up : -1
+  const position = /:nth-child\(\d+\)/
+  // Only the guarded row may move. Keep the path inside that row exact.
+  const rowPart = parts[at]
+  if (rowPart) parts[at] = rowPart.replace(position, '')
+  const peers = selectAll<Dom['node'], Dom['element']>(parts.join(' > '), document)
+  let match: Owner | null = null
+  for (const el of peers) {
+    const child = el.children.filter(adapter.isTextNode)[row.index]
+    if (!guard || !('up' in guard)) return peers.length === 1 && child ? { tag: el.name, text: child.data } : null
+    let owner = el
+    for (let i = 0; i < guard.up; i++) {
+      if (!owner.parent || !adapter.isElementNode(owner.parent)) return null
+      owner = owner.parent
+    }
+    let label: Dom['element'] | undefined = owner
+    for (const i of guard.path) label = label?.children.filter(adapter.isElementNode)[i]
+    if (!label || labelText(label) !== guard.text) continue
+    if (match || !child) return null
+    const parent = owner.parent
+    if (!parent || !adapter.isElementNode(parent)) return null
+    const index = parent.children.filter(adapter.isElementNode).indexOf(owner) + 1
+    if (rowPart) parts[at] = rowPart.replace(position, ':nth-child(' + index + ')')
+    const location = adapter.getNodeSourceCodeLocation(child)
+    const shared = !!location && lists.get(parent)?.every(field => field.to <= location.startOffset || field.from >= location.endOffset)
+    match = { tag: el.name, text: child.data, selector: parts.join(' > '), shared }
+  }
+  return match
+}
 
 // A key or selector must still belong to the same text node. Neither source
 // order, equal captions in other records nor text in the reader prove that.
 function owners(source: string, rows: Row[]) {
   const result = new Map<string, Owner | null>()
   let document: Dom['document'] | undefined
+  let instances: ReturnType<typeof listDocument> | undefined
   let rendered: ReturnType<typeof literalTextOwner> | undefined
   let hasProgram: boolean | undefined
   for (const row of rows) {
-    if (row.detached || row.guard || row.selector.includes(':nth-child(')) continue
+    if (row.detached) continue
+    if (row.guard || row.selector.includes(':nth-child(')) {
+      if (row.guard && !('up' in row.guard)) continue
+      instances ??= listDocument(source)
+      try { result.set(row.id, instanceOwner(instances, row)) }
+      catch { result.set(row.id, null) }
+      continue
+    }
     document ??= parseHtmlSourceWithAdapter(source, adapter)
     let elements: Dom['element'][]
     try { elements = selectAll<Dom['node'], Dom['element']>(row.selector, document) }
@@ -60,7 +122,12 @@ export function mergeTextOverrides(before: string, next: string, basis?: string)
   }
   for (const row of previous) {
     const was = old.get(row.id), now = current.get(row.id)
-    if (row.detached) { rows.push(row); continue }
+    if (row.detached || was?.selector && was.selector !== row.selector) { rows.push(row); continue }
+    if (was?.text === row.before && now?.selector && was.tag === now.tag
+      && (now.text === row.before || was.shared && now.shared)) {
+      rows.push({ ...row, selector: now.selector, before: now.text })
+      continue
+    }
     if (was?.text === row.before && (now === null || now && was.tag !== now.tag)) {
       detach(row)
       continue
@@ -70,13 +137,18 @@ export function mergeTextOverrides(before: string, next: string, basis?: string)
       continue
     }
     if (now.text === row.after) continue
+    // A non-overlapping string diff alone cannot identify a positional row.
+    if (!row.guard && row.selector.includes(':nth-child(')) {
+      detach(row)
+      continue
+    }
     const plan = planDocumentSourceMerge(row.before, row.after, now.text)
     if (plan.conflicts.length) {
       detach(row)
       continue
     }
     const after = mergedDocumentSource(plan)
-    if (after !== now.text) rows.push({ ...row, before: now.text, after })
+    if (after !== now.text) rows.push({ ...row, selector: now.selector ?? row.selector, before: now.text, after })
   }
 
   const source = writeHtmlTextOverrides(next, rows)

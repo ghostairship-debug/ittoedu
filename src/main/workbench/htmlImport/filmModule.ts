@@ -145,9 +145,13 @@ export function bindPlaybackControls(controls: HTMLElement, screen: HTMLElement 
 
 // Only a call to film opts this document into playback. The serialized
 // module has no load-time side effects, including when it is only imported.
-function film(duration: number, draw: (seconds: number) => void, bind: typeof bindPlaybackControls,
+function film(duration: number, render: (seconds: number, progress: number) => void, bind: typeof bindPlaybackControls,
   markup: string, style: string) {
   if (!Number.isFinite(duration) || duration <= 0) throw new RangeError('film 片长必须为正数。')
+  function draw(seconds: number) {
+    const t = Math.min(duration, Math.max(0, seconds))
+    return render(t, t / duration)
+  }
   const clips = Array.from(document.querySelectorAll<HTMLAudioElement>('audio[data-at]'), audio => {
     const gain = Number(audio.dataset.volume)
     if (Number.isFinite(gain)) audio.volume = Math.max(0, Math.min(1, gain))
@@ -157,10 +161,10 @@ function film(duration: number, draw: (seconds: number) => void, bind: typeof bi
   const recorder = Reflect.get(window, Symbol.for('guoling.export.audio'))
   Reflect.set(window, Symbol.for('guoling.playback.duration'), duration)
   Reflect.set(window, Symbol.for('guoling.playback.render'), recorder?.reviewFilm ? async (seconds: number) => {
-    await draw(Math.min(duration, seconds))
+    await draw(seconds)
     // A sparse review measures the same cues after picture capture.
     for (const clip of clips) recorder.reviewFilm(clip.audio, clip.at, () => start(clip, Math.max(0, clip.at)))
-  } : (seconds: number) => draw(Math.min(duration, seconds)))
+  } : draw)
 
   let playing = true, position = 0, animation = 0
   let origin: number | undefined
@@ -201,7 +205,7 @@ function film(duration: number, draw: (seconds: number) => void, bind: typeof bi
     // step() is the sole driver during encoding. Direct seeks (player,
     // GIF and observation) only use the draw contract above.
     clock.filmFrame = async (seconds: number) => {
-      await draw(Math.min(seconds, duration))
+      await draw(seconds)
       if (seconds >= duration) clock.filmFrame = undefined
       if (!recorder || recorder.reviewFilm || seconds !== 0) return
       for (const clip of clips) {

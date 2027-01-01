@@ -119,8 +119,8 @@ async function produce(node: Worker, brief: unknown, graph: ThinExecutionGraph, 
   const tools: HostNodeTools['tools'] = []
   const drafts = new Map<string, string>()
   if (!direct && (file || Array.isArray(delegation?.sources) && delegation.sources.length)) {
-    const reader = new HostNodeTools(host, runId, 'author', file)
-    tools.push(...reader.tools.filter(t => t.name === 'read'))
+    const reader = new HostNodeTools(host, runId, 'worker', file, undefined, { drafts })
+    tools.push(...reader.tools)
   }
   if (file && !direct) {
     const put = (to: string, text: string, done?: boolean) => {

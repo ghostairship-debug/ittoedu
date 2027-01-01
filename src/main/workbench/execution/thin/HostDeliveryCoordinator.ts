@@ -8,6 +8,7 @@ import { sourceFileKind } from '../../../../shared/workbench/sourceFileKind'
 import { normalizeWorkspacePath, sameWorkspacePath } from '../../../../shared/workspaceIdentity'
 import { deliveryFailureCode, withVideoPlaybackPair } from '../../delivery/DocumentDeliveryService'
 import { validateWorkspaceEntryName } from '../../WorkspaceFiles'
+import { workbenchExportWriter } from '../../workbenchDeliveryAdapters'
 import { savedPageAnalysis } from '../effectivePageDraft'
 import { errorMessage } from '../executors/types'
 import { scopedArtifactParent } from '../HostArtifactDeliveryService'
@@ -105,10 +106,11 @@ export class HostDeliveryCoordinator {
       if (!stale && (fact.fileVersion ? fact.fileVersion !== binding?.version : !sameSession)) return
     } else if (!sameSession) return
     if (written && !stale) {
-      const file = await lstat(fact.path ?? destination).catch(error => {
-        if (error.code !== 'ENOENT') throw error
-      })
-      if (!file?.isFile()) return
+      const current = await workbenchExportWriter.inspect(fact.path ?? destination)
+      if (!current) return
+      if (!fact.fileVersion || fact.fileVersion !== current.fileVersion)
+        return { ...original, ...failure(kind, fact.path ?? destination,
+          '目标文件已被外部修改或替换，保留现文件，未覆盖'), fact }
     }
     const issues = fact.status === 'saved' ? [...fact.syntaxErrors ?? [], ...fact.missing ?? []]
       : fact.status === 'written' ? fact.playbackMissing : undefined
@@ -296,7 +298,9 @@ export class HostDeliveryCoordinator {
         await record(target)
       }
     }
-    if (plan.mp4 && plan.playback) await withVideoPlaybackPair(exportTargets, { paired: true })
+    const submitted = sourceResult?.status === 'delivered' || (!snapshot.dirty && snapshot.binding.kind === 'file')
+    if (plan.mp4 && (submitted || plan.playback))
+      await withVideoPlaybackPair(exportTargets, { paired: !!plan.playback, submitted })
     else await exportTargets()
     return finish()
   }

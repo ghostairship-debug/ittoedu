@@ -17,32 +17,35 @@ import type { ModelJsonObject } from '../../../../shared/workbench/modelProvider
 import { localSoundCues, localSoundNotation } from '../../../../shared/workbench/localSoundCues'
 import { nodeSchemas, produceModeGuide } from './nodeSchemas'
 import { mediaFileInput } from '../../admittedMediaResource'
+import { inlineThreeGuide } from '../../htmlImport/packagedModules'
 import { MediaSubmissionError, type MediaGenerateInput } from '../../media/MediaCapabilityService'
 import { errorMessage, type BrainToolExecutor } from '../executors/types'
 import { scopedArtifactParent, type SoundWriteReceipt } from '../HostArtifactDeliveryService'
 import { readFilmAudio } from '../filmRead'
 import { completeSoloAudio, type SoloAudio } from '../soloAudio'
-import { authorFile, type AuthorSession } from './AuthorSessionStore'
+import { authorFile, observedPatch, rememberFragment, type AuthorSession } from './AuthorSessionStore'
 import { imageContent, imageUrl } from './GuolingStreamBridge'
 import { authorizedFile, projectPath, readSource, validateDeliveryPaths } from './HostDeliveryCoordinator'
-import type { Handoff, NativeAuthor, Produce, SourceCommit, ThinHost } from './types'
+import type { Handoff, NativeAuthor, Produce, SourceCommit, ThinHost, VisualReview } from './types'
 
 export type { GuolingToolProjection, BrainToolExecutor }
 
 const authorBrief = `你是作品的独立作者。按用户要求直接创作，保留当前稿里的手改。所有路径相对工程根目录。
-常规单文件一次 write(done: true) 完整交稿，无需续轮。局改用 patch(done: true)。仅多文件工程、超长复杂作品、还需素材或观察、checks.syntaxErrors 报错待修时省略 done，分步 write 或 patch，最后一次设 done: true。宿主负责保存和交付。`
-const observeGuide = '尽可能少用，仅在存在明确报错或可大幅改善的明显视觉缺陷（白屏、截断、遮挡、严重穿帮、图片裁切错位、音画脱节）时调用与返修，不做微小像素或透明度微调。'
+常规单文件一次 write(done: true) 完整交稿，无需续轮。局改用 patch(done: true)。仅多文件工程、超长复杂作品、还需素材、checks.syntaxErrors 报错待修时省略 done，分步 write 或 patch，最后一次设 done: true。宿主负责保存和交付。
+${inlineThreeGuide}`
+const observeGuide = '只核查指定作品的真实渲染画面。用 observe 查看所问时刻，尽可能少用。按时间和位置报告白屏、截断、遮挡、错位或音画脱节等客观问题，区分未核实项。只回报结论，不改稿。'
 export const AUTHOR_SYSTEM_PROMPT = `${authorBrief}
 需要配音、音效或图片时先完成素材。
 纯代码动画必须按宿主统一时钟绘制：import { film } from 'guoling/film'; film(duration, (t, progress) => { ... })
 音轨使用 audio[src][data-at]，宿主补入本轮录音实长和类别。按实测秒数同步对白、口型和动作。绝不自写播放控件，宿主提供画面点播、暂停和底部自动隐藏时间轴。`
 
 export const MAIN_SYSTEM_PROMPT = `可直接回答、轻读或局改。patch 修改已有稿只进可撤销草稿，用户要求保存时再用 deliver。创作和较大修改交给 produce，明确指定 mode。${produceModeGuide}
+作者没有主会话历史。依赖前文结论或查到的资料时，在 produce.instruction 简写已采纳的依据及来源。仅按需用 review_visual 核查画面，不例行检查。依据结论和用户授权决定是否另交 produce(edit)。
 用户明确要按当前稿直接导出或交付、不改原稿时直接调用 deliver，不要先反复 read。无需保存原稿时传 save:false。交接即结束，不要在同批追加操作。只有用户还需要额外答复时才设 needReply。`
 const selectionBrief = '仅处理本次授权目标，选区已有 content 可直接用，保留人工修改。根据工具回执区分已改草稿、已保存和未应用。'
 
-const { main_session: { read: mainRead, patch: mainPatch, produce, deliver },
-  author: { read, write, patch, observe, speak, sound, image } } = nodeSchemas
+const { main_session: { read: mainRead, patch: mainPatch, produce, deliver, review_visual },
+  author: { read, write, patch, speak, sound, image }, visual_review: { observe } } = nodeSchemas
 
 type Result = AgentToolResult<unknown>
 export const result = (data: unknown, images: ImageContent[] = []): Result => ({
@@ -50,13 +53,13 @@ export const result = (data: unknown, images: ImageContent[] = []): Result => ({
 })
 
 export function tool<T>(name: string, description: string, schema: z.ZodType<T>,
-  run: (input: T, signal: AbortSignal) => Promise<Result> | Result,
+  run: (input: T, signal: AbortSignal, id: string) => Promise<Result> | Result,
   executionMode: 'parallel' | 'sequential' = 'sequential'): AgentTool<object, unknown> {
   const { $schema, ...parameters } = z.toJSONSchema(schema, { target: 'draft-7' })
   return { name, label: name, description, parameters, executionMode,
-    async execute(_id, raw, signal = new AbortController().signal) {
+    async execute(id, raw, signal = new AbortController().signal) {
       signal.throwIfAborted()
-      return run(schema.parse(raw), signal)
+      return run(schema.parse(raw), signal, id)
     } }
 }
 
@@ -104,40 +107,72 @@ function sourceChecks(name: string, source: string) {
   return { syntaxErrors, assets }
 }
 
+export function mediaKey(root: string, tool: string, name: string) {
+  return tool + ':' + normalizeWorkspacePath(path.resolve(root, name))
+}
+
 export class HostNodeTools {
   readonly systemPrompt: string
   readonly tools: AgentTool<object, unknown>[]
   readonly projection: GuolingToolProjection
-  readonly brain: BrainToolExecutor
   readonly commits = new Map<string, SourceCommit>()
   readonly confirmed = new Map<string, SourceCommit>()
   readonly conflicts = new Map<string, string>()
   hasUnknownEffect = false
+  observed = false
   private readonly pendingFiles = new Map<string, AuthorSession['files'][string]>()
   private readonly files: AuthorSession['files']
   private readonly draftOnly: boolean
 
   constructor(private readonly host: ThinHost, private readonly runId: string,
-    private readonly node: 'main_session' | 'author', private readonly target?: string,
-    session?: AuthorSession, options: Pick<Produce, 'mode' | 'mp4' | 'observe' | 'save'> & { allowOpenAgent?: boolean; native?: NativeAuthor } = {},
+    readonly node: 'main_session' | 'author' | 'visual_review' | 'worker' | 'final_reply', private readonly target?: string,
+    session?: AuthorSession, options: Pick<Produce, 'mode' | 'mp4' | 'save'> & {
+      allowOpenAgent?: boolean; native?: Pick<NativeAuthor, 'tools' | 'systemPrompt'>
+      drafts?: Map<string, string>; observation?: VisualReview
+    } = {},
     private readonly recordings: SoloAudio[] = [], private readonly generatedImages = new Set<string>()) {
     this.files = session?.files ?? {}
     this.draftOnly = node === 'author' && options.save === false
     const simple = options.mode === 'html' && !options.mp4
-    this.systemPrompt = options.native?.systemPrompt ?? (node === 'main_session' ? (host.selectionOnly ? selectionBrief : MAIN_SYSTEM_PROMPT) : (simple ? authorBrief : AUTHOR_SYSTEM_PROMPT)
-      + (options.observe === true ? '\nobserve ' + observeGuide : ''))
-    this.tools = options.native?.tools ?? (node === 'author' ? this.authorTools(simple, options.observe === true)
-      : [...(host.selectionOnly ? [] : this.mainTools(!!options.allowOpenAgent)), ...host.mainTools ?? []])
+    if (node === 'visual_review') {
+      this.systemPrompt = observeGuide
+      this.tools = [this.reader(), tool('observe', '按 times 秒或 range 起止秒抽帧，单次最多 8 帧。默认 640×360，按需最高 1280×720，region 按视口像素裁剪，includeAudio 返回音轨和能量。',
+        observe, (p, s) => this.observe({ ...options.observation, ...(p.times || p.range ? { times: undefined, range: undefined } : {}), ...p }, s), 'parallel')]
+    } else if (node === 'main_session') {
+      this.systemPrompt = host.selectionOnly ? selectionBrief : host.readOnly
+        ? '只读会话。按需读取、查资料或核查画面，根据实际结果答复。' : MAIN_SYSTEM_PROMPT
+      this.tools = [...(host.selectionOnly ? [] : this.mainTools(!!options.allowOpenAgent)), ...this.extraMainTools()]
+    } else if (node === 'final_reply') {
+      this.systemPrompt = '依据宿主交付回执简短答复。准确说明已交付和缺失项。'
+      this.tools = []
+    } else if (options.native) {
+      this.systemPrompt = options.native.systemPrompt
+      this.tools = options.native.tools
+    } else {
+      this.systemPrompt = simple ? authorBrief : AUTHOR_SYSTEM_PROMPT
+      this.tools = node === 'worker' ? [this.reader(options.drafts)] : this.authorTools(simple)
+    }
     this.projection = projectNodeTools(this.tools.map(({ name, description, parameters }) =>
-      ({ name, description, inputSchema: parameters as ModelJsonObject })), node === 'author' ? 'author' : 'main-session')
-    // App-server may dispatch concurrent RPCs. Serialize its mutations just as Pi does.
+      ({ name, description, inputSchema: parameters as ModelJsonObject })), node === 'main_session' ? 'main-session'
+        : node === 'visual_review' ? 'local-explore' : 'author')
+  }
+
+  // Each CLI turn gets its own queue. A handoff seals that turn, not a
+  // subsequent main-session decision after the read-only review.
+  get brain(): BrainToolExecutor {
     let writes = Promise.resolve()
-    this.brain = {
-      isSideEffectTool: name => !['read', 'observe'].includes(name),
+    let transferred = false
+    return {
+      isSideEffectTool: name => !['read', 'inspect', 'observe', 'review_visual', 'research'].includes(name),
       execute: async (call, signal) => {
         assertToolAdmitted(this.projection, call.name)
         const selected = this.tools.find(t => t.name === call.name)!
-        const execute = () => selected.execute(call.callId, call.input, signal)
+        const execute = async () => {
+          if (transferred) throw new Error('已交接')
+          const response = await selected.execute(call.callId, call.input, signal)
+          if (response.terminate) transferred = true
+          return response
+        }
         try {
           const pending = writes.then(execute)
           if (selected.executionMode === 'sequential') writes = pending.then(() => {}, () => {})
@@ -158,14 +193,29 @@ export class HostNodeTools {
     this.pendingFiles.clear()
   }
 
+  extraMainTools() {
+    // The desktop owners already restrict selection handles and Office discovery
+    // to readable targets. A plain read-only turn needs no question card.
+    return (this.host.mainTools ?? []).filter(t => !this.host.readOnly || t.name === 'research'
+      || ['office.inspect', 'file.read', 'context.read', 'tools.load'].includes(t.name)
+      || this.host.selectionOnly && ['read', 'inspect', 'ask_user'].includes(t.name))
+  }
+
   private mainTools(allowOpenAgent: boolean) {
     const transfer = (handoff: Handoff): Result => {
-      if (handoff.action !== 'open_task') validateDeliveryPaths(handoff, this.host.workspaceRoot)
+      if (handoff.action === 'visual_review') projectPath(this.host.workspaceRoot, handoff.from)
+      else if (handoff.action !== 'open_task') validateDeliveryPaths(handoff, this.host.workspaceRoot)
       return { ...result('已交接'), details: { handoff }, terminate: true }
     }
-    return [
+    const reading = [
       tool('read', '轻读目标信息、directory 目录或 start/end 局部字符范围，禁止委托前替作者通读整份源码。',
         mainRead, (p, s) => this.read(p, s)),
+      ...(this.host.workspaceRoot && this.host.canObserve !== false ? [
+        tool('review_visual', '按需交给独立只读节点核查真实画面。给作品路径和问题，可指定时刻、区域或音轨。', review_visual,
+          p => transfer({ action: 'visual_review', ...p }))] : []),
+    ]
+    if (this.host.readOnly) return reading
+    return [...reading,
       tool('patch', 'changes 为唯一原文的局部替换。text 只能新建不存在的 .md/.txt/.json/.csv。', mainPatch, (p, s) => this.edit(p, s)),
       tool('produce', '委托独立作者首创或续改。原稿和导出路径须分开。', produce, p => transfer(p)),
       tool('deliver', '原稿直接保存或导出，无需作者。', deliver, p => transfer({ action: 'deliver', ...p })),
@@ -174,18 +224,20 @@ export class HostNodeTools {
     ]
   }
 
-  private authorTools(simple: boolean, canObserve: boolean) {
+  private reader(drafts?: Map<string, string>) {
+    return tool('read', '读当前稿。from 默认入口，start/end 是从零开始的字符区间，find 查词，directory 列目录，audio 给起止秒查音轨与时间线索。',
+      read, (p, s) => this.read(p, s, drafts), drafts ? 'sequential' : 'parallel')
+  }
+
+  private authorTools(simple: boolean) {
     const editing = [
-      tool('read', '读当前稿。from 默认入口，start/end 是从零开始的字符区间，find 查词，directory 列目录，audio 给起止秒查音轨与时间线索。',
-        read, (p, s) => this.read(p, s), 'parallel'),
+      this.reader(),
       tool('write', '常规单文件一次完整写入并设 done: true。已有稿未随上下文提供时先读，局改用 patch。', write, (p, s) => this.edit(p, s)),
       tool('patch', '在同一当前稿上用唯一 old 一次精确替换多处。冲突时整批不写。', patch, (p, s) => this.edit(p, s)),
     ]
-    if (canObserve) editing.push(tool('observe', '按 times 秒或 range 起止秒抽帧，单次最多 8 帧。默认 640×360，region 按视口像素裁剪，includeAudio 返回音轨和能量。' + observeGuide,
-      observe, (p, s) => this.observe(p, s), 'parallel'))
     const picture = tool('image', '生成图片，或用 references 中的工程内图片改图。返回文件和图像。', image, async (p, s) => {
       try { return await this.image(p, s) }
-      catch (error) { s.throwIfAborted(); return this.mediaFailure(error, p.to) }
+      catch (error) { s.throwIfAborted(); return this.mediaFailure('image', error, p.to) }
     })
     if (simple) return [...editing, picture]
     const engine = this.host.media?.authorSpeechEngine?.(this.runId)
@@ -194,6 +246,7 @@ export class HostNodeTools {
       : engine === 'remote' ? '默认使用已配置的在线语音 API，按通道能力提供 instructions，省略 durationSeconds。' : ''
     return [...editing,
       tool('speak', '批量配音，每句给独立 WAV 路径 to、固定角色 role 和语言 language，返回实测秒数。' + speechGuide
+        + '不要猜测 voice 名称。通常省略 voice，传固定角色 role 和 language，由宿主自动分配不同声线。仅使用已明确列出的声线时才填 voice。'
         + '仅用户要求离线或未配置在线通道时使用本机 Kokoro，指定 engine:local 并省略 instructions 和 durationSeconds。',
         speak, async ({ lines }, signal) => {
           const clips = []
@@ -201,7 +254,7 @@ export class HostNodeTools {
             try { clips.push(await this.audio(to, { ...options, engine: options.engine ?? engine, prompt: text, kind: 'speech', format: 'wav' }, signal)) }
             catch (e) {
               signal.throwIfAborted()
-              return this.mediaFailure(e, to, clips)
+              return this.mediaFailure('speak', e, to, clips)
             }
           }
           return result(clips)
@@ -209,7 +262,7 @@ export class HostNodeTools {
       tool('sound', '本机生成 WAV，给文件路径 to。' + JSON.stringify(localSoundCues) + '\n' + localSoundNotation.sfx + '\n' + localSoundNotation.music,
         sound, async ({ to, ...input }, s) => {
           try { return result(await this.audio(to, input, s)) }
-          catch (error) { s.throwIfAborted(); return this.mediaFailure(error, to) }
+          catch (error) { s.throwIfAborted(); return this.mediaFailure('sound', error, to) }
         }),
       picture,
     ]
@@ -217,6 +270,12 @@ export class HostNodeTools {
 
   private relative(file: string) {
     return path.relative(this.host.workspaceRoot, projectPath(this.host.workspaceRoot, file)).split(path.sep).join('/')
+  }
+
+  private baselineName(file: string) {
+    if (process.platform !== 'win32' || this.files[file] || this.pendingFiles.has(file)) return file
+    const key = normalizeWorkspacePath(file)
+    return [...Object.keys(this.files), ...this.pendingFiles.keys()].find(name => normalizeWorkspacePath(name) === key) ?? file
   }
 
   async snapshot(name: string, signal?: AbortSignal) {
@@ -227,7 +286,7 @@ export class HostNodeTools {
   private async current(name = this.target, signal?: AbortSignal) {
     if (!name) throw new Error('请提供 from 文件路径')
     const file = projectPath(this.host.workspaceRoot, name)
-    const doc = await readSource(this.host, this.runId, file, signal, this.commits.get(file))
+    const doc = await readSource(this.host, this.runId, file, signal, this.commits.get(normalizeWorkspacePath(file)))
     if (!doc) throw new Error('未找到文件 ' + name)
     return doc
   }
@@ -241,7 +300,7 @@ export class HostNodeTools {
 
   async environmentFacts(continuing: boolean, signal: AbortSignal) {
     if (!this.target) return ''
-    const name = this.relative(this.target)
+    const name = this.baselineName(this.relative(this.target))
     if (continuing && this.files[name]) return '' // humanChanges already reports changes to known drafts.
     const facts: string[] = []
     if (!continuing) {
@@ -261,30 +320,37 @@ export class HostNodeTools {
     return facts.join('\n')
   }
 
-  private async read(p: z.infer<typeof read>, signal: AbortSignal) {
+  private async read(p: z.infer<typeof read>, signal: AbortSignal, drafts?: Map<string, string>) {
     if (p.directory) return result((await this.directory(p.directory)).map(e => e.name + (e.isDirectory() ? '/' : '')))
-    if (p.from && /\.(?:png|jpe?g|webp|gif)$/i.test(p.from)) {
-      const { file } = await authorizedFile(this.host, this.runId, p.from, 'read')
-      const { bytes } = await this.host.documents.readCurrentMediaMaterial(file, undefined, () => signal.throwIfAborted())
+    const name = p.from ?? this.target
+    if (!name) throw new Error('请提供 from 文件路径')
+    const file = this.baselineName(this.relative(name))
+    const draft = drafts?.get(name) ?? drafts?.get(file)
+    if (draft === undefined && /\.(?:png|jpe?g|webp|gif)$/i.test(file)) {
+      const asset = await authorizedFile(this.host, this.runId, file, 'read')
+      const { bytes } = await this.host.documents.readCurrentMediaMaterial(asset.file, undefined, () => signal.throwIfAborted())
       const { imageThumbnail } = await import('../../imageThumbnail.js')
       const preview = await imageThumbnail(bytes)
-      return result({ file: this.relative(file), width: preview.width, height: preview.height },
+      return result({ file, width: preview.width, height: preview.height },
         [{ type: 'image', mimeType: preview.mimeType, data: Buffer.from(preview.bytes).toString('base64') }])
     }
-    const doc = await this.current(p.from, signal)
-    const source = doc.model.source, file = this.relative((p.from ?? this.target)!)
-    const facts = { file, revision: doc.revision, length: source.length, dirty: doc.dirty }
+    const doc = draft === undefined ? await this.current(file, signal) : undefined
+    const source = draft ?? doc!.model.source
+    const facts = { file, revision: doc?.revision, length: source.length, dirty: doc?.dirty ?? true }
     if (p.audio) return result(readFilmAudio(source, { audio: p.audio, tracks: p.tracks }))
     const main = this.node === 'main_session'
     if (main && !p.find && p.start === undefined && p.end === undefined) return result(facts)
-    // A fragment can invalidate a baseline, but cannot establish a whole-file one.
     const expose = (start: number, end: number) => {
-      const changed = (base?: { text: string }) => base && base.text.slice(start, end) !== source.slice(start, end)
-      if (changed(this.pendingFiles.get(file))) this.pendingFiles.delete(file)
-      if (changed(this.files[file])) delete this.files[file]
+      if (!doc || drafts) return
+      // A partial read constrains even a sibling patch. Only a delivered full read
+      // can advance the whole-file rewrite basis.
+      rememberFragment(this.files[file] ??= {}, doc, start, end)
+      const pending = this.pendingFiles.get(file)
+      if (pending) rememberFragment(pending, doc, start, end)
     }
     if (p.find) {
       const matches = []
+      if (doc && !drafts) this.files[file] ??= { fragments: [] }
       let at = source.indexOf(p.find, p.start)
       while (at >= 0 && at < (p.end ?? source.length) && matches.length < (main ? 4 : 30)) {
         const start = Math.max(0, at - 80), end = at + p.find.length + 80
@@ -295,7 +361,7 @@ export class HostNodeTools {
       return result({ ...facts, matches })
     }
     const start = p.start ?? 0, end = Math.min(p.end ?? source.length, main ? start + 1600 : source.length)
-    if (!start && end >= source.length) this.pendingFiles.set(file, authorFile(source, doc.revision))
+    if (doc && !drafts && !start && end >= source.length) this.pendingFiles.set(file, authorFile(source, doc.revision))
     else expose(start, end)
     return result({ ...facts, start, text: source.slice(start, end) })
   }
@@ -309,13 +375,15 @@ export class HostNodeTools {
     const main = this.node === 'main_session', plain = /\.(md|txt|json|csv)$/i.test(to)
     if (!!changes === (text !== undefined)) throw new Error('请选择 changes 局改或 text 整写')
     if (main && !plain && !changes) throw new Error('主会话禁止整写此文件，请用 produce')
-    const name = this.relative(to)
+    const name = this.baselineName(this.relative(to))
     const { file } = await authorizedFile(this.host, this.runId, name, 'write')
     const docs = this.host.documents
-    const doc = await readSource(this.host, this.runId, file, signal, this.commits.get(file))
+    const key = normalizeWorkspacePath(file)
+    const doc = await readSource(this.host, this.runId, file, signal, this.commits.get(key))
     const previous = this.files[name]?.text
     let next = text ?? ''
     let acknowledged: string | undefined
+    let ranges: { from: number; to: number }[] = []
     let notice: string | undefined
     const operationId = randomUUID()
     let committed: DocumentSnapshot
@@ -343,13 +411,14 @@ export class HostNodeTools {
       try {
         const plan = await planSourceEdit({ filename: name, operationId, version: String(doc.revision),
           source, base: previous, edit: changes
-            ? { edits: changes.map(({ old, text }) => ({ oldText: old, newText: text })) }
+            ? observedPatch(this.files[name], doc, changes, revision => docs.registry.get(doc.documentId).readRevision(revision)?.model.source)
             : { content: next } })
         if (main && plan.edits.reduce((size, { from, to }) =>
           size + source.slice(from, to).replace(/\s/g, '').length, 0) >= source.replace(/\s/g, '').length)
           throw new Error('主会话禁止整件替换，请用 produce')
         const applied = applySourceEdits(source, plan)
         next = this.completeAudio(name, applied.source)
+        if (changes && next === applied.source) ranges = applied.ranges
         notice = applied.advisories.map(a => a.message).join('\n') || undefined
         if (previous !== undefined) {
           try { acknowledged = advanceAuthorSource(previous, source, next) }
@@ -386,7 +455,6 @@ export class HostNodeTools {
     const response = { ...result({ file: name, revision, dirty, operationId, notice, checks }),
       details: { done, modified, ...(syntaxErrors.length && { syntaxError: true }) } }
     this.pendingFiles.delete(name)
-    const key = normalizeWorkspacePath(file)
     const savedVersion = !dirty && committed.binding.kind === 'file' ? committed.binding.version ?? undefined : undefined
     const commit = { path: file, documentId, revision, savedVersion, operationId, untitled: committed.binding.kind === 'untitled' }
     if (!modified) {
@@ -395,8 +463,14 @@ export class HostNodeTools {
     }
     this.confirmed.delete(key)
     this.commits.set(key, commit)
-    if (acknowledged !== undefined) this.files[name] = authorFile(acknowledged, revision)
-    else delete this.files[name]
+    if (acknowledged !== undefined) {
+      const fragments = this.files[name]?.fragments
+      this.files[name] = authorFile(acknowledged, revision)
+      if (fragments && acknowledged !== next) this.files[name].fragments = fragments
+    }
+    if (this.files[name]?.fragments) {
+      for (const range of ranges) rememberFragment(this.files[name], committed, range.from, range.to)
+    }
     await this.host.onCommit?.(commit)
     return response
   }
@@ -406,10 +480,13 @@ export class HostNodeTools {
     const { observeWork } = await import('../hostObserveService.js')
     const { frames, ...info } = await observeWork({ ...p, range: p.range as [number, number] | undefined,
       host: this.host.documents, snapshot, signal, samplePageFrames: this.host.samplePageFrames })
+    if (frames.length && (!p.from || this.relative(p.from) === this.relative(this.target!))) this.observed = true
     return result({ ...info, frames: frames.map(({ url, ...facts }) => facts) }, frames.map(f => imageContent(f.url)))
   }
 
-  private async newAsset(to: string, signal: AbortSignal) {
+  private async newAsset(tool: string, to: string, signal: AbortSignal) {
+    if (this.host.priorUnknownMedia?.has(mediaKey(this.host.workspaceRoot, tool, to)))
+      throw new MediaSubmissionError('unknown', '上次提交仍待核对')
     const { exists, file } = await authorizedFile(this.host, this.runId, to, 'write')
     if (exists) throw new Error('目标已存在，请指定新文件名 ' + to)
     signal.throwIfAborted()
@@ -428,9 +505,10 @@ export class HostNodeTools {
     return receipt
   }
 
-  private mediaFailure(error: unknown, failed: string, clips: unknown[] = []) {
+  private mediaFailure(tool: string, error: unknown, failed: string, clips: unknown[] = []) {
     const unknown = error instanceof MediaSubmissionError && error.outcome === 'unknown'
     this.hasUnknownEffect ||= unknown
+    if (unknown) (this.host.priorUnknownMedia ??= new Set()).add(mediaKey(this.host.workspaceRoot, tool, failed))
     const message = errorMessage(error) + (unknown ? '，媒体请求结果未知，请先核对原请求，未重发' : '')
     const receipt = { kind: 'error', code: unknown ? 'tool-outcome-unknown' : 'tool-error', message, data: { clips, failed } }
     return { ...result({ clips, failed, error: message, code: receipt.code }), isError: true, details: { receipt } }
@@ -439,8 +517,7 @@ export class HostNodeTools {
   private async audio(to: string, input: MediaGenerateInput, signal: AbortSignal) {
     const { media } = this.host
     if (!media || !/\.wav$/i.test(to)) throw new Error('需要已配置的声音通道及 WAV 目标')
-    const file = await this.newAsset(to, signal)
-    if (this.hasUnknownEffect) throw new MediaSubmissionError('unknown', '上次提交仍待核对')
+    const file = await this.newAsset(input.kind === 'speech' ? 'speak' : 'sound', to, signal)
     const started = await media.start(this.runId, input, { signal })
     if (started.status === 'unknown') throw new MediaSubmissionError('unknown', started.reason)
     if (started.status !== 'started') throw new Error(started.status + ' ' + started.reason)
@@ -462,7 +539,7 @@ export class HostNodeTools {
   private async image(p: z.infer<typeof image>, signal: AbortSignal) {
     const channel = this.host.imageFor?.(p.references?.length ? 'edit' : 'generate') ?? this.host.image
     if (!channel) throw new Error('未配置图像通道')
-    const file = await this.newAsset(p.to, signal)
+    const file = await this.newAsset('image', p.to, signal)
     const format = /\.png$/i.test(file) ? 'png' : /\.webp$/i.test(file) ? 'webp' : /\.jpe?g$/i.test(file) ? 'jpeg' : undefined
     if (!format) throw new Error('图片目标须为 PNG、JPEG 或 WebP')
     const references = []
@@ -476,14 +553,17 @@ export class HostNodeTools {
       references.push({ ...mediaFileInput({ name: path.basename(file), bytes }), referenceId: version })
     }
     signal.throwIfAborted()
-    if (this.hasUnknownEffect) throw new MediaSubmissionError('unknown', '上次提交仍待核对')
     const jobId = randomUUID()
     const response = await channel.provider.generate({ runId: this.runId, jobId,
       documentId: this.commits.values().next().value?.documentId ?? this.runId,
       selection: channel.selection, operation: references.length ? 'edit' : 'generate', prompt: p.prompt,
       referenceIds: references.map(r => r.referenceId),
       output: { format, size: p.size, quality: p.quality, background: p.background } }, references, { signal })
-    if (response.status === 'failed') throw new Error(jobId + ' ' + response.failure.message)
+    if (response.status === 'failed') {
+      const reason = jobId + ' ' + response.failure.message
+      if (response.failure.outcome === 'unknown') throw new MediaSubmissionError('unknown', reason)
+      throw new Error(reason)
+    }
     const { bytes, mimeType } = response.images[0]
     const written = await this.publish(file, 'image', jobId, bytes, signal)
     this.generatedImages.add(written.path)

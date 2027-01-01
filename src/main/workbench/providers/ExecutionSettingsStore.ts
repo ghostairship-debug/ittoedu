@@ -23,6 +23,7 @@ import { normalizeModelOutputParameters } from '../../../shared/workbench/modelO
 import { readModelReasoningEffort, resolveModelReasoning, withoutManagedModelReasoning } from '../../../shared/workbench/modelReasoning'
 import { ModelKnowledgeService } from './ModelKnowledgeService'
 import { serializeModelPayload } from './ModelProviderRouter'
+import { hasChatGPTLogin } from '../speechSelection'
 
 const identity = z.string().trim().min(1)
 const capability = z.enum(['supported', 'unsupported', 'unknown'])
@@ -108,16 +109,18 @@ const soundPreference = (directory: string) => path.join(directory, 'codex-sound
 export async function setCodexSoundDefault(directory: string, enabled: boolean) {
   await writeSettingsFile(soundPreference(directory), { enabled })
 }
-async function codexSoundDefault(directory: string): Promise<boolean> {
+async function codexSoundDefault(directory: string): Promise<boolean | undefined> {
   try { return JSON.parse(await fs.readFile(soundPreference(directory), 'utf8'))?.enabled === true }
   catch (error) {
-    if (!isMissing(error)) console.warn('无法读取 Codex Sound 配音偏好，已保留原文件并使用本机默认配音。')
+    if (isMissing(error)) return
+    console.warn('无法读取 Codex Sound 配音偏好，已保留原文件并使用本机默认配音。')
     return false
   }
 }
 
 export interface ExecutionSettingsStoreOptions {
   directory: string
+  codexLoggedIn?: () => Promise<boolean>
   encryption: CredentialEncryptionPort
   createId?: () => string
   now?: () => Date
@@ -243,7 +246,7 @@ export class ExecutionSettingsStore {
     return this.serial(async () => {
       const state = await this.load(), latest = new Map<string, StoredRevision>()
       for (const entry of state.revisions) latest.set(entry.connection.id, entry)
-      const [secureStorageAvailable, codexSound] = await Promise.all([this.available(), codexSoundDefault(this.options.directory)])
+      const [secureStorageAvailable, preference] = await Promise.all([this.available(), codexSoundDefault(this.options.directory)])
       const connections = await Promise.all([...latest.values()].map(async entry => {
         const view = expose(entry, state)
         if (options?.includeAccountEmails && secureStorageAvailable && view.hasCredential && supportsChatGPTOAuthImages(view.connection)) {
@@ -263,7 +266,9 @@ export class ExecutionSettingsStore {
       const chat = await preview(conversation)
       const withImages = chat && needsVisionRole(chat.connection.capabilities.vision) && vision ? await preview(vision) : chat
       const audioInput = { conversation: !!chat && supportsWavInput(chat), withImages: !!withImages && supportsWavInput(withImages) }
-      return { connections, ...(codexSound ? { codexSound } : {}), ...(audioInput.conversation || audioInput.withImages ? { audioInput } : {}),
+      const codexSound = preference !== false && (hasChatGPTLogin({ connections, secureStorageAvailable })
+        || await this.options.codexLoggedIn?.() === true)
+      return { connections, codexSound, ...(audioInput.conversation || audioInput.withImages ? { audioInput } : {}),
         profile: { ...structuredClone(state.profile), nativeConcurrencyLimit: state.profile.nativeConcurrencyLimit ?? DEFAULT_NATIVE_CONCURRENCY_LIMIT, search: (structuredClone(state.profile.search) ?? defaultSearchSettings()) as import('../../../shared/workbench/searchSettings').SearchSettings }, bodyStreamingObservations: structuredClone(state.bodyStreamingObservations),
         capabilityRecords: structuredClone(state.capabilityRecords), modelFavorites: structuredClone(state.modelFavorites), secureStorageAvailable }
     })

@@ -3,17 +3,34 @@ import { mkdir, open, readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import type { AgentMessage } from '@earendil-works/pi-agent-core'
 import { computeMinimalHumanDiff } from '../../../../core/tools/authorSourceDiff'
+import { observedPatch, type ObservedFragment } from '../../../../core/tools/sourceEdit'
+import type { DocumentSnapshot } from '../../../../shared/workbench/document'
 
-export { computeMinimalHumanDiff }
+export { computeMinimalHumanDiff, observedPatch }
 
 export interface AuthorFile {
   sha256: string
   text: string
   revision?: number
 }
+type Baseline = Partial<AuthorFile> & { fragments?: ObservedFragment[] }
 export interface AuthorSession {
   messages: AgentMessage[]
-  files: Record<string, AuthorFile>
+  files: Record<string, Baseline>
+}
+
+export function rememberFragment(file: Baseline, doc: DocumentSnapshot, from: number, end: number) {
+  const { documentId, epoch, revision, model: { source } } = doc
+  end = Math.min(end, source.length)
+  const fragments = (file.fragments ?? []).filter(f => {
+    if (f.documentId !== documentId || f.epoch !== epoch || f.revision !== revision)
+      return f.from < from || f.from + f.text.length > end
+    if (f.from > end || f.from + f.text.length < from) return true
+    from = Math.min(f.from, from)
+    end = Math.max(f.from + f.text.length, end)
+    return false
+  })
+  file.fragments = [...fragments, { documentId, epoch, revision, from, text: source.slice(from, end) }]
 }
 
 export function authorFile(text: string, revision?: number): AuthorFile {
@@ -28,6 +45,7 @@ export function hasStablePrefix<T>(before: readonly T[], after: readonly T[]): b
 export async function humanChanges(session: AuthorSession, read: (name: string) => Promise<AuthorFile | undefined>) {
   const changes: string[] = []
   for (const [name, prior] of Object.entries(session.files)) {
+    if (prior.text === undefined) continue
     const current = await read(name)
     if (!current) {
       changes.push(name + ' 已移除')

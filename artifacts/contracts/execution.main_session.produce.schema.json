@@ -77,10 +77,6 @@
       "description": "默认 true 保存本次修改的原稿。用户明确要求先别保存或仅改草稿时设为 false。",
       "$ref": "#/$defs/__schema3"
     },
-    "observe": {
-      "description": "仅在用户明确要求视觉核查、查看渲染画面或视觉返修时设为 true，日常创作与常规修改省略。",
-      "$ref": "#/$defs/__schema4"
-    },
     "needReply": {
       "type": "boolean"
     },
@@ -115,9 +111,6 @@
       ]
     },
     "__schema3": {
-      "type": "boolean"
-    },
-    "__schema4": {
       "type": "boolean"
     }
   }

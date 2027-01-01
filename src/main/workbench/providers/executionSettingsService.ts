@@ -24,6 +24,8 @@ import { routeModelProviders } from './ModelProviderRouter'
 import { ModelCapabilityProbe } from './ModelCapabilityProbe'
 import { diagnosticLog } from '../../diagnosticLog'
 import { desktopSpeech } from '../media/LocalSpeech'
+import { CodexAppServerClient } from '../execution/executors/CodexAppServerClient'
+import { isObject } from '../execution/executors/types'
 
 const desktopRequestSchema = executionSettingsRequestSchema.or(z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('set-codex-sound-default'), enabled: z.boolean() }),
@@ -419,13 +421,32 @@ export class ExecutionSettingsDesktopService {
 let singleton: Promise<ExecutionSettingsStore> | undefined
 let oauthSingleton: Promise<OAuthDesktopService> | undefined
 let desktopService: Promise<ExecutionSettingsDesktopService> | undefined
+
+// Settings are read several times per task. Share only the sign-in bit, never
+// account details or credentials. Sound rechecks the account on submission.
+let loginCheck: { until: number; value: Promise<boolean> } | undefined
+async function localCodexLoggedIn() {
+  if (loginCheck && loginCheck.until > Date.now()) return loginCheck.value
+  const value = (async () => {
+    const client = new CodexAppServerClient()
+    const timeout = setTimeout(() => client.dispose(), 3000)
+    try {
+      await client.initialize()
+      const { account } = await client.request('account/read', { refreshToken: false })
+      return isObject(account) && account.type === 'chatgpt'
+    } catch { return false }
+    finally { clearTimeout(timeout); client.dispose() }
+  })()
+  loginCheck = { until: Date.now() + 30_000, value }
+  return value
+}
 /** Shared by Engine and settings UI. No test connection or environment credential is installed. */
 export function executionSettingsStore(): Promise<ExecutionSettingsStore> {
   return singleton ??= (async () => {
     const { app } = await import('electron')
     await app.whenReady()
     return new ExecutionSettingsStore({ directory: path.join(app.getPath('userData'), 'workbench-v2', 'settings'),
-      encryption: await createElectronCredentialEncryption() })
+      encryption: await createElectronCredentialEncryption(), codexLoggedIn: localCodexLoggedIn })
   })().catch(error => { singleton = undefined; throw error })
 }
 export async function operateExecutionSettings(raw: unknown) {

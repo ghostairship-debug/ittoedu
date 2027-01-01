@@ -36,7 +36,7 @@ function CodexSoundSettings({ settings, api, onSaved, disabled }: SpeechSettings
     <h3>默认配音</h3>
     <label><input type="checkbox" checked={!!settings.codexSound} disabled={busy || disabled}
       onChange={event => void change(event.target.checked)} /> 新任务默认使用 Codex Sound 配音</label>
-    <small>通过本机 Codex 已登录的 ChatGPT 账号联网发送台词，使用订阅额度。失败时不会改用付费 API。关闭后恢复本机默认配音。</small>
+    <small>登录 ChatGPT 或本机 Codex 后默认启用 OpenAI Sound。配音通过本机 Codex 联网发送台词，使用订阅额度，需要本机 Codex 已登录。关闭后默认使用本机配音。</small>
     <DismissibleError message={error} onDismiss={() => setError('')} />
   </section>
 }
@@ -112,7 +112,7 @@ function LocalSpeechSettings({ settings, api, onSaved, disabled }: SpeechSetting
           {inventory.windows.voices.map(v => <option key={v.name} value={v.name}>{v.name} · {v.culture}</option>)}
         </select></label>)}
       </div>
-      {!choice ? <small>英语和分角色台词优先使用 Kokoro。完全访问任务首次需要时会自动下载安装，其他权限请先在此安装。仅在本机合成 WAV。</small>
+      {!choice ? <small>{settings.codexSound ? '使用 OpenAI Sound 时不会自动安装 Kokoro。' : ''}本机配音优先用 Kokoro 处理英语、分角色或指定语速的台词。完全访问任务在本机配音需要时可自动安装，其他权限请先在此安装。</small>
         : unavailable ? <small>{unavailable}</small> : <small>{draft.engine === 'kokoro'
         ? '同一编号在每种语言中都有对应音色。台词指定角色时优先使用指定角色。'
         : '台词指定语言时，优先使用该语言的系统声音。'} 本机合成 WAV，不调用语音 API。</small>}

@@ -25,7 +25,7 @@ export interface ModelChannel {
   selection: ModelSelection
   onEvent?(event: ModelEvent): void
 }
-export type NodeName = 'main_session' | 'author' | 'host_deliver' | 'final_reply' | 'open_agent'
+export type NodeName = 'main_session' | 'author' | 'visual_review' | 'host_deliver' | 'final_reply' | 'open_agent'
 export interface DeliveryPlan {
   action?: 'create' | 'edit' | 'deliver'
   to: string
@@ -38,11 +38,12 @@ export interface DeliveryPlan {
 export type Produce = DeliveryPlan & {
   action: 'create' | 'edit'
   mode?: 'html' | 'project' | 'animation' | 'office' | 'glx'
-  observe?: boolean
   instruction?: string
   needReply?: boolean
 }
+export type VisualReview = import('zod').infer<typeof import('./nodeSchemas').nodeSchemas.main_session.review_visual>
 export type Handoff = Produce | (DeliveryPlan & { action: 'deliver' }) | { action: 'open_task'; instruction: string }
+  | (VisualReview & { action: 'visual_review' })
 export type TargetKind = 'source' | 'html-offline' | 'playback-html' | 'mp4'
 export interface DeliveryOperation {
   source?: { path: string; digest: string }
@@ -97,6 +98,9 @@ export interface ThinHost {
   mainTools?: import('@earendil-works/pi-agent-core').AgentTool<object, unknown>[]
   missingToolError?(name: string): Extract<ToolResult, { kind: 'error' }> | undefined
   selectionOnly?: boolean
+  readOnly?: boolean
+  canObserve?: boolean
+  priorUnknownMedia?: Set<string>
   onCommit?(commit: SourceCommit): Promise<void>
   priorDeliveries?: (DeliveryOperation & { fact?: TargetReceipt['fact'] })[]
   onDeliveryStart?(operation: DeliveryOperation): Promise<void>
@@ -112,6 +116,7 @@ export interface ThinRuntimeOptions {
   model: ModelChannel
   authorModel?: ModelChannel
   codex?: Pick<CodexAppServerExecutor, 'runTurn'>
+  controlled?: ThinRun['controlled']
   allowOpenAgent?: boolean
   onBrainEvent?: BrainEventWriter
   onTool?(event: Extract<import('@earendil-works/pi-agent-core').AgentEvent,
@@ -128,12 +133,9 @@ export interface ThinRun {
   userParts?: import('../../../../shared/workbench/modelProvider').ModelJsonObject[]
   context?: string
   controlled?: import('../../../../shared/workbench/execution').BrainExecutorConfig
-  /** Explicit workflows and CLI may choose their own entry, or simply answer. */
-  chooseEntry?: boolean
   images?: ImageContent[]
   mainMessages?: AgentMessage[]
-  direct?: Exclude<Handoff, { action: 'open_task' }>
-  authorEngine?: 'pi' | 'codex'
+  direct?: Exclude<Handoff, { action: 'open_task' | 'visual_review' }>
   signal?: AbortSignal
   pauseBefore?: NodeName
   resume?: boolean

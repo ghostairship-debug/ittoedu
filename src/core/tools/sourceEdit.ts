@@ -1,12 +1,59 @@
 import type { DocumentSession } from '../documents/DocumentSession'
-import { isSourceDocumentModel } from '../../shared/workbench/document'
+import { isSourceDocumentModel, type DocumentSnapshot } from '../../shared/workbench/document'
 import { mergedDocumentSource, planDocumentSourceMerge, splitsSurrogate } from '../../shared/document/sourceMerge'
 import { HTML_AUTHORING_DATA_ID } from '../../shared/html/htmlAuthoringRecords'
 import { hasHtmlTextOverrides } from '../../shared/html/liveEdit'
 import { reconcileHtmlRewrite } from '../../shared/html/htmlRewrite'
-import { applyTextPatches, mergeAuthorSource, nativeFrameEdit, type FilePatch, type LocatedEdit } from './textPatchMatch'
+import { applyTextPatches, matchTextPatch, mergeAuthorSource, nativeFrameEdit, type FilePatch, type LocatedEdit } from './textPatchMatch'
+import { mapMarkdownRange } from './ToolTargets'
 import { planVersionedPatch } from './patchCorrection'
 import { mapAcknowledgedRange, type SourceSplice } from './ToolReadCoverage'
+
+export type ObservedFragment = Pick<DocumentSnapshot, 'documentId' | 'epoch' | 'revision'> & { from: number; text: string }
+export interface ObservedBaseline {
+  text?: string
+  fragments?: ObservedFragment[]
+}
+
+/** A revision can locate a quote, but only the exposed span can supply one. */
+export function observedPatch(file: ObservedBaseline | undefined, doc: DocumentSnapshot, changes: { old: string; text: string }[],
+  revisionSource: (revision: number) => string | undefined): FilePatch {
+  const source = doc.model.source
+  const conflict = () => new Error('已读原文与当前稿重叠或存在歧义，请重读目标并补充唯一上下文。')
+  const normalize = (text: string) => text.replace(/\r\n/g, '\n')
+  const edits = changes.map(({ old: oldText, text: newText }) => {
+    const edit = { oldText, newText }
+    if (!file?.fragments || file.text === source) return edit
+    const quote = normalize(oldText)
+    let range: { from: number; to: number } | undefined
+    for (const fragment of file.fragments) {
+      if (!normalize(fragment.text).includes(quote)) continue
+      const before = fragment.epoch === doc.epoch && fragment.documentId === doc.documentId
+        ? fragment.revision === doc.revision ? source : revisionSource(fragment.revision) : undefined
+      if (before === undefined || before.slice(fragment.from, fragment.from + fragment.text.length) !== fragment.text) throw conflict()
+      try {
+        const literal = matchTextPatch(fragment.text, oldText, newText)
+        const mapped = mapMarkdownRange(before, source, { kind: 'markdown-range',
+          from: fragment.from + literal.from, to: fragment.from + literal.to })
+        if (range && (range.from !== mapped.from || range.to !== mapped.to)) throw conflict()
+        range = { from: mapped.from, to: mapped.to }
+      } catch { throw conflict() }
+    }
+    if (file.text !== undefined) {
+      // Preserve the original planner for whole manuscripts, including HTML frames.
+      if (!range) return edit
+      if (normalize(file.text).includes(quote)) {
+        const prior = matchTextPatch(file.text, oldText, newText)
+        const mapped = mapMarkdownRange(file.text, source, { kind: 'markdown-range', from: prior.from, to: prior.to })
+        if (mapped.from !== range.from || mapped.to !== range.to) throw conflict()
+        return edit
+      }
+    }
+    if (!range) throw conflict()
+    return { ...edit, range }
+  })
+  return { edits, expectedVersion: String(doc.revision) }
+}
 
 /** Only advance a complete manuscript the caller actually delivered. Project
  * this commit back onto that manuscript, excluding unrelated local changes. */

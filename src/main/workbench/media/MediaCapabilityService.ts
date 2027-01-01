@@ -128,7 +128,7 @@ interface RunState {
   writable: boolean
   capabilities: ReadonlyMap<CapabilityKey, MediaCapability>
   prepareLocalSpeech?: (signal?: AbortSignal) => Promise<boolean>
-  resolveLocalSpeech?: (input: MediaGenerateInput, signal: AbortSignal, writable: boolean) =>
+  resolveLocalSpeech?: (input: MediaGenerateInput, signal: AbortSignal, writable: boolean, allowInstall: boolean) =>
     Promise<{ capability?: MediaLocalSpeechCapability; reason?: string }>
   unavailableReasons?: Partial<Record<CapabilityKey, string>>
   controllers: Set<AbortController>
@@ -247,11 +247,9 @@ export class MediaCapabilityService {
     return this.runs.get(runId)?.capabilities.has('speech:codex') === true
   }
 
-  /** Author takes require WAV. Keep the general media API's explicit engine contract. */
+  /** A separate metered API is available only by explicit engine selection. */
   authorSpeechEngine(runId: string): SpeechEngine {
-    if (this.usesCodexSound(runId)) return 'codex'
-    const remote = this.runs.get(runId)?.capabilities.get('speech:remote')
-    return remote?.speech?.formats.includes('wav') && !capabilityDiagnostic(remote) ? 'remote' : 'local'
+    return this.usesCodexSound(runId) ? 'codex' : 'local'
   }
 
   supportsLocalSound(runId: string) {
@@ -265,7 +263,7 @@ export class MediaCapabilityService {
     availabilityBasis?: 'installed-voices' | 'configuration' }[]> {
     const run = this.requireRun(runId)
     options?.signal?.throwIfAborted()
-    if (!run.stopped && run.prepareLocalSpeech && !await run.prepareLocalSpeech(options?.signal))
+    if (!run.stopped && !this.usesCodexSound(runId) && run.prepareLocalSpeech && !await run.prepareLocalSpeech(options?.signal))
       throw new Error('语音准备已中止')
     if (run.stopped || this.runs.get(runId) !== run) throw new Error('任务已停止')
     const entries = [...(this.usesCodexSound(runId) ? [{ kind: 'speech', engine: 'codex' } as const] : []),
@@ -302,7 +300,7 @@ export class MediaCapabilityService {
       // different language. Resolve the actual line without changing siblings.
       let resolved
       if (key === 'speech:local' && run.resolveLocalSpeech)
-        resolved = await run.resolveLocalSpeech(input, controller.signal, run.writable)
+        resolved = await run.resolveLocalSpeech(input, controller.signal, run.writable, !this.usesCodexSound(runId))
       if (!run.writable) return { status: 'rejected', kind: input.kind,
         reason: '当前任务没有媒体生成授权' + (resolved?.reason ? '。' + resolved.reason : '') }
       const preparing = key === 'speech:local' && !resolved && run.prepareLocalSpeech
