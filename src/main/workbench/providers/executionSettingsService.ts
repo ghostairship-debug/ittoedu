@@ -440,7 +440,7 @@ async function readLocalCodexAuthBit(): Promise<boolean | undefined> {
     return hasTokens ? true : undefined
   } catch { return undefined }
 }
-async function localCodexLoggedIn() {
+export async function localCodexLoggedIn() {
   if (loginCheck && loginCheck.until > Date.now()) return loginCheck.value
   const value = (async () => {
     const fast = await readLocalCodexAuthBit()

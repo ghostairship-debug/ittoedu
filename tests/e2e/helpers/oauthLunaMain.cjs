@@ -32,7 +32,7 @@ app.whenReady().then(async () => {
   const { ExecutionSettingsStore, ExecutionSettingsError } = require(path.join(root, 'dist-electron/main/workbench/providers/ExecutionSettingsStore.js'));
   const { OAuthDesktopService } = require(path.join(root, 'dist-electron/main/workbench/providers/OAuthDesktopService.js'));
   const { createElectronCredentialEncryption } = require(path.join(root, 'dist-electron/main/workbench/providers/providerCredentials.js'));
-  const ownerStore = new ExecutionSettingsStore({ directory: path.join(owner, 'workbench-v2/settings'), encryption: await createElectronCredentialEncryption() });
+  const ownerStore = new ExecutionSettingsStore({ directory: path.join(owner, 'workbench-v2/settings'), encryption: await createElectronCredentialEncryption(), codexLoggedIn: settingsModule.localCodexLoggedIn });
   const original = await ownerStore.read(), originalRolesHash = digest(original.profile.roles);
   const nativeConcurrencyLimit = nativeConcurrency === 'owner' ? original.profile.nativeConcurrencyLimit : nativeConcurrency;
   assert(Number.isSafeInteger(nativeConcurrencyLimit) && nativeConcurrencyLimit >= 1, 'Acceptance needs a valid explicit or owner native concurrency limit');
