@@ -24,7 +24,7 @@ import { readVideoTimeline } from '../videoTimeline'
 import { stopVideoTimeline, syncVideoTimeline, videoOriginalSource } from '../videoTimelineRuntime'
 import { readSvgPaint } from './svgPaint'
 import { paragraphTextRun } from '../htmlInlineImageStyle'
-import { replaceSrcsetUrls, imageMimeFromUrl } from '../responsiveImage'
+import { pictureSources, replaceSrcsetUrls, imageMimeFromUrl } from '../responsiveImage'
 import { createElementPreview, inlineMarkupWrites, probeHtmlElements, readHtmlElementProbe } from './probeHtmlElements'
 import { handlerSampleLength } from '../../workbench/toolPorts'
 import { authoringMutationRoots, createDomAuthoring, type PreviewTranslations } from './authoringDom'
@@ -493,11 +493,13 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   authorWindow.__cwHtmlAuthoringConsumer = authoring
   const handles = new WeakMap<Node, string>()
   const nodes = new Map<string, Node>()
-  const imageOriginals = new WeakMap<HTMLImageElement, {
-    src: string | null; srcset: string | null; sizes: string | null;
-    sources: Array<{ node: Element; srcset: string | null; sizes: string | null; type: string | null }>
-  }>()
-  const imageObservations = new WeakMap<HTMLImageElement, NonNullable<ReturnType<typeof imageOriginals.get>>>()
+  const pictureSnapshot = (image: HTMLImageElement) => ({
+    edited: false, src: image.getAttribute('src'),
+    parts: [...pictureSources(image), image].map(node => ({
+      node, srcset: node.getAttribute('srcset'), sizes: node.getAttribute('sizes'), type: node.getAttribute('type'),
+    })),
+  })
+  const pictures = new WeakMap<HTMLImageElement, ReturnType<typeof pictureSnapshot>>()
   let nextHandle = 0
   // Which document the frame was measuring when it sent a passive report.
   let measuredRevision: number | undefined
@@ -566,11 +568,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
     const rect = authoring.rect(node)
     if (!rect.width || !rect.height) return null
-    if (isImage(node)) imageObservations.set(node, {
-      src: node.getAttribute('src'), srcset: node.getAttribute('srcset'), sizes: node.getAttribute('sizes'),
-      sources: Array.from(node.parentElement?.localName === 'picture' ? node.parentElement.querySelectorAll('source') : [])
-        .map(source => ({ node: source, srcset: source.getAttribute('srcset'), sizes: source.getAttribute('sizes'), type: source.getAttribute('type') })),
-    })
+    if (isImage(node) && !pictures.get(node)?.edited) pictures.set(node, pictureSnapshot(node))
     const observation = authoring.describe(node)
     const group = !part && isText(node) && node.ownerDocument === doc && textGroup(node, undefined, tracking.isRuntimeNode)
     const measured = part ? undefined : authoring.geometry(node)
@@ -1904,74 +1902,50 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       // a different live value still rejects the stale patch. Images retain
       // their responsive-attribute checks below.
       const textAlreadyApplied = message.kind === 'text' && node?.nodeType === Node.TEXT_NODE && current === message.value
+      const mismatch = () => win.parent.postMessage({ event: 'html-preview.patch-result', protocol: 1, leaseId, loadId,
+        handle: message.handle, ok: false }, '*')
       if (!node?.isConnected || current === null || !textAlreadyApplied && current !== message.expected
         || isText(node) && message.expected !== message.value && tracking.readByPage(node)
-          && !(live && projection.restoring(live, message.expected, message.value))) {
-        win.parent.postMessage({ event: 'html-preview.patch-result', protocol: 1, leaseId, loadId,
-          handle: message.handle, ok: false }, '*')
-        return
-      }
+          && !(live && projection.restoring(live, message.expected, message.value))) return mismatch()
+      const edits: [Element, string, string | null][] = []
       if (message.kind === 'image' && isImage(node)) {
-        const original = imageOriginals.get(node)
-        const observed = imageObservations.get(node)
-        if (!original && (!observed || node.getAttribute('srcset') !== observed.srcset || node.getAttribute('sizes') !== observed.sizes
-          || observed.sources.some(source => !source.node.isConnected
-            || source.node.getAttribute('srcset') !== source.srcset || source.node.getAttribute('sizes') !== source.sizes || source.node.getAttribute('type') !== source.type))) {
-          win.parent.postMessage({ event: 'html-preview.patch-result', protocol: 1, leaseId, loadId,
-            handle: message.handle, ok: false }, '*')
-          return
+        const picture = pictures.get(node), parts = [...pictureSources(node), node]
+        if (!picture || parts.length !== picture.parts.length) return mismatch()
+        // Derive the expected and next values from the same original candidates.
+        // A source can remain connected after moving into an unrelated picture.
+        const change = (part: Element, name: string, original: string | null, replace: (url: string) => string | null) => {
+          const at = (url: string) => url === (picture.src ?? '') ? original : replace(url)
+          const expected = at(message.expected), next = at(message.value)
+          if (part.getAttribute(name) !== expected) return false
+          if (next !== expected) edits.push([part, name, next])
+          return true
         }
-        if (original) {
-          const expectOriginal = message.expected === (original.src ?? '')
-          const expectedSrcset = (baseline: string | null) => baseline === null || expectOriginal ? baseline : replaceSrcsetUrls(baseline, message.expected)
-          const expectedType = (baseline: string | null) => expectOriginal || baseline?.toLowerCase() === imageMimeFromUrl(message.expected) ? baseline : null
-          if (node.getAttribute('srcset') !== expectedSrcset(original.srcset) || node.getAttribute('sizes') !== original.sizes
-            || original.sources.some(source => !source.node.isConnected
-              || source.node.getAttribute('srcset') !== expectedSrcset(source.srcset)
-              || source.node.getAttribute('sizes') !== source.sizes || source.node.getAttribute('type') !== expectedType(source.type))) {
-            win.parent.postMessage({ event: 'html-preview.patch-result', protocol: 1, leaseId, loadId,
-              handle: message.handle, ok: false }, '*')
-            return
-          }
+        for (const [index, { node: part, srcset, sizes, type }] of picture.parts.entries()) {
+          if (part !== parts[index] || part.getAttribute('sizes') !== sizes
+            || !change(part, 'srcset', srcset, url => srcset === null ? null : replaceSrcsetUrls(srcset, url))
+            || part !== node && !change(part, 'type', type, url => type?.toLowerCase() === imageMimeFromUrl(url) ? type : null))
+            return mismatch()
         }
+        if (!change(node, 'src', picture.src, url => url)) return mismatch()
+        picture.edited = true
       }
       tracking.withoutTracking(() => {
-      if (live) projection.remember(live, message.expected, message.value)
-      if (typeof message.authoringAnchor === 'string' && message.authoringAnchor) {
-        const element = node.nodeType === Node.TEXT_NODE ? node.parentElement : node as Element
-        if (element && element.getAttribute('data-cw-author-key') !== message.authoringAnchor) element.setAttribute('data-cw-author-key', message.authoringAnchor)
-      }
-      if (message.kind === 'text' && isText(node) && !textAlreadyApplied) {
-        // One source edit. The layout observer recomputes the display gaps.
-        for (const part of textRun?.fragments.slice(1) ?? []) part.remove()
-        projection.replaceText(node, message.value)
-        // Keep the observed field identity on a confirmed source replacement.
-        authoring.advanceSourceText?.(node, message.expected)
-      }
-      if (message.kind === 'image' && isImage(node)) {
-        let original = imageOriginals.get(node)
-        if (!original) {
-          original = imageObservations.get(node)!
-          imageOriginals.set(node, original)
+        if (live) projection.remember(live, message.expected, message.value)
+        if (typeof message.authoringAnchor === 'string' && message.authoringAnchor) {
+          const element = node.nodeType === Node.TEXT_NODE ? node.parentElement : node as Element
+          if (element && element.getAttribute('data-cw-author-key') !== message.authoringAnchor) element.setAttribute('data-cw-author-key', message.authoringAnchor)
         }
-        const restore = message.value === original.src || (original.src === null && message.value === '')
-        const setAttribute = (target: Element, name: string, value: string | null) => {
-          if (value === null) target.removeAttribute(name)
-          else target.setAttribute(name, value)
+        if (message.kind === 'text' && isText(node) && !textAlreadyApplied) {
+          // One source edit. The layout observer recomputes the display gaps.
+          for (const part of textRun?.fragments.slice(1) ?? []) part.remove()
+          projection.replaceText(node, message.value)
+          // Keep the observed field identity on a confirmed source replacement.
+          authoring.advanceSourceText?.(node, message.expected)
         }
-        {
-          setAttribute(node, 'srcset', original.srcset === null || restore ? original.srcset : replaceSrcsetUrls(original.srcset, message.value))
-          setAttribute(node, 'sizes', original.sizes)
-          for (const source of original.sources) {
-            if (!source.node.isConnected) continue
-            setAttribute(source.node, 'srcset', source.srcset === null || restore ? source.srcset : replaceSrcsetUrls(source.srcset, message.value))
-            setAttribute(source.node, 'sizes', source.sizes)
-            setAttribute(source.node, 'type', restore || source.type?.toLowerCase() === imageMimeFromUrl(message.value) ? source.type : null)
-          }
+        for (const [element, name, value] of edits) {
+          if (value === null) element.removeAttribute(name)
+          else element.setAttribute(name, value)
         }
-        if (restore && original.src === null) node.removeAttribute('src')
-        else node.setAttribute('src', message.value)
-      }
       })
       authoring.refresh()
       placeholders.refresh()

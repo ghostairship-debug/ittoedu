@@ -351,10 +351,14 @@ async function advanceSound(contents: WebContents, total: number, fps: number, w
   }
 }
 
-function requireRequestedAudio(input: VideoExportRequest, hasAudio: boolean) {
-  if (input.audio && !hasAudio && (input.format === 'mp4' || input.format === 'webm' || input.format === 'playback-html'))
-    throw Object.assign(new UserFacingError('视频导出失败', `${input.format.toUpperCase()} 要求有声，但未捕获到任何音轨（0 条）。`,
-      '请确认原稿使用 guoling/film 统一时钟并实际触发了声音调度，或明确选择无声导出。'), { code: 'missing-audio' })
+function checkExportAudio(input: VideoExportRequest, hasAudio: boolean, warnings: Set<string>) {
+  if (!input.audio || hasAudio || input.format === 'gif') return
+  if (input.autoAudio && !input.replaceSound) {
+    warnings.add('未采集到音轨，已导出无声版本。')
+    return
+  }
+  throw Object.assign(new UserFacingError('视频导出失败', `${input.format.toUpperCase()} 要求有声，但未捕获到任何音轨（0 条）。`,
+    '请确认原稿使用 guoling/film 统一时钟并实际触发了声音调度，或明确选择无声导出。'), { code: 'missing-audio' })
 }
 
 type Report = (progress: number, message: string) => void
@@ -555,7 +559,7 @@ export async function preparePlaybackHtml(host: DocumentHostService, snapshot: D
   const page = await captureVideoHtml(host, snapshot, signal, true)
   const warnings = new Set(page.warnings)
   const audioTrack = input.audio ? await playerAudio(page, input, signal, report, warnings) : undefined
-  requireRequestedAudio(input, !!audioTrack?.track)
+  checkExportAudio(input, !!audioTrack?.track, warnings)
   report(0.8, '正在载入播放画面…')
   const player = await buildPlayer(page, input, warnings, signal, audioTrack?.track, audioTrack?.speechEnd)
   // A separately retried player captures live resources again. Verify it
@@ -650,7 +654,7 @@ export async function prepareVideo(host: DocumentHostService, snapshot: Document
       renderStats: { frames: count, redrawn: count, encoded: 0, reusedPrefix: count, reusedSuffix: 0 } }
       : source ? await withCapturedVideo(source, rendering, capture)
       : await withVideoSource(host, snapshot, { signal: rendering, pageId: input.pageId }, capture)
-    requireRequestedAudio(input, hasAudio)
+    checkExportAudio(input, hasAudio, warnings)
     if (mix && !mix.audio) throw new Error('当前稿没有采集到声音，未替换原片音轨。')
     report(0.98, mix ? '正在保留画面并替换声音…' : input.format === 'gif' ? '正在写入 GIF 文件…' : '正在写入视频文件…')
     if (hasAudio) await muxVideo(input, mix && original ? original : picture, audio, movie, rendering)

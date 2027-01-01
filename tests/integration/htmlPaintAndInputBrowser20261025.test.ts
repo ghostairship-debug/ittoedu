@@ -281,6 +281,29 @@ it('keeps a nested preview responsive after hovering its empty painted viewport 
   } finally { await page.close() }
 })
 
+it('never rewrites a responsive source that moved to a different picture between edits', async () => {
+  const page = await mount(`<picture><source srcset="a.webp 1x, b.webp 2x"><img src="a.png" width="100" height="80">
+    <source id="unused" srcset="unused.png"></picture><picture id="other"><img src="other.png"></picture>`)
+  try {
+    const handle = await page.waitForFunction(() => (window as any).htmlPaintEvents.flatMap((e: any) => e.targets ?? [])
+      .find((target: any) => target.rawText === 'a.png')?.handle)
+    const replace = (expected: string, value: string) => page.evaluate(({ handle, expected, value }) =>
+      window.postMessage({ type: 'html-preview.patch', loadId: 'paint-test', kind: 'image', handle, expected, value }, '*'), { handle, expected, value })
+    await replace('a.png', 'u.png')
+    await page.waitForFunction(() => document.querySelector('source')!.srcset === 'u.png 1x, u.png 2x')
+    expect(await page.locator('#unused').getAttribute('srcset')).toBe('unused.png')
+    await page.evaluate(() => {
+      const source = document.querySelector('source')!
+      source.before(source.cloneNode(true)) // Same attributes and candidate count, different owner.
+      document.getElementById('other')!.prepend(source)
+    })
+    await replace('u.png', 'v.png')
+    await page.waitForFunction(() => (window as any).htmlPaintEvents.some((e: any) => e.event === 'html-preview.patch-result' && !e.ok))
+    expect(await page.locator('#other source').getAttribute('srcset')).toBe('u.png 1x, u.png 2x')
+    expect(await page.locator('img').first().getAttribute('src')).toBe('u.png')
+  } finally { await page.close() }
+})
+
 it('accepts a text receipt already projected by canonical state and still rejects a different live value', async () => {
   const page = await mount('<p id="text">Before</p>')
   try {

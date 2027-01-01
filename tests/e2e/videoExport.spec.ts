@@ -140,6 +140,7 @@ test('子页在逐帧回调中挂载的孙页也从当前帧开始计时', async
     await chooseM20Workspace(desktop.app, desktop.page, fixture.workspace)
     await openM23Html(desktop.page, name)
     await exportMovie(desktop, file)
+    expect(readFileSync(info.outputPath('receipt.txt'), 'utf8')).toContain('已导出无声版本')
   })
   // At 24 fps the two insertions land on frames 6 and 12, then gold on 18.
   const pixel = frames(file, false)

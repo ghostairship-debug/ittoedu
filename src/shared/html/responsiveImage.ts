@@ -3,6 +3,16 @@ export function replaceSrcsetUrls(srcset: string, url: string): string {
   return mapSrcsetUrls(srcset, () => url)
 }
 
+/** Only preceding sibling sources participate in this image's selection. */
+export function pictureSources(image: HTMLImageElement): HTMLSourceElement[] {
+  const sources: HTMLSourceElement[] = []
+  if (image.parentElement?.localName === 'picture') {
+    for (let node = image.previousElementSibling; node; node = node.previousElementSibling)
+      if (node.localName === 'source') sources.push(node as HTMLSourceElement)
+  }
+  return sources.reverse()
+}
+
 /** Map only candidate URLs; descriptors, whitespace and unbound candidates stay authored. */
 export function mapSrcsetUrls(srcset: string, resolve: (url: string, start: number, end: number) => string | undefined): string {
   let cursor = 0, copied = 0, result = ''

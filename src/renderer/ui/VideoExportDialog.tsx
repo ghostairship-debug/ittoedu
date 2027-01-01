@@ -69,7 +69,7 @@ export function VideoExportDialog({ snapshot, page, firstPage, onClose }: Props)
   const timeline = useMemo(() => html ? timelineSeconds(snapshot.model.source) : undefined, [html, snapshot.model.source])
   const [enteredDuration, setDuration] = useState<string>()
   const [submittedDuration, setSubmittedDuration] = useState<string>()
-  const [audio, setAudio] = useState(true)
+  const [audio, setAudio] = useState<'auto' | 'required' | 'off'>(html ? 'auto' : 'required')
   const [alsoPlayback, setAlsoPlayback] = useState(false)
   const [ratio, setRatio] = useState(page && page.width <= page.height ? (page.width === page.height ? '1:1' : '9:16') : '16:9')
   const [gifWidth, setGifWidth] = useState(String(ratio === '16:9' ? gifDefaults.width : gifDefaults.height))
@@ -166,7 +166,8 @@ export function VideoExportDialog({ snapshot, page, firstPage, onClose }: Props)
       const result = await api.exportVideo({
         requestId, documentId, epoch, revision, bindingVersion: binding.kind === 'file' ? binding.bindingVersion : null,
         ...(choosePage && start === 'current' && { pageId: page.id }),
-        format, mode, width, height, fps, duration: Number(seconds), audio: remix || !gif && audio,
+        format, mode, width, height, fps, duration: Number(seconds), audio: remix || !gif && audio !== 'off',
+        ...(!remix && !gif && mode === 'frames' && audio === 'auto' && { autoAudio: true }),
         ...(remix && { replaceSound: true }),
         ...(paired && { alsoPlayback: true }),
         ...(gif && { startTime: Number(startTime), loop }),
@@ -307,8 +308,15 @@ export function VideoExportDialog({ snapshot, page, firstPage, onClose }: Props)
               onChange={e => setDuration(e.target.value)} /></label>
           </div>
           <div className="video-export__extras">
-            <label className="video-export__audio"><input type="checkbox" checked={audio} onChange={e => setAudio(e.target.checked)} />
-              录制作品声音</label>
+            {html && mode === 'frames' ? <label className="video-export__audio">声音
+              <select value={audio} onChange={e => setAudio(e.target.value as typeof audio)}>
+                <option value="auto">自动（无音轨则静音）</option>
+                <option value="required">必须有声</option>
+                <option value="off">无声</option>
+              </select>
+            </label> : <label className="video-export__audio">
+              <input type="checkbox" checked={audio !== 'off'} onChange={e => setAudio(e.target.checked ? 'required' : 'off')} />
+              录制作品声音</label>}
             {canPair && <label className="video-export__audio">
               <input type="checkbox" checked={alsoPlayback} onChange={e => setAlsoPlayback(e.target.checked)} />
               同时导出 HTML（独立播放）

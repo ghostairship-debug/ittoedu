@@ -31,6 +31,9 @@ export const videoExportSchema = htmlDocumentExportSchema.omit({ type: true, rea
   format: z.enum(videoFormats),
   alsoPlayback: z.boolean().optional(),
   replaceSound: z.boolean().optional(),
+  // Only the manual export dialog offers automatic audio. An audio request
+  // from a delivery plan still requires an actual track.
+  autoAudio: z.boolean().optional(),
   mode: z.enum(['frames', 'realtime']),
   ...animationOptionsSchema.shape,
 }).superRefine((input, ctx) => {
