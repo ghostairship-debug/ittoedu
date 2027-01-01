@@ -132,7 +132,7 @@ export class HostDeliveryCoordinator {
     }
     const prior = (kind: TargetKind) => previous?.targets.find(t => !t.related && t.kind === kind)
     const binding = (file: string) => commits.find(c => sameWorkspacePath(c.path, file))
-    const saveEntry = plan.save !== false && (plan.action === 'deliver' || !!binding(source))
+    const saveEntry = plan.save !== false && (plan.action === 'deliver' || !!binding(source) && !binding(source)?.unchanged)
     const requested = (kind: TargetKind, dest?: string) => kind === 'source' ? saveEntry : !!dest
     const finish = (): DeliveryResult => {
       const missing = goals.filter(([kind, dest]) => requested(kind, dest) &&
@@ -223,7 +223,7 @@ export class HostDeliveryCoordinator {
     if (!retain('source')) {
       if (plan.save === false) targets.push({ kind: 'source', destination: source, revision, status: 'skipped' })
       else {
-        const files = commits.filter(c => !sameWorkspacePath(c.path, source)).map(c => c.path)
+        const files = commits.filter(c => !c.unchanged && !sameWorkspacePath(c.path, source)).map(c => c.path)
         for (const file of [...files, source]) {
           const related = file !== source
           if (!related && !saveEntry) {

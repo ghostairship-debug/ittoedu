@@ -754,3 +754,64 @@ it('invalidates stale full-file baseline after a partial read exposes a human ed
   expect(patched.isError).toBe(true)
   expect((await f.host.documents.internalAPI.read(doc.documentId)).model.source).toBe('B\nB')
 })
+
+it('does not export on pure text reply and blocks export if human edits after an unchanged write', async () => {
+  const f1 = await fixture(script('需要确认配色后再交稿。'))
+  await fs.writeFile(path.join(f1.host.workspaceRoot, to), '<main>OLD</main>')
+  const replyOnly = await f1.graph().run(start({ direct: { action: 'edit', to, offline: 'copy.html' } }))
+  expect(replyOnly).toMatchObject({ status: 'completed', delivery: undefined })
+  expect(f1.nodes).toEqual(['author'])
+
+  let edited = false
+  const f2 = await fixture(script([call('write', { to, text: '<main>SAME</main>', done: true })]))
+  const file = path.join(f2.host.workspaceRoot, to)
+  await fs.writeFile(file, '<main>SAME</main>')
+  await f2.host.documents.open(file)
+  const run = await f2.graph().run(start({ direct: { action: 'edit', to, offline: 'copy.html' } }))
+  expect(run.status).toBe('completed')
+  expect(run.delivery?.targets.find(t => t.kind === 'html-offline')?.status).toBe('delivered')
+
+  // Same-text write followed by human edit before host_deliver must fail with write-conflict, never export PRIVATE_DRAFT.
+  const model3 = script([call('write', { to, text: '<main>SAME</main>' })], '确认无改动')
+  const f3 = await fixture(model3)
+  const file3 = path.join(f3.host.workspaceRoot, to)
+  await fs.writeFile(file3, '<main>SAME</main>')
+  const doc3 = await f3.host.documents.open(file3)
+  const origStream = model3.provider.stream.bind(model3.provider)
+  let calls = 0
+  model3.provider.stream = async function* (req, opts) {
+    calls++
+    if (calls === 2 && !edited) {
+      edited = true
+      await f3.host.documents.internalAPI.dispatch({
+        documentId: doc3.documentId, epoch: doc3.epoch, actor: 'human', operationId: 'human-priv', baseRevision: doc3.revision,
+        mutation: { type: 'command', command: { type: 'markdown.replace', source: '<main>PRIVATE_DRAFT</main>' } },
+      })
+    }
+    yield* origStream(req, opts)
+  }
+  const conflictRun = await f3.graph().run(start({ direct: { action: 'edit', to, offline: 'copy.html' } }))
+  expect(conflictRun.status).toBe('partial')
+  expect(conflictRun.delivery?.targets.some(t => t.failureCode === 'write-conflict')).toBe(true)
+  expect(await fs.access(path.join(f3.host.workspaceRoot, 'copy.html')).then(() => true, () => false)).toBe(false)
+})
+
+it('does not save an unrelated main-session markdown draft when delivering another file', async () => {
+  const f = await fixture(script([
+    call('patch', { to: 'note.md', changes: [{ old: 'title A', text: 'title B' }] }),
+    call('deliver', { to, offline: 'copy.html' }),
+  ]))
+  const mdFile = path.join(f.host.workspaceRoot, 'note.md')
+  const htmlFile = path.join(f.host.workspaceRoot, to)
+  await fs.writeFile(mdFile, 'title A\nfooter A')
+  await fs.writeFile(htmlFile, '<main>HTML</main>')
+  const mdDoc = await f.host.documents.open(mdFile)
+  await f.host.documents.internalAPI.dispatch({
+    documentId: mdDoc.documentId, epoch: mdDoc.epoch, actor: 'human', operationId: 'human-md', baseRevision: mdDoc.revision,
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: 'title A\nfooter manual' } },
+  })
+  const run = await f.graph().run(start())
+  expect(run.status).toBe('completed')
+  expect(await fs.readFile(mdFile, 'utf8')).toBe('title A\nfooter A')
+  expect((await f.host.documents.internalAPI.read(mdDoc.documentId)).dirty).toBe(true)
+})

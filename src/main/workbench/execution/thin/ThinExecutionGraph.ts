@@ -2,7 +2,7 @@ import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import type { ImageContent, UserMessage } from '@earendil-works/pi-ai'
 import type { ModelJsonObject } from '../../../../shared/workbench/modelProvider'
-import { normalizeWorkspacePath } from '../../../../shared/workspaceIdentity'
+import { normalizeWorkspacePath, sameWorkspacePath } from '../../../../shared/workspaceIdentity'
 import { projectNodeTools } from '../../../../core/tools/GuolingToolProjection'
 import { committedFact, serviceToolOutcome } from '../../../../core/tools/modelToolResult'
 import type { ToolResult } from '../../../../shared/workbench/tools'
@@ -282,8 +282,11 @@ export class ThinExecutionGraph {
         const update = { handoff, pendingSteer, unresolved }
         if (!handoff) return new Command({ goto: END, update: { ...update, reply } })
         if (handoff.action === 'open_task') return new Command({ goto: 'open_agent', update })
-        if (handoff.action === 'deliver') return new Command({ goto: 'host_deliver',
-          update: { ...update, commits: [...tools.commits.values()] } })
+        if (handoff.action === 'deliver') {
+          const target = projectPath(host.workspaceRoot, handoff.to)
+          return new Command({ goto: 'host_deliver',
+            update: { ...update, commits: [...tools.commits.values()].filter(c => sameWorkspacePath(c.path, target)) } })
+        }
         return new Command({ goto: 'author', update })
       }, { ends: ['author', 'host_deliver', 'open_agent', END] })
       .addNode('author', async (state: GraphState) => {
@@ -320,9 +323,10 @@ export class ThinExecutionGraph {
           return new Command({ goto: handoff.needReply && !failed ? 'final_reply' : END,
             update: { reply, delivery, unresolved, hasUnknownEffect, pendingSteer: [] } })
         }
-        if (!tools.commits.size && (!exporting || tools.conflicts.size || unresolved.length || hasUnknownEffect))
+        if (!tools.commits.size && (!exporting || !tools.confirmed.size || tools.conflicts.size || unresolved.length || hasUnknownEffect))
           return new Command({ goto: END, update: { reply, unresolved, hasUnknownEffect, pendingSteer: [] } })
         const commits = new Map(state.commits.map(c => [c.path, c]))
+        for (const [path, commit] of tools.confirmed) if (!commits.has(path)) commits.set(path, commit)
         for (const [path, commit] of tools.commits) commits.set(path, commit)
         const conflicts = [...tools.conflicts.values()]
         const chosen = input.chooseEntry && !commits.has(projectPath(host.workspaceRoot, handoff.to))
@@ -341,7 +345,8 @@ export class ThinExecutionGraph {
         })
         const update = { delivery }
         if (delivery.status === 'partial') {
-          const savedConflict = state.delivery?.targets.some(t => t.kind === 'source' && t.status === 'delivered')
+          const savedConflict = (state.delivery?.targets.some(t => t.kind === 'source' && t.status === 'delivered')
+            || state.commits.length > 0 && state.commits.every(c => c.unchanged))
             && delivery.targets.some(t => t.failureCode === 'write-conflict')
           if (!savedConflict && !state.hasUnknownEffect && handoff.action !== 'deliver' && repairRounds < maxRepairRounds &&
             delivery.targets.some(t => t.failureCode) && !delivery.targets.some(t => t.unknown))

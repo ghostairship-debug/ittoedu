@@ -76,6 +76,7 @@ export interface SourceCommit {
   documentId: string
   revision: number
   untitled?: boolean
+  unchanged?: boolean
   savedVersion?: string
   operationId?: string
 }

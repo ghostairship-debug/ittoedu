@@ -109,6 +109,7 @@ export class HostNodeTools {
   readonly projection: GuolingToolProjection
   readonly brain: BrainToolExecutor
   readonly commits = new Map<string, SourceCommit>()
+  readonly confirmed = new Map<string, SourceCommit>()
   readonly conflicts = new Map<string, string>()
   hasUnknownEffect = false
   private readonly pendingFiles = new Map<string, AuthorSession['files'][string]>()
@@ -384,9 +385,13 @@ export class HostNodeTools {
     const response = { ...result({ file: name, revision, dirty, operationId, notice, checks }),
       details: { done, modified, ...(syntaxErrors.length && { syntaxError: true }) } }
     this.pendingFiles.delete(name)
-    if (!modified) return response
     const savedVersion = !dirty && committed.binding.kind === 'file' ? committed.binding.version ?? undefined : undefined
     const commit = { path: file, documentId, revision, savedVersion, operationId, untitled: committed.binding.kind === 'untitled' }
+    if (!modified) {
+      this.confirmed.set(file, { ...commit, unchanged: true })
+      return response
+    }
+    this.confirmed.delete(file)
     this.commits.set(file, commit)
     if (acknowledged !== undefined) this.files[name] = authorFile(acknowledged, revision)
     else delete this.files[name]
