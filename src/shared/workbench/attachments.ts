@@ -49,8 +49,14 @@ export function originalMedia(snapshot: AttachmentSnapshot) {
 }
 
 const imageReference = { attachmentId: z.uuid(), representationId: z.string().min(1) }
+/** Source seconds, with omitted endpoints at the media boundaries. Only inline delivery requests analysis. */
+export const mediaClipSchema = z.object({
+  start: z.number().nonnegative().optional(), end: z.number().optional(), audio: z.boolean().optional(),
+}).strict().refine(({ start, end }) => end === undefined || end > (start ?? 0), '结束时间须晚于开始时间')
+export type MediaClip = z.infer<typeof mediaClipSchema>
 export const inputAttachmentReferenceSchema = z.object({
   ...imageReference, role: z.enum(['reference', 'target']).optional(), delivery: z.enum(['source', 'inline']).optional(),
+  mediaClip: mediaClipSchema.optional(),
   region: visualRegionSchema.optional(),
   // Local editing source for this reference. Only the outer, composited picture and region label go to the model.
   drawing: z.object({ ...imageReference, layers: pictureLayersSchema }).strict().optional(),

@@ -57,9 +57,9 @@ export function providerMessages(messages: readonly AgentMessage[], selection?: 
     if (message.role === 'system') {
       out.push({ role: 'system', content: typeof message.content === 'string' ? message.content : message.content.map(c => c.text).join('') })
     } else if (message.role === 'user') {
-      const audio = (message as { guolingAudio?: { index: number; value: ModelJsonObject }[] }).guolingAudio
+      const media = (message as { guolingMedia?: { index: number; value: ModelJsonObject }[] }).guolingMedia
       const content = typeof message.content === 'string' ? message.content : parts(message.content, vision)
-      if (Array.isArray(content)) for (const { index, value } of audio ?? []) content.splice(index, 0, value)
+      if (Array.isArray(content)) for (const { index, value } of media ?? []) content.splice(index, 0, value)
       out.push({ role: 'user', content })
     } else if (message.role === 'assistant') {
       // Retain interrupted previews in the journal, never present them as executable calls.
@@ -94,7 +94,9 @@ export function providerMessages(messages: readonly AgentMessage[], selection?: 
       else if (protocol === 'anthropic-messages')
         out.push({ role: 'tool', tool_call_id: message.toolCallId, is_error: message.isError, content: blocks })
       else {
-        const text = blocks.filter(p => p.type === 'text').map(p => p.text).join('\n')
+        const video = message.toolName === 'video_read' && responses
+          ? (message.details as { videoOutput?: ModelJsonObject } | undefined)?.videoOutput : undefined
+        const text = video ? JSON.stringify(video) : blocks.filter(p => p.type === 'text').map(p => p.text).join('\n')
         out.push({ role: 'tool', tool_call_id: message.toolCallId, content: text })
         const images = blocks.filter(p => p.type === 'image_url')
         if (images.length) pictures.push({ type: 'text', text: '工具附图 ' + message.toolCallId }, ...images)

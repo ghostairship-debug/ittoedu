@@ -40,40 +40,40 @@ async function fixture() {
   return host
 }
 
-it('checks the committed HTML once, deduplicates and budgets times, then accepts a final patch', async () => {
+it('writes HTML without observing it and rejects legacy inline checks', async () => {
   const host = await fixture()
-  const url = 'data:image/png;base64,' + (await png()).toString('base64')
-  const sample = host.samplePageFrames = vi.fn<NonNullable<ThinHost['samplePageFrames']>>(async (_, times) => ({
-    warnings: [], frames: times.map(seconds => ({ seconds, width: 480, height: 270, url, pixelHash: 'solid' })),
-  }))
+  const sample = host.samplePageFrames = vi.fn(async () => { throw new Error('unexpected observation') })
   const to = 'index.html', text = '<main>Draft</main>'
   const tools = new HostNodeTools(host, 'run', 'author', to)
   const write = tools.tools.find(t => t.name === 'write')!
-  const input = { to, text, done: true, check: { times: [6, 1, 1, 5, 2, 3], duration: 30 } }
+  const input = { to, text, done: true }
+  await expect(write.execute('old', { ...input, check: { times: [1] } })).rejects.toThrow()
   const first = await write.execute('one', input)
-  expect(sample).toHaveBeenCalledWith(expect.objectContaining({ model: expect.objectContaining({ source: text }) }),
-    [1, 2, 3, 5], expect.anything(), undefined, expect.objectContaining({ width: 640, height: 360 }))
-  expect(first.details).toMatchObject({ done: false })
-  expect(first.content[1]).toMatchObject({ type: 'image', mimeType: 'image/jpeg' })
-  expect((await write.execute('two', input)).details).toMatchObject({ done: true })
-  expect(sample).toHaveBeenCalledTimes(1)
-  const patched = await tools.tools.find(t => t.name === 'patch')!.execute('fix',
-    { to, changes: [{ old: 'Draft', text: 'Final' }], done: true })
-  expect(patched.details).toMatchObject({ done: true, modified: true })
-})
-
-it('requests views at zero without a duration and keeps the write when capture fails', async () => {
-  const host = await fixture()
-  const sample = host.samplePageFrames = vi.fn(async () => { throw new Error('renderer unavailable') })
-  const to = 'web.htm', text = '<main>Saved</main>'
-  const write = new HostNodeTools(host, 'web', 'author', to).tools.find(t => t.name === 'write')!
-  const reply = await write.execute('web', { to, text, check: { views: ['top', 'top', '50%', '#quiz'] }, done: true })
-  expect(sample).toHaveBeenCalledWith(expect.anything(), [0], expect.anything(), undefined,
-    expect.objectContaining({ views: ['top', '50%', '#quiz'], width: 1280, height: 720 }))
-  expect(reply.details).toMatchObject({ done: true })
-  expect(reply.content[0]).toMatchObject({ text: expect.stringContaining('"visualCheckError":"renderer unavailable"') })
+  expect(first.details).toMatchObject({ done: true })
+  expect(first.content).toHaveLength(1)
+  expect(sample).not.toHaveBeenCalled()
   expect(await readFile(join(host.workspaceRoot, to), 'utf8')).toBe(text)
 })
+
+it('selects a bounded spread of frames when the renderer knows the film length', async () => {
+  const host = await fixture(), to = 'film.htm'
+  const url = 'data:image/png;base64,' + (await png()).toString('base64')
+  const sample = host.samplePageFrames = vi.fn<NonNullable<ThinHost['samplePageFrames']>>(async (_, times, _signal, _timing, options) => ({
+    warnings: [], frames: (options?.selectTimes?.(120) ?? times).map(seconds => ({ seconds, width: 480, height: 270, url, pixelHash: 'solid' })),
+  }))
+  const author = new HostNodeTools(host, 'run', 'author', to)
+  await author.tools.find(t => t.name === 'write')!.execute('one', { to, text: '<body>Film</body>', done: true })
+  const review = new HostNodeTools(host, 'run', 'visual_review', to, undefined, { draftReview: {} })
+  const sheets = await review.contactSheets({ action: 'create', to, mode: 'animation', visualReview: {} },
+    [...author.commits.values()][0], new AbortController().signal)
+  expect(sample).toHaveBeenCalledTimes(1)
+  const select = sample.mock.calls[0]![4]!.selectTimes!
+  expect(select(8)).toEqual([1, 3, 5, 7])
+  expect(select(120)).toHaveLength(8)
+  expect(select(120).at(-1)).toBeGreaterThan(110)
+  expect(sheets).toHaveLength(2)
+})
+
 
 it('keeps speech clips ordered with timing and a batch total, and advertises the active Sound route', async () => {
   const host = await fixture(), bytes = wavFixture()

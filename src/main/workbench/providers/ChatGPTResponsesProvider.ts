@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { ModelAssistantMessage, ModelConnectionSnapshot, ModelEvent, ModelFailure, ModelJsonObject, ModelProvider, ModelRequest, ModelUsage, PreparedModelRequest, ModelPreparationOptions, ModelTransportDiagnostic, ModelProviderTiming, ModelStreamOptions } from '../../../shared/workbench/modelProvider'
 import { modelAcceptsImages } from '../../../shared/workbench/modelProvider'
+import { videoInputRoute } from '../../../shared/workbench/executionSettings'
 import { effectiveModelProtocol, isOpenAIPlanConnection, usesResponsesInputPrefix } from '../../../shared/workbench/modelRouting'
 import { normalizeModelOutputParameters } from '../../../shared/workbench/modelOutputParameters'
 import { modelToolWireName, waitForModelOperation } from './OpenAIChatProvider'
@@ -30,6 +31,23 @@ type ResponsesProtocol = 'chatgpt-responses' | 'openai-responses'
 const object = (v: unknown): v is ModelJsonObject => v !== null && typeof v === 'object' && !Array.isArray(v)
 const text = (v: unknown): v is string => typeof v === 'string' && v.length > 0
 type Credential = string | { accessToken: string; accountId: string }
+
+// Pi runs both kinds of client calls through one local reader. Keep the original
+// Responses items for stateless replay, including call IDs and frame compression.
+const videoTool = 'video_read'
+function clientVideoCall(item: ModelJsonObject) {
+  return item.execution === 'client' && (item.type === 'video_metadata_call' || item.type === 'video_read_call')
+}
+
+function videoResult(call: ModelJsonObject, content: string): ModelJsonObject {
+  let output: ModelJsonObject | string = content
+  try {
+    const value: unknown = JSON.parse(content)
+    if (object(value) && ('duration_seconds' in value || 'frames' in value || 'audio' in value) || text(value)) output = value
+  } catch { /* A decoder or budget error is a plain diagnostic on this same call. */ }
+  return { type: call.type + '_output', execution: 'client', call_id: call.call_id, output,
+    ...(call.type === 'video_read_call' && { status: 'completed' }) }
+}
 
 /** Only an HTTP rejection before streaming permits resending with a fresh Codex grant. */
 export async function refreshRejectedCodexToken(response: Response, connection: Readonly<ModelConnectionSnapshot>,
@@ -89,7 +107,7 @@ function prepare(request: Payload, protocol: ResponsesProtocol) {
     wireParameters.reasoning = { effort: selectedEffort }
   }
   const names = new Map<string, string>()
-  const tools: ModelJsonObject[] = request.tools?.map(tool => {
+  const tools: ModelJsonObject[] = request.tools?.filter(tool => tool.name !== videoTool).map(tool => {
     const name = modelToolWireName(tool.name)
     if (!tool.name || names.has(name)) throw new Error('duplicate-tool')
     names.set(name, tool.name)
@@ -99,6 +117,8 @@ function prepare(request: Payload, protocol: ResponsesProtocol) {
   const inputPrefix = usesResponsesInputPrefix(request.selection)
   const input: ModelJsonObject[] = []
   const instructions: string[] = []
+  const videoCalls = new Map<string, ModelJsonObject>()
+  let hasVideo = false
   for (const message of request.messages) {
     if (message.nativeAnthropic !== undefined) throw new Error('incompatible-native-continuation')
     if (message.role === 'system') {
@@ -112,11 +132,16 @@ function prepare(request: Payload, protocol: ResponsesProtocol) {
         || !Array.isArray(native.output) || !native.output.every(object)) throw new Error('invalid-native-continuation')
       // Replay ALL native items verbatim: reasoning encrypted_content/signatures and function call IDs included.
       input.push(...structuredClone(native.output) as ModelJsonObject[])
+      for (const item of native.output) if (clientVideoCall(item) && text(item.call_id)) videoCalls.set(item.call_id, item)
       continue
     }
     if (message.role === 'tool') {
       if (!text(message.tool_call_id) || typeof message.content !== 'string') throw new Error('invalid-tool-result')
-      input.push({ type: 'function_call_output', call_id: message.tool_call_id, output: message.content })
+      const video = videoCalls.get(message.tool_call_id)
+      if (video) {
+        input.push(videoResult(video, message.content))
+        videoCalls.delete(message.tool_call_id)
+      } else input.push({ type: 'function_call_output', call_id: message.tool_call_id, output: message.content })
       continue
     }
     if (Object.keys(message).some(key => !['role', 'content'].includes(key))) throw new Error('unsupported-message-native-fields')
@@ -125,6 +150,15 @@ function prepare(request: Payload, protocol: ResponsesProtocol) {
       : Array.isArray(message.content) ? message.content.map(part => {
         if (!object(part)) throw new Error('invalid-content')
         if (part.type === 'text' && typeof part.text === 'string') return { ...part, type: 'input_text' }
+        if (!plan && part.type === 'input_audio' && text(part.audio_url) && part.audio_url.startsWith('data:audio/'))
+          return structuredClone(part)
+        if (part.type === 'video_url' && videoInputRoute(request.selection) === 'video_url'
+          && object(part.video_url) && text(part.video_url.url) && part.video_url.url.startsWith('data:video/mp4;base64,'))
+          return { type: 'input_video', video_url: part.video_url.url }
+        if (!plan && part.type === 'input_video_reference' && part.execution === 'client' && text(part.video_id)) {
+          hasVideo = true
+          return { type: 'input_video_reference', execution: 'client', video_id: part.video_id }
+        }
         if (part.type === 'image_url' && object(part.image_url) && text(part.image_url.url)) {
           if (!modelAcceptsImages(connection.capabilities.vision)) throw new Error('unsupported-vision')
           if (Object.keys(part).some(key => !['type', 'image_url'].includes(key)) || Object.keys(part.image_url).some(key => !['url', 'detail'].includes(key))) throw new Error('unsupported-image-fields')
@@ -140,9 +174,11 @@ function prepare(request: Payload, protocol: ResponsesProtocol) {
     input.push({ role: message.role, content })
   }
   if (!input.length) throw new Error('missing-input')
+  const clientVideo = hasVideo && request.tools?.some(tool => tool.name === videoTool)
+  if (clientVideo) tools.push({ type: videoTool, execution: 'client' })
   const guidance = instructions.join('\n\n') || 'You are a helpful assistant.'
   if (inputPrefix) input.unshift({ role: 'developer', content: [{ type: 'input_text', text: guidance }] })
-  return { names, endpoint: connection.baseURL.replace(/\/+$/, '') + '/responses', body: { ...providerSessionCacheParameters(request), ...wireParameters, model, ...(!inputPrefix && { instructions: guidance }), input, ...(tools?.length ? { tools } : {}), stream: true, store: false,
+  return { names, clientVideo, endpoint: connection.baseURL.replace(/\/+$/, '') + '/responses', body: { ...providerSessionCacheParameters(request), ...wireParameters, model, ...(!inputPrefix && { instructions: guidance }), input, ...(tools?.length ? { tools } : {}), stream: true, store: false,
     ...(request.nativeSearch ? { tool_choice: { type: 'web_search' } } : {}),
     include: ['reasoning.encrypted_content', ...(request.nativeSearch ? ['web_search_call.action.sources'] : [])] } }
 }
@@ -300,6 +336,12 @@ class ResponsesProvider implements ModelProvider {
       if (headerModel !== null && !text(headerModel)) throw new ProtocolError()
       let responseId = '', streamModel: string | undefined, completed = false, lengthTerminated = false
       const toolPreviews = new Map<number, { id: string; name: string; arguments: string; toolIndex: number }>()
+      const startTool = (index: number, id: string, name: string) => {
+        // output_index includes reasoning/messages. Pi indexes only client calls.
+        const toolIndex = toolPreviews.size
+        toolPreviews.set(index, { id, name, arguments: '', toolIndex })
+        return event({ type: 'tool.delta', index: toolIndex, id, name: prepared.names.get(name) ?? name, argumentsDelta: '' })
+      }
       const argumentDones = new Map<number, string>()
       const doneItems = new Map<number, ModelJsonObject>()
       const doneItemIds = new Set<string>()
@@ -362,15 +404,16 @@ class ResponsesProvider implements ModelProvider {
           appendPreview(outputIndex, chunk.delta)
           yield event({ type: 'text.delta', text: chunk.delta, nonDelivery: 'refusal' })
         }
-        if (chunk.type === 'response.output_item.added' && object(chunk.item) && chunk.item.type === 'function_call') {
+        if (chunk.type === 'response.output_item.added' && object(chunk.item)
+          && (chunk.item.type === 'function_call' || prepared.clientVideo && clientVideoCall(chunk.item) && text(chunk.item.call_id))) {
           const item = chunk.item
-          if (!Number.isSafeInteger(chunk.output_index) || Number(chunk.output_index) < 0 || !text(item.call_id) || !text(item.name)) throw new ProtocolError()
-          const index = Number(chunk.output_index)
+          const video = clientVideoCall(item)
+          const name = video ? videoTool : item.name
+          const addedIndex = video ? outputIndex : chunk.output_index
+          const index = Number(addedIndex)
+          if (!Number.isSafeInteger(addedIndex) || index < 0 || !text(item.call_id) || !text(name)) throw new ProtocolError()
           if (toolPreviews.has(index)) throw new ProtocolError()
-          // output_index includes reasoning/messages; the engine indexes only function calls.
-          const toolIndex = toolPreviews.size
-          toolPreviews.set(index, { id: item.call_id, name: item.name, arguments: '', toolIndex })
-          yield event({ type: 'tool.delta', index: toolIndex, id: item.call_id, name: prepared.names.get(item.name) ?? item.name, argumentsDelta: '' })
+          yield startTool(index, item.call_id, name)
         }
         if (chunk.type === 'response.function_call_arguments.delta') {
           const index = Number(chunk.output_index), call = toolPreviews.get(index)
@@ -395,7 +438,7 @@ class ResponsesProvider implements ModelProvider {
             if (commentary.has(outputIndex)) endedText.delete(outputIndex)
             else outputEnded = true
           }
-          const previewIndexes = item.type === 'function_call' && text(item.call_id)
+          const previewIndexes = (item.type === 'function_call' || clientVideoCall(item)) && text(item.call_id)
             ? [...toolPreviews.entries()].filter(([, preview]) => preview.id === item.call_id).map(([index]) => index) : []
           if (previewIndexes.length > 1) throw new ProtocolError()
           const index = chunk.output_index === undefined ? previewIndexes[0] ?? nextDoneIndex : Number(chunk.output_index)
@@ -408,6 +451,12 @@ class ResponsesProvider implements ModelProvider {
             if (preview && (preview.id !== item.call_id || preview.name !== item.name || preview.arguments && preview.arguments !== item.arguments)
               || finalArguments !== undefined && finalArguments !== item.arguments) throw new ProtocolError()
           } else if (argumentDones.has(index)) throw new ProtocolError()
+          // Sparse Codex streams may send only done items. Reserve positions for
+          // both kinds of call before the next item in the same mixed batch.
+          if (prepared.clientVideo && !toolPreviews.has(index) && text(item.call_id)) {
+            if (clientVideoCall(item)) yield startTool(index, item.call_id, videoTool)
+            if (item.type === 'function_call' && text(item.name)) yield startTool(index, item.call_id, item.name)
+          }
           doneItems.set(index, structuredClone(item))
           if (text(item.id)) doneItemIds.add(item.id)
           nextDoneIndex = Math.max(nextDoneIndex, index + 1)
@@ -440,13 +489,17 @@ class ResponsesProvider implements ModelProvider {
               if (object(part) && part.type === 'output_text' && typeof part.text === 'string') content += part.text
               if (object(part) && part.type === 'refusal' && typeof part.refusal === 'string') content += part.refusal
             }
-            if (item.type === 'function_call') {
-              if (!text(item.call_id) || !text(item.name) || typeof item.arguments !== 'string' || seen.has(item.call_id)) throw new ProtocolError()
+            const video = clientVideoCall(item)
+            if (item.type === 'function_call' || video) {
+              if (video && (!prepared.clientVideo || !text(item.video_id))) throw new ProtocolError()
+              const name = video ? videoTool : item.name
+              const args = video ? JSON.stringify(item) : item.arguments
+              if (!text(item.call_id) || !text(name) || typeof args !== 'string' || seen.has(item.call_id)) throw new ProtocolError()
               seen.add(item.call_id)
               const preview = toolPreviews.get(index) ?? (lengthTerminated ? [...toolPreviews.values()].find(preview => preview.id === item.call_id) : undefined)
-              if (preview && (!lengthTerminated && preview.toolIndex !== calls.length || preview.id !== item.call_id || preview.name !== item.name || preview.arguments && preview.arguments !== item.arguments)
-                || argumentDones.has(index) && argumentDones.get(index) !== item.arguments) throw new ProtocolError()
-              calls.push({ id: item.call_id, name: prepared.names.get(item.name) ?? item.name, argumentsText: item.arguments })
+              if (preview && (!lengthTerminated && preview.toolIndex !== calls.length || preview.id !== item.call_id || preview.name !== name || preview.arguments && preview.arguments !== args)
+                || argumentDones.has(index) && argumentDones.get(index) !== args) throw new ProtocolError()
+              calls.push({ id: item.call_id, name: prepared.names.get(name) ?? name, argumentsText: args })
             }
           }
           const previewCombined = preview.map(part => part.text).join('')
@@ -455,8 +508,8 @@ class ResponsesProvider implements ModelProvider {
           if (lengthTerminated && !content) content = previewCombined
           const assistant: ModelAssistantMessage = { role: 'assistant', content: content || null,
             nativeResponses: { protocol: this.protocol, responseId, output: structuredClone(output ?? []) } }
-          if (calls.length) assistant.tool_calls = output.filter(item => item.type === 'function_call').map(item => ({
-            id: item.call_id as string, type: 'function', function: { name: item.name as string, arguments: item.arguments as string },
+          if (calls.length) assistant.tool_calls = calls.map(call => ({
+            id: call.id, type: 'function', function: { name: modelToolWireName(call.name), arguments: call.argumentsText },
           }))
           yield event({ type: 'response.completed', responseId, ...(headerModel || streamModel ? { actualModel: headerModel || streamModel } : {}), assistant, toolCalls: calls,
             finishReason: lengthTerminated ? 'length' : calls.length ? 'tool_calls' : 'stop',

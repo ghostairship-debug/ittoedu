@@ -87,7 +87,7 @@ export function ClipActions({ scope, name, duration, clip, disabled, track, edit
   return <div className="clip-actions" role="group" aria-label={label + '操作'}>
     <div>
       <strong>{cue ? item.label : '当前片段'}</strong>
-      {onInsert && <button type="button" disabled={disabled} onClick={() => void insert()}>
+      {onInsert && <button type="button" disabled={disabled} title="仅引用片段信息、时间码和字幕，不发送音视频" onClick={() => void insert()}>
         <MessageSquarePlus size={14} aria-hidden="true" />加入对话</button>}
       {!assistant && <StudioObjectAi tool="storyboard" selectionReference={false} reopenClip={reopen} {...selection} evidence={evidence}
         disabled={disabled || (!cue && !duration)}

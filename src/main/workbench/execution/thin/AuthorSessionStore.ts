@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { access, mkdir, open, readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import type { AgentMessage } from '@earendil-works/pi-agent-core'
+import type { GuolingAssistant } from './types'
 import { computeMinimalHumanDiff } from '../../../../core/tools/authorSourceDiff'
 import { observedPatch, type ObservedFragment } from '../../../../core/tools/sourceEdit'
 import type { DocumentSnapshot } from '../../../../shared/workbench/document'
@@ -17,6 +18,30 @@ type Baseline = Partial<AuthorFile> & { fragments?: ObservedFragment[] }
 export interface AuthorSession {
   messages: AgentMessage[]
   files: Record<string, Baseline>
+}
+
+/** References are available for the live request. A later edit keeps the
+ * description and the author's conclusions, never a stale client video ID. */
+function authorHistory(messages: AgentMessage[]): AgentMessage[] {
+  return messages.flatMap<AgentMessage>(message => {
+    if (message.role === 'user' && 'guolingMedia' in message) {
+      const { guolingMedia, ...history } = message
+      return [{ ...history, content: [...(typeof history.content === 'string' ? [{ type: 'text' as const, text: history.content }] : history.content),
+        { type: 'text', text: '以上为历史引用。本次未重新附上历史音视频或采样画面。' }] }]
+    }
+    if (message.role === 'toolResult') {
+      if (message.toolName === 'video_read') return []
+      if (message.toolName === 'read_video_frames') return [{ ...message, details: {} }]
+    }
+    if (message.role === 'assistant' && message.content.some(c => c.type === 'toolCall' && c.name === 'video_read')) {
+      const content = message.content.filter(c => c.type !== 'toolCall' || c.name !== 'video_read')
+      if (!content.some(c => c.type !== 'thinking')) return []
+      const native = (message as GuolingAssistant).guolingNativeResponses
+      const output = native?.output.filter(item => item.type !== 'video_metadata_call' && item.type !== 'video_read_call')
+      return [{ ...message, content, ...(native && { guolingNativeResponses: { ...native, output } }) }]
+    }
+    return [message]
+  })
 }
 
 export function rememberFragment(file: Baseline, doc: DocumentSnapshot, from: number, end: number) {
@@ -87,7 +112,7 @@ export class AuthorSessionStore {
   async save(conversationId: string, workKey: string, session: AuthorSession) {
     const file = this.file(conversationId, workKey)
     const temporary = file + '.' + randomUUID() + '.tmp'
-    const json = JSON.stringify(session)
+    const json = JSON.stringify({ ...session, messages: authorHistory(session.messages) })
     await mkdir(this.directory, { recursive: true })
     const handle = await open(temporary, 'wx', 0o600)
     try {

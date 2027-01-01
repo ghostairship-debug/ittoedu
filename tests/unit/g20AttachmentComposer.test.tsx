@@ -4,10 +4,12 @@ import path from 'node:path'
 import sharp from 'sharp'
 import { randomUUID } from 'node:crypto'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
-import { useState } from 'react'
+import { createRef, useState } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { AttachmentComposer, type AttachmentActions } from '../../src/renderer/workbench/attachments/AttachmentComposer'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { AttachmentComposer, type AddMediaClip, type AttachmentActions } from '../../src/renderer/workbench/attachments/AttachmentComposer'
+import { StudioClip } from '../../src/renderer/workbench/studio/StudioClip'
+import * as studioStorage from '../../src/renderer/workbench/studio/storyboardStorage'
 import { attachmentDraftChange } from '../../src/renderer/workbench/attachments/attachmentDraftChange'
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
 import { WorkspaceFiles } from '../../src/main/workbench/WorkspaceFiles'
@@ -426,17 +428,29 @@ it('applies the PDF image mode before and after extraction without losing a blan
   expect(screen.getByLabelText('notes.pdf页范围')).toBeVisible()
 })
 
-it('previews a local video as a source without offering page extraction or inline transfer', async () => {
+it('offers video analysis with editable seconds and sound, and preserves explicit source-only drafts', async () => {
   const f = await fixture(); let refs: InputAttachmentReference[] = []
   render(<Harness api={f.api} changed={next => { refs = next }} />)
   const bytes = await fs.readFile('tests/fixtures/r18CommonTasks/materials/motion.webm')
   const video = new File([Uint8Array.from(bytes).buffer], '校运会.webm', { type: 'video/webm' })
   fireEvent.paste(screen.getByLabelText('聊天'), { clipboardData: { files: [video], items: [], getData: () => '' } })
   await waitFor(() => expect(refs).toHaveLength(1))
-  expect(refs[0]).toMatchObject({ representationId: 'original-file', delivery: 'source' })
+  expect(refs[0]).toMatchObject({ representationId: 'original-file', delivery: 'inline' })
+  expect(refs[0].mediaClip).toBeUndefined()
   fireEvent.click(screen.getByText('校运会.webm'))
   expect(screen.queryByText('提取内容')).toBeNull()
   expect(screen.queryByText('本轮直接发送所选内容')).toBeNull()
+  fireEvent.change(screen.getByLabelText('开始（秒）'), { target: { value: '0.25' } })
+  fireEvent.change(screen.getByLabelText('结束（秒）'), { target: { value: '0.1' } })
+  expect(screen.getByRole('button', { name: '发送附件' })).toBeDisabled()
+  expect(refs[0].mediaClip?.end).toBeUndefined()
+  fireEvent.change(screen.getByLabelText('结束（秒）'), { target: { value: '0.6' } })
+  expect(screen.getByRole('button', { name: '发送附件' })).toBeEnabled()
+  fireEvent.click(screen.getByLabelText('允许附原声'))
+  expect(refs[0].mediaClip).toEqual({ start: 0.25, end: 0.6, audio: false })
+  fireEvent.click(screen.getByLabelText(/本轮分析/))
+  expect(refs[0].delivery).toBe('source')
+  expect(screen.queryByLabelText('开始（秒）')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '预览材料内容' }))
   const player = await screen.findByLabelText('校运会.webm')
   expect(player.tagName).toBe('VIDEO')
@@ -444,4 +458,36 @@ it('previews a local video as a source without offering page extraction or inlin
   expect(player).toHaveAttribute('src', 'blob:fixture')
   fireEvent.click(screen.getByRole('button', { name: '关闭预览' }))
   expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:fixture')
+  cleanup()
+  render(<AttachmentComposer api={f.api} value={refs} onChange={() => { throw new Error('Must not upgrade a restored draft') }} />)
+  expect(await screen.findByLabelText(/本轮分析/)).not.toBeChecked()
+})
+
+it('queues one original snapshot with the selected studio cue on the source clock', async () => {
+  if (!HTMLDialogElement.prototype.showModal) {
+    HTMLDialogElement.prototype.showModal = function () { this.open = true }
+    HTMLDialogElement.prototype.close = function () { this.open = false }
+    onTestFinished(() => {
+      Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
+      Reflect.deleteProperty(HTMLDialogElement.prototype, 'close')
+    })
+  }
+  const f = await fixture(), intake = createRef<AddMediaClip>(), close = vi.fn()
+  const bytes = await fs.readFile('tests/fixtures/r18CommonTasks/materials/motion.webm')
+  const media = new Blob([Uint8Array.from(bytes).buffer], { type: 'video/webm' })
+  vi.spyOn(studioStorage, 'loadCurrentClip').mockResolvedValue({
+    media, name: '原片.webm', duration: 1, trimStart: 0.05, trimEnd: 0.9, rate: 1, volume: 1, muted: false,
+    playbackVtt: undefined, revision: undefined,
+    captions: { vtt: 'WEBVTT\n\n00:00.150 --> 00:00.600\n选中字幕\n', offsetSeconds: 0.1 },
+  })
+  const change = vi.fn()
+  render(<><AttachmentComposer api={f.api} mediaIntakeRef={intake} value={[]} onChange={change}/>
+    <StudioClip workspaceId="w" close={close} onInsertMedia={(file, clip) => intake.current!(file, clip)}/></>)
+  fireEvent.focus(await screen.findByLabelText('第 1 条字幕'))
+  fireEvent.click(screen.getByRole('button', { name: '引用片段到对话' }))
+  expect(close).toHaveBeenCalledOnce()
+  await waitFor(() => expect(change).toHaveBeenCalledOnce())
+  const [refs] = change.mock.calls[0]
+  expect(refs).toMatchObject([{ delivery: 'inline', representationId: 'original-file', mediaClip: { start: 0.25, end: 0.7, audio: false } }])
+  expect(await f.store.readSnapshot(refs[0].attachmentId)).toMatchObject({ name: '原片.webm', byteLength: media.size })
 })

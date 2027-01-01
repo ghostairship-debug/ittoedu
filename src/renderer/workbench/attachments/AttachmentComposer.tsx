@@ -1,7 +1,7 @@
 import { distinguishFileFolders } from '../../lessonWorkspace/view/workspaceFileLabels'
 import { DismissibleError } from '../../ui/DismissibleError'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { originalMedia, type AttachmentSnapshot, type InputAttachmentReference } from '../../../shared/workbench/attachments'
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
+import { mediaClipSchema, originalMedia, type AttachmentSnapshot, type InputAttachmentReference, type MediaClip } from '../../../shared/workbench/attachments'
 import { isOfficeReference, officeAttachmentPreview } from '../../../shared/workbench/officeAttachmentPreview'
 import { candidateSummary, regionSummary, type VisualRegion } from '../../../shared/workbench/visualRegion'
 import { attachmentDraftChange } from './attachmentDraftChange'
@@ -10,15 +10,17 @@ import { readAttachmentFile, type IntakeJob } from './attachmentIntake'
 import type { AttachmentIntakeFile, AttachmentsDesktopAPI } from '../../../shared/workbench/attachmentsDesktop'
 import type { WorkspaceImageChoice } from '../../../shared/workbench/imageResultsDesktop'
 
+export type AddMediaClip = (file: File, clip: MediaClip) => void
 export interface AttachmentComposerProps {
   api?: AttachmentsDesktopAPI
+  mediaIntakeRef?: Ref<AddMediaClip>
   workspaceDirectory?: string
   value: readonly InputAttachmentReference[]
   onChange(value: InputAttachmentReference[], previous: readonly InputAttachmentReference[]): void
   disabled?: boolean
   onBusyChange?(busy: boolean): void
   onRetainChange?(retained: boolean): void
-  renderReferences?(summary: { count: number; first?: string; thumbnail?: ReactNode; error: boolean; preparing: boolean }, details: ReactNode): ReactNode
+  renderReferences?(summary: { count: number; first?: string; media?: string; thumbnail?: ReactNode; error: boolean; preparing: boolean }, details: ReactNode): ReactNode
   /** A function child receives the add actions for a "+" menu; plain children keep the inline buttons. */
   children?: ReactNode | ((actions: AttachmentActions) => ReactNode)
 }
@@ -34,6 +36,7 @@ export interface AttachmentActions {
   canReference: boolean
 }
 type ComposerJob = IntakeJob & {
+  mediaClip?: MediaClip
   retrying?: boolean
   pasteIssueId?: symbol
   batch?: { index: number; completed: Map<string, number> }
@@ -45,7 +48,7 @@ const references = (snapshot: AttachmentSnapshot): InputAttachmentReference[] =>
   // a resource in its own right, and extracted selections keep their scope.
   const text = !snapshot.derivedFrom && representation.id === 'original-text' && !/\.html?$/i.test(snapshot.name)
   return { attachmentId: snapshot.id, representationId: representation.id, role: 'reference',
-    delivery: text ? undefined : !snapshot.derivedFrom && representation.kind === 'image' ? 'inline' : 'source' }
+    delivery: text ? undefined : !snapshot.derivedFrom && (representation.kind === 'image' || representation === originalMedia(snapshot)) ? 'inline' : 'source' }
 })
 const htmlImage = /<img\b[^>]*\bsrc\s*=\s*(["'])(data:image\/(png|jpeg|webp|gif);base64,([^"']+))\1/gi
 
@@ -118,14 +121,14 @@ function AttachmentPreview({ preview, folder, close }: { preview: Preview; folde
       : preview.url ? <div key={zoom} className="attachment-composer__image" data-zoom={zoom}>
         <img src={preview.url} alt={preview.name} />
       </div> : <pre style={{ whiteSpace: 'pre-wrap', maxHeight: 300, overflow: 'auto' }}>{preview.text}</pre>}
-    <small>{audio || video ? '本机播放所选原件。可在消息里指定要用的时段。'
+    <small>{audio || video ? '本机预览完整原件。分析时段和原声可在附件中设置。'
       : image ? '缩放只用于查看，不改变发送内容。'
       : '预览来自所选快照。文本预览最多显示 10000 字符，不改变实际发送内容。'}</small>
   </div>
 }
 
 /** Controlled draft references only. Intake, extraction and preview all use the main snapshot owner. */
-export function AttachmentComposer({ api = window.desktopAPI?.attachments, value, onChange, disabled = false, onBusyChange, onRetainChange, children, workspaceDirectory, renderReferences }: AttachmentComposerProps) {
+export function AttachmentComposer({ api = window.desktopAPI?.attachments, mediaIntakeRef, value, onChange, disabled = false, onBusyChange, onRetainChange, children, workspaceDirectory, renderReferences }: AttachmentComposerProps) {
   const [snapshots, setSnapshots] = useState<Record<string, AttachmentSnapshot>>({})
   const snapshotReads = useMemo(() => new Map<string, Promise<AttachmentSnapshot>>(), [api])
   const ids = useMemo(() => [...new Set(value.map(ref => ref.attachmentId))], [value])
@@ -137,6 +140,10 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
   const busy = operations > 0
   const [snapshotErrors, setSnapshotErrors] = useState<Record<string, string>>({})
   const [ranges, setRanges] = useState<Record<string, string>>({})
+  // While typing e.g. 12 after a start of 8, keep the incomplete end of 1
+  // visible locally. Never persist it or allow sending the previous range.
+  const [invalidClips, setInvalidClips] = useState<Record<string, MediaClip | undefined>>({})
+  const invalidClip = value.some(ref => ref.delivery === 'inline' && invalidClips[ref.attachmentId])
   const [imageModes, setImageModes] = useState<Record<string, 'auto' | 'all'>>({})
   const [extracting, setExtracting] = useState<{ name: string; loaded: number; total: number } | null>(null)
   const [previewSelection, setPreviewSelection] = useState<Record<string, string>>({})
@@ -169,7 +176,7 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
   // Let the conversation owner retain this composer before a switch can unmount it.
   const reportBusy = useRef(onBusyChange)
   reportBusy.current = onBusyChange
-  useLayoutEffect(() => { reportBusy.current?.(busy || preparing) }, [busy, preparing])
+  useLayoutEffect(() => { reportBusy.current?.(busy || preparing || invalidClip) }, [busy, preparing, invalidClip])
   const reportRetain = useRef(onRetainChange)
   reportRetain.current = onRetainChange
   useLayoutEffect(() => { reportRetain.current?.(retained) }, [retained])
@@ -194,15 +201,16 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     return () => { active = false }
   }, [api, ids, snapshotReads])
   const apply = (next: InputAttachmentReference[]) => { const previous = current.current; current.current = next; change.current(next, previous) }
-  const append = (snapshot: AttachmentSnapshot, { region, retrying, batch }: ComposerJob) => {
+  const append = (snapshot: AttachmentSnapshot, { region, mediaClip, retrying, batch }: ComposerJob) => {
     // The user may have picked the repaired file again before retrying its earlier failure.
     if (retrying && snapshot.source.kind === 'file' && snapshot.source.pathHint && current.current.some(ref => {
       const existing = snapshots[ref.attachmentId]
       return existing?.source.kind === 'file' && existing.source.pathHint === snapshot.source.pathHint
         && existing.digest === snapshot.digest
     })) return
+    if (mediaClip && !originalMedia(snapshot)) throw new Error('无法识别选段的媒体格式，请检查原片。')
     setSnapshots(previous => ({ ...previous, [snapshot.id]: snapshot }))
-    const additions = references(snapshot).map(ref => region ? { ...ref, region } : ref)
+    const additions = references(snapshot).map(ref => region ? { ...ref, region } : mediaClip ? { ...ref, mediaClip } : ref)
     // Later files may already be visible. Insert before the first such file
     // still in this draft, without waiting for the slowest read.
     const at = batch ? current.current.findIndex(ref => (batch.completed.get(ref.attachmentId) ?? -1) > batch.index) : -1
@@ -328,12 +336,16 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
         return api!.receive({ requestId, name: filename, bytes: new TextEncoder().encode(source), source: 'file', mediaType: 'text/html' })
       } }])
   })
-  const receive = (files: File[], source: 'paste' | 'drop') => {
-    enqueue(files.map(file => ({ id: crypto.randomUUID(), pasteIssueId: pasteIssue?.id, name: file.name || '粘贴图片.png', state: 'queued', run: async (signal, progress, requestId) => {
+  const receive = (files: File[], source: 'paste' | 'drop' | 'file', mediaClip?: MediaClip) => {
+    enqueue(files.map(file => ({ id: crypto.randomUUID(), mediaClip, pasteIssueId: pasteIssue?.id, name: file.name || '粘贴图片.png', state: 'queued', run: async (signal, progress, requestId) => {
       const bytes = await readAttachmentFile(file, signal, progress); signal.throwIfAborted()
       return api!.receive({ requestId, name: file.name || '粘贴图片.png', bytes, source, ...(file.type ? { mediaType: file.type } : {}) })
     } })))
   }
+  useImperativeHandle(mediaIntakeRef, () => (file: File, clip: MediaClip) => {
+    if (!api || disabled) throw new Error('当前会话暂时无法添加附件。')
+    receive([file], 'file', clip)
+  })
   const receiveEmbedded = (html: string, source: 'paste' | 'drop') => {
     const embedded = embeddedImages(html, source)
     if (embedded.invalid) setPasteIssue({ id: Symbol(), invalid: embedded.invalid })
@@ -425,12 +437,13 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     setPreview({ ...owner, representationId: representation.id, page: representation.provenance.locator?.page,
       ...(url ? { url, mediaType: representation.mediaType } : { text: new TextDecoder().decode(read.bytes).slice(0, 10000) }) })
   })
+  const mediaRefs = renderReferences && value.filter(ref => snapshots[ref.attachmentId] && originalMedia(snapshots[ref.attachmentId]))
   const details = <AttachmentDetails value={value} snapshots={snapshots} workspaceDirectory={workspaceDirectory}>{(groups, folders) => <>
     {typeof children === 'function' ? busy && <div className="attachment-composer__status"><span role="status">正在处理附件… {request.current && <button type="button" onClick={cancelExtraction}>取消</button>}</span></div>
       : <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
       <button type="button" disabled={!api || disabled || busy} onClick={() => void work(async () => { granted(await api!.select()) })}>添加附件</button>
       <button type="button" disabled={!api || disabled || busy || !workspaceDirectory} onClick={startReference}>@ 引用空间文件</button>
-      <span style={{ fontSize: 12, color: '#64748b' }}>可粘贴或拖入图片、文档；原件只读保存</span>
+      <span style={{ fontSize: 12, color: '#64748b' }}>可粘贴或拖入图片、文档和音视频，原件只读保存</span>
       {busy && <span role="status">正在处理附件… {request.current && <button type="button" onClick={cancelExtraction}>取消</button>}</span>}
     </div>}
     {preparing && <p role="status">附件正在准备，完成前不能发送；可以取消单项处理。</p>}
@@ -467,16 +480,26 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
       const isTarget = selected[0]?.role === 'target'
       const options = !pending && selected.length > 1 ? new Map(snapshot.representations.map(rep => [rep.id, rep])) : null
       const sourceOnly = selected.every(ref => ref.delivery === 'source')
+      const analyze = selected[0].delivery === 'inline'
+      const clip = invalidClips[id] ?? selected[0].mediaClip
+      const editClip = (change: MediaClip) => {
+        const next = mediaClipSchema.safeParse({ ...clip, ...change })
+        if (invalidClips[id] || !next.success) setInvalidClips(previous => ({ ...previous, [id]: next.success ? undefined : { ...clip, ...change } }))
+        if (next.success) apply(current.current.map(ref => ref.attachmentId === id ? { ...ref, mediaClip: next.data } : ref))
+      }
       const region = selected[0]?.region
       const officePreview = !region && !isTarget && isOfficeReference(snapshot)
       const automaticText = selected.some(ref => !ref.delivery && ref.representationId === 'original-text')
-      const deliveryLabel = media ? '保留媒体原件，本轮只附文件信息' : officePreview ? '普通助手开场可附文字预览，其余按需读取' : sourceOnly ? '供助手按需读取'
+      const deliveryLabel = media ? !analyze ? '仅作素材，本轮只附文件信息'
+        : media.mediaType.startsWith('video/') ? '按模型能力发送视频或采样画面' + (clip?.audio === false ? '，不含原声' : '，支持时附原声')
+          : '按模型能力发送音频'
+        : officePreview ? '普通助手开场可附文字预览，其余按需读取' : sourceOnly ? '供助手按需读取'
         : automaticText ? '随本轮发送，超出上下文时按需读取' : pending ? '尚未提取内容' : `本轮直接发送 · ${selected.length} 项内容`
       return <details key={sourceId} className="attachment-composer__reference">
         <summary title={`${snapshot.source.pathHint ?? snapshot.name} · ${snapshot.source.kind === 'workspace' ? '工作空间文件' : '附件'} · ${deliveryLabel}`}>
           <AttachmentThumbnail api={api} snapshot={snapshot} />
           <strong>{snapshot.name}{folder && <small>{folder}</small>}</strong>
-          <span className="attachment-composer__source" data-target={isTarget}>{isTarget ? '待处理附件' : snapshot.source.kind === 'workspace' ? '工作空间快照' : '附件快照'}</span>
+          <span className="attachment-composer__source" data-target={isTarget}>{media ? analyze ? '按能力分析' : '仅作素材' : isTarget ? '待处理附件' : snapshot.source.kind === 'workspace' ? '工作空间快照' : '附件快照'}</span>
           <button type="button" aria-label={`移除附件 ${snapshot.name}${suffix}`} title="移除引用" disabled={busy || disabled} onClick={event => { event.preventDefault(); apply(current.current.filter(ref => ref.attachmentId !== id)) }}>×</button>
         </summary>
         <div className="attachment-composer__reference-details">
@@ -511,6 +534,20 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
           <select aria-label={`${snapshot.name}用途${suffix}`} disabled={busy || disabled} value={selected[0]?.role ?? 'reference'} onChange={event => apply(current.current.map(ref => ref.attachmentId === id ? { ...ref, role: event.target.value as 'reference' | 'target' } : ref))}>
             <option value="reference">参考资料</option><option value="target">待处理附件</option>
           </select>
+          {media && <>
+            <label><input type="checkbox" checked={analyze} disabled={busy || disabled}
+              onChange={event => apply(current.current.map(ref => ref.attachmentId === id ? { ...ref, delivery: event.target.checked ? 'inline' : 'source' } : ref))} />本轮分析，取消后仅作素材</label>
+            {analyze && <>
+              {(['start', 'end'] as const).map(point => <label key={point}>{point === 'start' ? '开始（秒）' : '结束（秒）'}
+                <input type="number" min={0} step="any" disabled={busy || disabled} value={clip?.[point] ?? ''}
+                  placeholder={point === 'start' ? '开头' : '结尾'} onChange={event => editClip({
+                    [point]: event.target.value ? event.target.valueAsNumber : undefined,
+                  })} /></label>)}
+              {media.mediaType.startsWith('video/') && <label><input type="checkbox" checked={clip?.audio !== false}
+                disabled={busy || disabled} onChange={event => editClip({ audio: event.target.checked })} />允许附原声</label>}
+              {invalidClips[id] && <span role="alert">开始时间不能小于零，结束时间须晚于开始时间。</span>}
+            </>}
+          </>}
           {!pending && <label><input type="checkbox" checked={!sourceOnly} disabled={busy || disabled}
             onChange={event => apply(current.current.map(ref => ref.attachmentId === id ? { ...ref, delivery: event.target.checked ? 'inline' : 'source' } : ref))} />本轮直接发送所选内容</label>}
           {extractable && <>{/\.xlsx$/i.test(snapshot.name) ? <span>提取可见单元格、公式与重算结果</span>
@@ -578,9 +615,10 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     {renderReferences ? renderReferences({
       count: ids.length + jobs.length,
       first: jobs[0]?.name ?? snapshots[ids[0]]?.name ?? (ids.length ? '附件快照' : undefined),
+      media: mediaRefs?.length ? mediaRefs.some(ref => ref.delivery === 'inline') ? '按能力分析' : '仅作素材' : undefined,
       thumbnail: !jobs.length && api?.readThumbnail && snapshots[ids[0]]?.representations.some(rep => rep.kind === 'image')
         ? <AttachmentThumbnail api={api} snapshot={snapshots[ids[0]]} /> : undefined,
-      error: Boolean(error || pasteIssue || jobs.some(job => job.state === 'failed') || ids.some(id => snapshotErrors[id] && !snapshots[id])),
+      error: Boolean(error || pasteIssue || invalidClip || jobs.some(job => job.state === 'failed') || ids.some(id => snapshotErrors[id] && !snapshots[id])),
       preparing: busy || preparing,
     }, details) : details}
     {typeof children === 'function' && children({ addRegion, addImageResult, addHtmlResource, addFiles: () => void work(async () => { granted(await api!.select()) }), referenceWorkspace: () => void startReference(),

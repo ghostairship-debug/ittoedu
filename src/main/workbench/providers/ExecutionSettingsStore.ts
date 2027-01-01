@@ -632,6 +632,7 @@ export class ExecutionSettingsStore {
         ...(metadata?.contextWindow ? { contextWindow: metadata.contextWindow } : {}),
         ...(metadata?.outputLimit ? { outputLimit: metadata.outputLimit } : {}),
         ...(metadata?.inputModalities?.includes('audio') && { audioInput: true as const }),
+        ...(metadata?.inputModalities?.includes('video') && { videoInput: true as const }),
         ...(selected.parameters ? { parameters: normalizeModelOutputParameters(resolveModelProtocol(entry.connection, metadata?.id ?? selected.capabilityModel ?? selected.model), selected.parameters) } : {}) }
       const verified = modelCapabilityRecord(state.capabilityRecords, selection)
       for (const [name, fact] of Object.entries(verified?.facts ?? {})) if (Object.hasOwn(selection.connection.capabilities, name)) selection.connection.capabilities[name as keyof ModelConnectionSnapshot['capabilities']] = fact.status

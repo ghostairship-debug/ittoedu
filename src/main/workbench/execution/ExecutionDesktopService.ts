@@ -17,8 +17,9 @@ import type { ToolTarget } from '../../../shared/workbench/tools'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ExecutionEvent, ExecutionEventInput } from '../../../shared/workbench/executionEvents'
 import type { EditEvent } from '../../../shared/workbench/editSession'
-import { needsVisionRole, type ModelChatMessage, type ModelSelection } from '../../../shared/workbench/modelProvider'
-import type { InputContext } from '../../../shared/workbench/attachments'
+import { modelAcceptsImages, needsVisionRole, type ModelChatMessage, type ModelSelection } from '../../../shared/workbench/modelProvider'
+import { originalMedia, type InputContext } from '../../../shared/workbench/attachments'
+import { videoInputRoute } from '../../../shared/workbench/executionSettings'
 import { isRegionLocation } from '../../../shared/workbench/visualRegion'
 import { directOutputIssue, parseExecutionCommand, type ExecutionRunRecord, type ExecutionStart } from '../../../shared/workbench/execution'
 import { directHtmlRepresentation } from './directHtml'
@@ -836,7 +837,7 @@ export class ExecutionDesktopService {
     if (!space) throw refused('会话工作空间不存在')
     if (permission === 'read-only') input = { ...input, documents: input.documents.map(document => ({ ...document, writable: [] })) }
     if (!input.text.trim() && !attachments.length && !input.materials?.selections.length) throw executionInputError('empty-input')
-    let explicitImages = false, imageCount = 0, representationBytes = 0
+    let explicitImages = false, inlineVideo = false, imageCount = 0, representationBytes = 0
     this.timing(input.conversationId, input.submissionId, `${input.submissionId}:attachments:start`, 'submission.attachments.started',
       { detail: { attachmentCount: regionAttachmentCount(attachments) } })
     try {
@@ -852,6 +853,13 @@ export class ExecutionDesktopService {
           throw refused('新建网页支持直接附上的原图和以参考文件保留的 UTF-8 网页（.html 或 .htm）。其他材料请贴入说明或作为普通任务发送。')
         if (reference.delivery === 'source') {
           if (!source.representations.some(rep => rep.id === reference.representationId)) throw executionInputError('attachment-unavailable')
+          continue
+        }
+        // The compiler reads and verifies the original once when preparing the payload.
+        const media = originalMedia(source)
+        if (media?.id === reference.representationId) {
+          representationBytes += media.blobRef.byteLength
+          if (reference.delivery === 'inline' && media.mediaType.startsWith('video/')) inlineVideo = true
           continue
         }
         const read = await this.attachments.readRepresentation(reference.attachmentId, reference.representationId, source).catch(error => {
@@ -1013,6 +1021,13 @@ export class ExecutionDesktopService {
         if (visionSelection && input.disclosedSettings && !matchesDisclosedSelection(input.disclosedSettings, visionSelection))
           throw executionInputError('disclosed-settings-changed')
       } else visionUnavailableReason = '任务接受时未配置视觉模型角色'
+      // Sampling can use the already frozen visual route. A missing visual role
+      // must not block audio or turn a native video request into still images.
+      if (inlineVideo && !explicitImages && visionSelection && needsVisionRole(selection.connection.capabilities.vision)
+        && videoInputRoute(selection) === 'sample' && modelAcceptsImages(visionSelection.connection.capabilities.vision)) {
+        selection = visionSelection
+        selectionReason = '当前视频需要采样画面，使用接受提交时配置的视觉角色'
+      }
     }
     let compressionSelection: ModelSelection | undefined, compressionUnavailableReason: string | undefined
     if (!cli && !input.directOutput && settings.profile.roles.compression) {
@@ -1764,7 +1779,7 @@ export class ExecutionDesktopService {
           for (const ref of messageAttachments(input.attachments)) {
             if (!snapshots.has(ref.attachmentId)) snapshots.set(ref.attachmentId, this.attachments.readSnapshot(ref.attachmentId))
             const snapshot = await snapshots.get(ref.attachmentId)!
-            if (ref.delivery === 'source') {
+            if (ref.delivery === 'source' || originalMedia(snapshot)?.id === ref.representationId) {
               if (!snapshot.representations.some(rep => rep.id === ref.representationId)) throw executionInputError('attachment-unavailable')
             } else await this.attachments.readRepresentation(ref.attachmentId, ref.representationId, snapshot)
           }

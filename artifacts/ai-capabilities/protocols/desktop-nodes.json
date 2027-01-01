@@ -246,35 +246,6 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "properties": {
-          "check": {
-            "additionalProperties": false,
-            "description": "可选。仅在有遮挡/截断/穿帮/构图风险时填写少量高风险时刻 times 或网页视口/选择器 views，宿主机械截帧拼成 1~2 张接触表回传供一次 patch 返修；简单稿省略并设 done: true。",
-            "properties": {
-              "duration": {
-                "exclusiveMinimum": 0,
-                "type": "number"
-              },
-              "times": {
-                "items": {
-                  "minimum": 0,
-                  "type": "number"
-                },
-                "maxItems": 12,
-                "minItems": 1,
-                "type": "array"
-              },
-              "views": {
-                "items": {
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "maxItems": 6,
-                "minItems": 1,
-                "type": "array"
-              }
-            },
-            "type": "object"
-          },
           "done": {
             "description": "常规单文件一次写完设为 true。分步制作时仅在最后一次 write 或 patch 设为 true。",
             "type": "boolean"
@@ -478,6 +449,43 @@
                 "minimum": 2,
                 "multipleOf": 2,
                 "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "visualReview": {
+            "additionalProperties": false,
+            "description": "仅用户明确要求视觉核查 HTML 或代码动画时传入。成稿后一次批量核查，最多返修一轮。按需指定关键秒数 times 或网页视口/选择器 views。",
+            "properties": {
+              "duration": {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              "question": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "reportOnly": {
+                "description": "只报告，不返修。用户未授权返修时设为 true。",
+                "type": "boolean"
+              },
+              "times": {
+                "items": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "maxItems": 8,
+                "minItems": 1,
+                "type": "array"
+              },
+              "views": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 6,
+                "minItems": 1,
+                "type": "array"
               }
             },
             "type": "object"
@@ -745,6 +753,20 @@
             "type": "array"
           }
         },
+        "type": "object"
+      },
+      "request_changes": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "properties": {
+          "issues": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "issues"
+        ],
         "type": "object"
       }
     }

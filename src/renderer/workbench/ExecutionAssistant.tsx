@@ -56,7 +56,7 @@ import { isDraftRegion, pendingRegionDraft, regionNumber } from './attachments/r
 import { isRegionLocation } from '../../shared/workbench/visualRegion'
 import { isIncompleteModelResponse, modelAcceptsImages, needsVisionRole } from '../../shared/workbench/modelProvider'
 import { DismissibleError } from '../ui/DismissibleError'
-import { AttachmentComposer } from './attachments/AttachmentComposer'
+import { AttachmentComposer, type AddMediaClip } from './attachments/AttachmentComposer'
 import { attachmentDraftChange, canonicalJSON, sameAttachments } from './attachments/attachmentDraftChange'
 import { userMessageWindow } from './userMessageWindow'
 import { executionInputMessages, isExecutionInputError } from '../../shared/workbench/executionInputMessages'
@@ -521,6 +521,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const [pendingRestore, setPendingRestore] = useState<ExecutionSubmissionRecord | null>(null)
   const localComposerRef = useRef<HTMLTextAreaElement>(null)
   const composerRef = surface?.composerRef ?? localComposerRef
+  const mediaIntake = useRef<AddMediaClip>(null)
   const regionDraft = useRef<RegionDraftHandle>(null)
   const [taskBrowser, setTaskBrowser] = useState<({ runId: string } & BrowserControlState) | null>(null)
   const [browserPanelOpen, setBrowserPanelOpen] = useState(false)
@@ -2562,6 +2563,14 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     {renderSessions(false)}
   </aside>
 
+  const insertStudioMedia: AddMediaClip = (file, clip) => {
+    if (!active || activeRef.current?.conversationId !== active.conversationId || submittingRef.current || !mediaIntake.current)
+      throw new Error('当前会话暂时无法插入，请等待会话就绪。')
+    mediaIntake.current(file, clip)
+    if (surface) surface.revealComposer?.()
+    else closeStudio()
+    requestAnimationFrame(() => composerRef.current?.focus())
+  }
   const insertStudioDraft = (text: string) => {
     if (!active || activeRef.current?.conversationId !== active.conversationId || submittingRef.current)
       throw new Error('当前会话暂时无法插入，请等待会话就绪。')
@@ -2608,7 +2617,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         }}
         library={<StudioLibrary workspaceId={workspaceId} onInsert={insertStudioDraft}/>}
         design={<StudioDesign workspaceId={workspaceId} onInsert={insertStudioDraft}/>}
-        storyboard={<StudioStoryboard workspaceId={workspaceId} onInsert={insertStudioDraft}/>}
+        storyboard={<StudioStoryboard workspaceId={workspaceId} onInsert={insertStudioDraft}
+          onInsertMedia={acpExternal || !window.desktopAPI?.attachments ? undefined : insertStudioMedia}/>}
         schedule={<StudioSchedule workspaceId={workspaceId} api={api} settingsAPI={settingsAPI} settings={settings} onCreated={appendNewConversations}/>} />
     </Suspense>
   const displayDraft = useMemo(() => studioDraftReferences(draft), [draft])
@@ -3194,6 +3204,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         {(active ? [...attachmentOwners.filter(owner => owner.conversation.conversationId !== active.conversationId),
           { conversation: active, directory: root ?? undefined, value: attachments }] : attachmentOwners).map(owner => <div key={owner.conversation.conversationId} hidden={owner.conversation.conversationId !== active?.conversationId}>
         <AttachmentComposer workspaceDirectory={owner.directory} value={owner.value.filter(ref => !isDraftRegion(ref))}
+          mediaIntakeRef={owner.conversation.conversationId === active?.conversationId ? mediaIntake : undefined}
           renderReferences={!panelControls || owner.conversation.conversationId !== active?.conversationId ? undefined : (summary, details) => {
             if (draftBoard && !explicitBoard && !summary.count && !summary.error && !summary.preparing)
               return <button type="button" className="execution-assistant__reference-summary" disabled={busy}
@@ -3202,7 +3213,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
               </button>
             const count = summary.count + fileReferences.length + documents.length + displayDraft.snapshots.length
             const first = summary.error ? '附件出错' : summary.preparing ? '准备中' : summary.first ?? firstReference ?? '引用'
-            const label = '查看引用与附件 · ' + first + ' · 共 ' + count + ' 项'
+            const mediaLabel = summary.media && !summary.preparing && !summary.error ? summary.media + ' · ' : ''
+            const label = '查看引用与附件 · ' + mediaLabel + first + ' · 共 ' + count + ' 项'
             const opened = popup === 'references'
             if (!count && !summary.error && !summary.preparing && !opened) return null
             const hasChips = !!(documents.length || fileReferences.length)
@@ -3211,7 +3223,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
               <div className="execution-assistant__reference-strip" aria-label="引用与附件" role="group">
                 <button type="button" className="execution-assistant__reference-summary" aria-label={label} title={label}
                   data-error={summary.error} aria-haspopup="dialog" aria-expanded={opened} onClick={event => togglePopup('references', event.currentTarget)}>
-                  {summary.thumbnail ?? <Paperclip size={14}/>}<span hidden={!showAttachment && !opened}>{summary.first || /\.html?$/i.test(first) ? shortReferenceName(first) : first}</span>
+                  {summary.thumbnail ?? <Paperclip size={14}/>}<span hidden={!showAttachment && !opened}>{mediaLabel}{summary.first || /\.html?$/i.test(first) ? shortReferenceName(first) : first}</span>
                   {(count > 1 || summary.error) && <strong>{summary.error ? '!' : count}</strong>}
                 </button>
                 {hasChips && !opened && <div className="execution-assistant__reference-list">{referenceChips}</div>}
@@ -3265,7 +3277,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
               {createPortal(<div ref={plusOpen ? popupRef : null} className="execution-assistant__popup execution-assistant__add-menu"
                 role="menu" aria-label="添加内容" hidden={!plusOpen} style={popupPosition}>
                 {!acpExternal && <>
-                  <button type="button" role="menuitem" disabled={!actions.canAdd} onClick={() => { setPopup(null); actions.addFiles() }}><Paperclip size={16}/>添加附件（图片或文档）</button>
+                  <button type="button" role="menuitem" aria-description="也支持音频与视频" disabled={!actions.canAdd} onClick={() => { setPopup(null); actions.addFiles() }}><Paperclip size={16}/>添加附件（图片或文档）</button>
                   {window.desktopAPI?.imageResults?.choices && window.desktopAPI.imageResults.readChoice &&
                     <button type="button" role="menuitem" aria-haspopup="dialog" disabled={!actions.canAdd}
                       onClick={() => setPopup('images')}><Images size={16}/>从图片成果添加</button>}
@@ -3298,7 +3310,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
                 {window.desktopAPI?.captureAuthoringObservation && canCapture &&
                   <button type="button" role="menuitem" disabled={busy} onClick={() => { setPopup(null); regionDraft.current?.open() }}>
                     框选或涂抹画面</button>}
-                <p>{acpExternal ? '原生助手支持文字和当前内容。添加本地材料请切回果铃内置助手。' : '也可以直接粘贴或拖入图片、文档。'}</p>
+                <p>{acpExternal ? '原生助手支持文字和当前内容。添加本地材料请切回果铃内置助手。' : '也支持音视频。可直接粘贴或拖入，展开附件可选择分析时段或仅作素材。'}</p>
               </div>, document.body)}
               {popup === 'trial' && selectedRange && trialChoices.length > 0 && createPortal(
                 <div ref={popupRef} className="execution-assistant__popup execution-assistant__reference-panel"

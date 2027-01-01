@@ -8,14 +8,20 @@ const round = (n: number) => Math.round(n * 1000) / 1000
 
 /** A subtitle selection refers to that cue on the original clock. Other
  * selections follow the in/out points, including edits still in the draft. */
-export async function standaloneEvidence(draft: {
-  media: Blob; trimStart: number; trimEnd: number; duration: number
-  edits: Record<number, string>
-}, track: ReturnType<typeof readVtt> | undefined, offset: number, selected: number | undefined, audio: boolean) {
+export function standaloneRange(draft: { trimStart: number; trimEnd: number; duration: number },
+  track: ReturnType<typeof readVtt> | undefined, offset: number, selected: number | undefined) {
   const cue = selected !== undefined && track?.cues[selected]
   const start = cue ? Math.max(0, cue.start + offset) : draft.trimStart
   const end = cue ? Math.min(draft.duration, cue.end + offset) : draft.trimEnd
   if (start < 0 || end > draft.duration || start >= end) throw new Error('请先将选段或字幕时间调整到原片范围内。')
+  return { cue, start, end }
+}
+
+export async function standaloneEvidence(draft: {
+  media: Blob; trimStart: number; trimEnd: number; duration: number
+  edits: Record<number, string>
+}, track: ReturnType<typeof readVtt> | undefined, offset: number, selected: number | undefined, audio: boolean) {
+  const { cue, start, end } = standaloneRange(draft, track, offset, selected)
   const context = await clipContext({ source: draft.media, mimeType: draft.media.type, start, end, audio })
   const subtitles = track?.cues.flatMap((c, i) => c.end + offset > start && c.start + offset < end
     ? [{ index: i + 1, start: round(c.start + offset), end: round(c.end + offset), text: draft.edits[i] ?? track.parts[i].raw }] : [])

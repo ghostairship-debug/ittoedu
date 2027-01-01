@@ -37,6 +37,7 @@ export interface DeliveryPlan {
 }
 export type Produce = DeliveryPlan & {
   action: 'create' | 'edit'
+  visualReview?: import('zod').infer<typeof import('./nodeSchemas').nodeSchemas.main_session.produce>['visualReview']
   mode?: 'html' | 'project' | 'animation' | 'office' | 'glx'
   instruction?: string
   needReply?: boolean
@@ -101,6 +102,7 @@ export interface ThinHost {
   authorizeImageReference?(file: string): Promise<void>
   samplePageFrames?: import('../hostObserveService').FrameSampler
   mainTools?: import('@earendil-works/pi-agent-core').AgentTool<object, unknown>[]
+  mediaTools?(runId: string): import('@earendil-works/pi-agent-core').AgentTool<object, unknown>[]
   missingToolError?(name: string): Extract<ToolResult, { kind: 'error' }> | undefined
   selectionOnly?: boolean
   readOnly?: boolean

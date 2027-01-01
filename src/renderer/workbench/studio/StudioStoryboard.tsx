@@ -6,6 +6,7 @@ import { DismissibleError } from '../../ui/DismissibleError'
 import { useWorkbenchSurface } from '../../lessonWorkspace/view/WorkbenchSurface'
 import { StudioToolbar } from './StudioToolbar'
 import { StudioClip } from './StudioClip'
+import type { AddMediaClip } from '../attachments/AttachmentComposer'
 import { StudioZoom, useStudioViewport } from './StudioViewport'
 import { archiveStory, emptyStory, frameSizes, hasShotLength, maxRate, minRate, shotSeconds, sourceAt, maxShots, maxSources, minSeconds, moveShot, openStoryArchive, storyboardTypes, storyPrompt, storyTime, storyTimeline, validateStory, type Story, type StoryProject, type StoryShot } from './storyboard'
 import { importVtt, splitCaptions, writeVtt } from './storyboardCaptions'
@@ -23,6 +24,7 @@ import './studioStoryboard.css'
 interface Props {
   workspaceId: string
   onInsert?(text: string): void
+  onInsertMedia?: AddMediaClip
   embedded?: {
     initial: StoryProject
     update(project: StoryProject): Promise<void>
@@ -127,7 +129,7 @@ export function StudioStoryboard(props: Props) {
   return <WorkspaceStoryboard key={props.workspaceId} {...props} />
 }
 
-function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
+function WorkspaceStoryboard({ workspaceId, onInsert, onInsertMedia, embedded }: Props) {
   const [clipOpen, setClipOpen] = useState<boolean>()
   const surface = useWorkbenchSurface()
   const inspectorHost = embedded ? null : surface?.storyboardInspectorHost
@@ -550,7 +552,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
       onClick={() => play(true)} title={webmSupported() ? '本机实时合成，合成期间请保持窗口可见' : '当前环境不支持 WebM 录制'}>
       <Film size={16}/><span>导出 WebM</span>
     </button>}/>
-    {clipOpen !== undefined && <StudioClip workspaceId={workspaceId} open={clipOpen} onInsert={onInsert}
+    {clipOpen !== undefined && <StudioClip workspaceId={workspaceId} open={clipOpen} onInsert={onInsert} onInsertMedia={onInsertMedia}
       reopen={busy ? undefined : () => setClipOpen(true)} close={() => setClipOpen(false)} />}
     {storageError && <DismissibleError className="story-alert" message={storageError}><span>分镜尚未保存</span></DismissibleError>}
     {error && <DismissibleError className="story-alert" message={error} onDismiss={() => setError('')}/>}

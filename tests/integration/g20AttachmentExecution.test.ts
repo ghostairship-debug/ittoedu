@@ -39,7 +39,7 @@ async function fixture(baseURL: string) {
   const service = new ExecutionDesktopService({ directory, documents, settings, authorizeWorkspaceRoot: async root => ({ resolvedPath: root }) })
   const space = await service.operate({ type: 'workspace', root: null }) as { workspace: { workspaceId: string } }
   const conversation = await service.operate({ type: 'create-conversation', workspaceId: space.workspace.workspaceId }) as ConversationRecord
-  return { directory, service, conversation, identity: { workspaceId: conversation.workspaceId, conversationId: conversation.conversationId } }
+  return { directory, service, settings, conversation, identity: { workspaceId: conversation.workspaceId, conversationId: conversation.conversationId } }
 }
 async function backend() {
   const bodies: string[] = []
@@ -53,6 +53,52 @@ async function backend() {
 }
 
 describe('attachment draft to canonical execution payload', () => {
+  it('sends only sampled pictures for a muted clip and drops them on the next message', async () => {
+    const wire = await backend()
+    const { service, conversation, identity } = await fixture(wire.baseURL)
+    const video = await service.attachments.receiveBytes({ name: 'movie.webm', source: { kind: 'drop' },
+      bytes: await fs.readFile('tests/fixtures/r18CommonTasks/materials/motion.webm') })
+    const sent = await service.operate({ type: 'send', ...identity, submissionId: randomUUID(), expectedRevision: conversation.revision,
+      text: '看这一小段', documents: [], attachments: [{ attachmentId: video.id, representationId: 'original-file',
+        delivery: 'inline', mediaClip: { start: .1, end: .5, audio: false } }] }) as { run: ExecutionRunRecord }
+    const run = await service.engine.wait(sent.run.runId)
+    expect(run.status, JSON.stringify(run.failure)).toBe('completed')
+    const first = JSON.parse(wire.bodies[0]!)
+    expect(first.model).toBe('configured-vision')
+    expect(first.messages.at(-1).content).toContainEqual({ type: 'image_url', image_url: { url: expect.stringMatching(/^data:image\/jpeg;/) } })
+    expect(wire.bodies[0]).not.toMatch(/input_audio|data:video|video_frame"/)
+    const current = await service.operate({ type: 'conversation', ...identity }) as ConversationRecord
+    const follow = await service.operate({ type: 'send', ...identity, submissionId: randomUUID(), expectedRevision: current.revision,
+      text: '简述结论', documents: [], attachments: [] }) as { run: ExecutionRunRecord }
+    await service.engine.wait(follow.run.runId)
+    expect(wire.bodies).toHaveLength(2)
+    expect(wire.bodies[1]).not.toMatch(/read_video_frames|data:image|data:video/)
+  })
+
+  it('defers original media reads and borrows vision only for inline video requiring sampling', async () => {
+    const { service, settings, conversation, identity } = await fixture('http://127.0.0.1:1/v1')
+    const video = await service.attachments.receiveBytes({ name: 'movie.webm', source: { kind: 'drop' },
+      bytes: await fs.readFile('tests/fixtures/r18CommonTasks/materials/motion.webm') })
+    const audio = await service.attachments.receiveBytes({ name: 'sound.wav', source: { kind: 'drop' }, bytes: Buffer.from('RIFF....WAVE') })
+    const reads = vi.spyOn(service.attachments, 'readRepresentation')
+    const media = { attachmentId: video.id, representationId: 'original-file', delivery: 'inline' as const, mediaClip: { start: 0.1, end: 0.5 } }
+    const draft = await service.operate({ type: 'draft', ...identity, expectedRevision: conversation.revision, text: '', documents: [], attachments: [media] }) as ConversationRecord
+    expect(draft.inputAttachments).toEqual([media])
+    // Stop at the submission boundary, before the compiler needs to read the file.
+    const prepare = (attachmentId: string, delivery: 'inline' | 'source') => service['prepareSubmission']({
+      ...identity, expectedRevision: draft.revision, submissionId: randomUUID(), text: '', documents: [],
+      attachments: [{ ...media, attachmentId, delivery }],
+    }, draft, 'fixture')
+    expect((await prepare(video.id, 'inline')).start.selection.model).toBe('configured-vision')
+    expect((await prepare(video.id, 'source')).start.selection.model).toBe('conversation')
+    expect((await prepare(audio.id, 'inline')).start.selection.model).toBe('conversation')
+    const chat = await settings.snapshot('conversation')
+    vi.spyOn(settings, 'snapshot').mockResolvedValueOnce({ ...chat, model: 'gpt-6.3-astra', apiProtocol: 'openai-responses',
+      connection: { ...chat.connection, baseURL: 'https://api.openai.com/v1', protocol: 'openai-responses' } })
+    expect((await prepare(video.id, 'inline')).start.selection.model).toBe('gpt-6.3-astra')
+    expect(reads).not.toHaveBeenCalled()
+  })
+
   it('sends image-only real HTTP bytes through the configured vision role and records the complete runtime/tools manifest', async () => {
     const wire = await backend(), { service, conversation, identity } = await fixture(wire.baseURL)
     const bytes = await sharp({ create: { width: 4, height: 5, channels: 4, background: '#1978aa' } }).png().toBuffer()

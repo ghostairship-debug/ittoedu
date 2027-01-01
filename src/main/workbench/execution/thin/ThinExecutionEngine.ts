@@ -599,6 +599,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
       delivery: this.delivery, media: this.options.media, samplePageFrames: this.options.samplePageFrames,
       nativeAuthor: (plan, kind) => prepareNativeAuthor(this.options, desktop, log, plan, kind, signal, host),
       imageFor: op => this.options.imageFor?.(input, op), mainTools: desktop.tools,
+      mediaTools: () => desktop.referenceMedia?.tools() ?? [],
       missingToolError: name => {
         const card = input.fileContext?.officeCard
         if (card && officeSelectionLocked(card, record.tools) && !officeCardAuxiliaryAllowed(name))

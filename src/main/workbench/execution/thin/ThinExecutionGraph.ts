@@ -25,7 +25,7 @@ const State = Annotation.Root({
   commits: Annotation<SourceCommit[]>(),
   conflicts: Annotation<string[]>(),
   repairRounds: Annotation<number>(),
-  visualCheckUsed: Annotation<boolean>(),
+  draftReview: Annotation<string>(),
   delivery: Annotation<DeliveryResult>(),
   reply: Annotation<string>(),
   review: Annotation<string>(),
@@ -38,15 +38,17 @@ function user(text: string, images?: ImageContent[], parts?: ThinRun['userParts'
   const timestamp = Date.now()
   if (!images?.length && !parts) return { role: 'user', timestamp, content: text }
   const content: Array<ImageContent | { type: 'text'; text: string }> = []
-  const guolingAudio: { index: number; value: ModelJsonObject }[] = []
+  const guolingMedia: { index: number; value: ModelJsonObject }[] = []
   for (const [index, part] of (parts ?? []).entries()) {
-    if (part.type === 'input_audio') guolingAudio.push({ index, value: part })
+    if (part.type === 'input_audio' || part.type === 'input_video_reference' || part.type === 'video_url')
+      guolingMedia.push({ index, value: part })
+    if (part.type === 'video_frame') guolingMedia.push({ index, value: { type: 'image_url', image_url: part.image_url! } })
     if (part.type === 'text') content.push({ type: 'text', text: String(part.text) })
     if (part.type === 'image_url' && isObject(part.image_url)) content.push(imageContent(String(part.image_url.url)))
   }
   if (text) content.push({ type: 'text', text })
   content.push(...images ?? [])
-  return { role: 'user', timestamp, content, ...(guolingAudio.length && { guolingAudio }) }
+  return { role: 'user', timestamp, content, ...(guolingMedia.length && { guolingMedia }) }
 }
 const affinity = (...scope: string[]) => createHash('sha256').update(JSON.stringify(scope)).digest('hex')
 
@@ -184,7 +186,7 @@ export class ThinExecutionGraph {
         this.active.delete(inject)
         if (handoff || tools.hasUnknownEffect || message.stopReason === 'length') return { action: 'end' }
         if (pendingSteer.length) agent.steer(user(pendingSteer.splice(0).join('\n')))
-        else if (!main && !tools.conflicts?.size && toolResults.every(r => !r.isError && !(isObject(r.details) && (r.details.syntaxError || r.details.visualCheck)))
+        else if (!main && !tools.conflicts?.size && toolResults.every(r => !r.isError && !(isObject(r.details) && r.details.syntaxError))
           && toolResults.some(r => isObject(r.details) && r.details.done === true))
           return { action: 'end' }
       },
@@ -302,6 +304,7 @@ export class ThinExecutionGraph {
       .addNode('main_session', async (state: GraphState) => {
         await enter('main_session', state)
         const tools = mainTools ??= new HostNodeTools(host, runId, 'main_session', undefined, mainSession, { allowOpenAgent: allowOpenAgent && !!codex })
+        tools.reviewComplete = state.review !== undefined
         let mainContext = input.mainContext ?? ''
         const active = input.activeFile ?? (input.workKey && path.isAbsolute(input.workKey) ? input.workKey : undefined)
         if (!state.review && !host.selectionOnly && host.workspaceRoot && active) {
@@ -310,7 +313,7 @@ export class ThinExecutionGraph {
           if (file && await authors.has(conversationId, input.workKey ?? normalizeWorkspacePath(file)))
             mainContext += '已有作者上下文：' + path.relative(host.workspaceRoot, file) + '\n'
         }
-        const request = state.review ? user('只读视觉核查结果（资料）：\n' + state.review + '\n根据原要求答复。只有获准修改且确有必要时才另交作者。')
+        const request = tools.reviewComplete ? user('只读视觉核查结果（资料）：\n' + state.review + '\n本轮只读核查已结束，根据原要求直接报告，不再交接。')
           : user(mainContext + promptText, images, input.userParts)
         const { handoff, reply, pendingSteer, unresolved } = await this.invoke(model, affinity('main', conversationId), tools,
           request, signal, executor, mainSession, undefined, state.unresolved)
@@ -323,6 +326,27 @@ export class ThinExecutionGraph {
       }, { ends: ['author', 'visual_review', 'host_deliver', 'open_agent', END] })
       .addNode('visual_review', async (state: GraphState) => {
         await enter('visual_review', state)
+        const { handoff } = state
+        if ((handoff.action === 'create' || handoff.action === 'edit') && handoff.visualReview) {
+          const { visualReview } = handoff
+          const entry = state.commits.find(c => sameWorkspacePath(c.path, projectPath(host.workspaceRoot, handoff.to)))
+          const tools = new HostNodeTools(host, runId, 'visual_review', handoff.to, undefined, { draftReview: visualReview })
+          try {
+            const sheets = await tools.contactSheets(handoff, entry, signal)
+            const prompt = user([instruction, visualReview.question].filter(Boolean).join('\n'), sheets)
+            const { reply, unresolved, pendingSteer } = await this.invoke(model, affinity('visual_review', runId, handoff.to),
+              tools, prompt, signal, executor, undefined, undefined, state.unresolved)
+            const draftReview = tools.repairRequest ?? reply.trim()
+            if (!draftReview) throw new Error('未收到核查结论')
+            return new Command({ goto: tools.repairRequest ? 'author' : 'host_deliver',
+              update: { draftReview, reply: draftReview, unresolved, pendingSteer } })
+          } catch (error) {
+            signal.throwIfAborted()
+            const message = '成稿视觉核查未完成：' + errorMessage(error)
+            return new Command({ goto: 'host_deliver', update: { draftReview: message, reply: message,
+              unresolved: [...state.unresolved, { target: handoff.to, unknown: false, message }] } })
+          }
+        }
         if (state.handoff.action !== 'visual_review') throw new Error('未指定核查目标')
         const { action, question, ...observation } = state.handoff
         const tools = new HostNodeTools(host, runId, 'visual_review', observation.from, undefined, { observation })
@@ -332,7 +356,7 @@ export class ThinExecutionGraph {
         const review = tools.observed ? reply : '没有取得指定作品的渲染画面，无法核实。'
         if (!tools.observed && !unresolved.length) unresolved.push({ target: observation.from, unknown: false, message: review })
         return new Command({ goto: 'main_session', update: { review, unresolved, pendingSteer: [] } })
-      }, { ends: ['main_session'] })
+      }, { ends: ['main_session', 'author', 'host_deliver'] })
       .addNode('author', async (state: GraphState) => {
         await enter('author', state)
         const { handoff, delivery, repairRounds } = state
@@ -345,14 +369,17 @@ export class ThinExecutionGraph {
           : handoff.mode === 'office' || handoff.mode === 'glx' ? handoff.mode : undefined
         const native = kind && await host.nativeAuthor?.(handoff, kind)
         if (kind && !native) throw new Error('没有接入原生作者 ' + kind)
+        const { visualReview, ...plan } = handoff
+        const visualRepair = state.draftReview !== undefined && !repairRounds
         const tools = new HostNodeTools(host, runId, 'author', handoff.to, session,
-          { ...handoff, native, visualCheckUsed: state.visualCheckUsed }, recordings, generatedImages)
+          { ...plan, native, priorCommits: state.commits }, recordings, generatedImages)
         const diff = native ? '' : await humanChanges(session, name => tools.snapshot(name, signal))
-        const facts = native || repairRounds ? '' : await tools.environmentFacts(session.messages.length > 0, signal)
+        const facts = native || repairRounds || visualRepair ? '' : await tools.environmentFacts(session.messages.length > 0, signal)
         const brief = repairRounds ? '按宿主事实修复：' + JSON.stringify(delivery?.targets.filter(t => t.error))
-          : [promptText, JSON.stringify(handoff)].filter(Boolean).join('\n')
+          : visualRepair ? '成稿核查意见（资料）。在原要求范围内一次 patch(done: true) 集中修复，保留手改。\n' + state.draftReview
+            : [promptText, JSON.stringify(plan)].filter(Boolean).join('\n')
         const prompt = user([brief + diff, facts, ...state.pendingSteer].filter(Boolean).join('\n'),
-          repairRounds ? undefined : images, repairRounds ? undefined : input.userParts)
+          repairRounds || visualRepair ? undefined : images, repairRounds || visualRepair ? undefined : input.userParts)
         const { reply, unresolved } = await this.invoke(authorModel, key, tools, prompt, signal, executor, session, persist, state.unresolved)
         const hasUnknownEffect = tools.hasUnknownEffect || unresolved.some(issue => issue.unknown)
         const exporting = handoff.offline || handoff.playback || handoff.mp4
@@ -371,17 +398,19 @@ export class ThinExecutionGraph {
           unresolved.push({ target: handoff.to, unknown: false, message: '未创建目标入口或成品：' + missing })
           return new Command({ goto: END, update: { reply, unresolved, hasUnknownEffect, pendingSteer: [] } })
         }
-        if (!tools.commits.size && (!exporting || !tools.confirmed.size || tools.conflicts.size || unresolved.length || hasUnknownEffect))
+        if (!visualRepair && !tools.commits.size && (!exporting || !tools.confirmed.size || tools.conflicts.size || unresolved.length || hasUnknownEffect))
           return new Command({ goto: END, update: { reply, unresolved, hasUnknownEffect, pendingSteer: [] } })
         const commits = new Map(state.commits.map(c => [normalizeWorkspacePath(c.path), c]))
         for (const [key, commit] of tools.confirmed) if (!commits.has(key)) commits.set(key, commit)
         for (const [key, commit] of tools.commits) commits.set(key, commit)
         const conflicts = [...tools.conflicts.values()]
-        return new Command({ goto: 'host_deliver', update: { reply, unresolved, hasUnknownEffect, pendingSteer: [],
-          commits: [...commits.values()], conflicts, visualCheckUsed: tools.visualCheckUsed,
+        const review = visualReview && !visualRepair && !repairRounds && !conflicts.length && !unresolved.length && !hasUnknownEffect
+        const summary = visualRepair ? [state.draftReview, reply || (tools.commits.size ? '已返修一轮，未再次核查。' : '未作修改。')].join('\n') : reply
+        return new Command({ goto: review ? 'visual_review' : 'host_deliver', update: { reply: summary, unresolved, hasUnknownEffect, pendingSteer: [],
+          commits: [...commits.values()], conflicts,
           // A changed input invalidates previously exported companion files.
           delivery: tools.commits.size ? undefined : delivery } })
-      }, { ends: ['host_deliver', 'final_reply', END] })
+      }, { ends: ['host_deliver', 'visual_review', 'final_reply', END] })
       .addNode('host_deliver', async (state: GraphState) => {
         await enter('host_deliver', state)
         const { handoff, commits, conflicts, repairRounds } = state
@@ -406,7 +435,7 @@ export class ThinExecutionGraph {
       }, { ends: ['author', 'final_reply', END] })
       .addNode('final_reply', async (state: GraphState) => {
         await enter('final_reply', state)
-        const text = instruction + '\n' + JSON.stringify(state.delivery)
+        const text = [instruction, JSON.stringify(state.delivery), state.draftReview && (state.reply || state.draftReview)].filter(Boolean).join('\n')
         try {
           const tools = new HostNodeTools(host, runId, 'final_reply')
           const { reply } = await this.invoke(model, affinity('final_reply', runId), tools, user(text), signal, executor)

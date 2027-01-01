@@ -23,6 +23,7 @@ import type { ThinRun, ThinRuntimeOptions } from './types'
 import { tool, result } from './HostNodeTools'
 import type { TurnJournal } from './TurnJournal'
 import { installOfficeTools } from './DesktopOfficeTools'
+import { ReferenceMediaInput } from './ReferenceMediaInput'
 
 type Draft = { documentId: string; epoch: string; revision: number }
 function pending<T>(signal: AbortSignal) {
@@ -43,6 +44,7 @@ export class DesktopInput {
   readonly approvals = new Map<string, { resolve(decision: ApprovalDecision): void }>()
   selectionOnly = false
   singlePass = false
+  referenceMedia?: ReferenceMediaInput
   private allowAll = false
   private handle?: string
   private original?: string
@@ -292,17 +294,26 @@ export class DesktopInput {
       formatExecutionFileContext(input.fileContext)]
       .filter(Boolean).join('\n')
     // A frozen graph has isolated node inputs, not a root model request.
+    this.referenceMedia = new ReferenceMediaInput(selection, this.signal,
+      !directOutput && !this.singlePass && !this.selectionOnly && !base.controlled, !!base.controlled)
     const compiled = inputContext && this.options.initialCompiler && !singlePass && !input.workflow && !input.pendingStudioPlan
       ? await this.options.initialCompiler.compile({ input: { ...inputContext, instruction }, selection, tools: [],
         documents: input.documents.flatMap(d => d.revision === undefined ? [] : [{ ...d, revision: d.revision }]),
-        ordinaryMaterials: true }, { signal: this.signal }) : undefined
+        ordinaryMaterials: true }, { signal: this.signal, projectMedia: this.referenceMedia.project }) : undefined
     record.initialPayload = compiled?.manifest
     record.messages = compiled?.messages ?? [...input.context ?? [], { role: 'user', content: instruction }]
     record.initialMessageCount = record.messages.length
     record.initialUserMessageIndex = record.messages.length - 1
     const images = [], text: string[] = [], history: string[] = []
     const mainMessages: NonNullable<ThinRun['mainMessages']> = []
-    const userParts = compiled?.messages.at(-1)?.content as ModelJsonObject[] | undefined
+    const userParts = (compiled?.messages.at(-1)?.content as ModelJsonObject[] | undefined)?.slice()
+    // Mark only the contiguous frame blocks of a video. Ordinary images retain
+    // their existing author history. The frozen provider payload stays untouched.
+    if (userParts && compiled) for (const ref of compiled.manifest.explicitAttachments) {
+      if (!ref.mediaType.startsWith('video/')) continue
+      for (let i = ref.contentIndex; userParts[i]?.type === 'image_url'; i++)
+        userParts[i] = { type: 'video_frame', image_url: userParts[i]!.image_url! }
+    }
     for (const [index, message] of record.messages.entries()) {
       if (userParts && index === record.initialUserMessageIndex) continue
       const sections = typeof message.content === 'string' ? [message.content] : Array.isArray(message.content) ? message.content : []

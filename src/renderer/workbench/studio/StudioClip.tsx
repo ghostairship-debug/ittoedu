@@ -3,7 +3,8 @@ import { Redo2, Undo2 } from 'lucide-react'
 import { DismissibleError } from '../../ui/DismissibleError'
 import { ClipActions, useClipHistory } from './ClipActions'
 import { cueText, readVtt } from './storyboardCaptions'
-import { standaloneEvidence } from './storyboardEvidence'
+import { standaloneEvidence, standaloneRange } from './storyboardEvidence'
+import type { AddMediaClip } from '../attachments/AttachmentComposer'
 import { alignVtt, loadCurrentClip, saveCurrentClip, trimClip } from './storyboardStorage'
 
 type Draft = Omit<Parameters<typeof saveCurrentClip>[1], 'revision'> & { edits: Record<number, string> }
@@ -45,8 +46,9 @@ export function ClipRange({ start, end, update, preview, cancel }: {
 
 /** Non-destructive in/out points and source-clock captions. The workspace
  * retains one editable cut independently of the multi-shot storyboard. */
-export function StudioClip({ workspaceId, close, open = true, onInsert, reopen }: {
+export function StudioClip({ workspaceId, close, open = true, onInsert, onInsertMedia, reopen }: {
   workspaceId: string; close(): void; open?: boolean; onInsert?(snapshot: string): void; reopen?(): void
+  onInsertMedia?: AddMediaClip
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const player = useRef<HTMLVideoElement>(null)
@@ -201,9 +203,18 @@ export function StudioClip({ workspaceId, close, open = true, onInsert, reopen }
           cues?.flatMap((cue, i) => cue.start <= time && time < cue.end
             ? [draft.edits[i] === undefined ? cue.text : cueText(draft.edits[i])] : []).join('\n')}</output>
         <div className="studio-row">
-          <small>AI 参考{selected !== undefined ? '当前字幕时段' : '选段'}的{draft.media.type.startsWith('video/') ? '画面' : '时间'}{track && '和字幕'}</small>
+          <small>AI 修改参考{selected !== undefined ? '当前字幕时段' : '选段'}的{draft.media.type.startsWith('video/') ? '画面' : '时间'}{track && '和字幕'}</small>
           <label><input type="checkbox" checked={includeAudio} onChange={event => setIncludeAudio(event.currentTarget.checked)} />
             附原音（最多 60 秒）</label>
+          {onInsertMedia && <button type="button" disabled={!draft.duration} title="将原片和所选时段加入对话草稿，发送时按模型能力分析"
+            onClick={() => {
+              try {
+                if (!includeAudio && draft.media.type.startsWith('audio/')) throw new Error('引用音频片段请先勾选“附原音”。')
+                const { start, end } = standaloneRange(draft, parsed, offset, selected)
+                onInsertMedia(new File([draft.media], draft.name, { type: draft.media.type }), { start, end, audio: includeAudio })
+                close()
+              } catch (reason) { setError(message(reason)) }
+            }}>引用片段到对话</button>}
         </div>
         <ClipActions scope={'clip:' + workspaceId + ':' + sourceId} name={draft.name} duration={draft.duration}
           evidence={() => standaloneEvidence(draft, parsed, offset, selected, includeAudio)}

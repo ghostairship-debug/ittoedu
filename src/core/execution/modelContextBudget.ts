@@ -4,9 +4,24 @@ import { modelOutputParameter } from '../../shared/workbench/modelOutputParamete
 
 export const ESTIMATED_IMAGE_TOKENS = 2048
 
-/** Editor clips are PCM WAV. Budget roughly one token per KiB of sound,
- * never the much larger cost of reading its wire encoding as language. */
-function measuredAudio(part: Record<string, unknown>, validBase64: (data: string) => boolean) {
+/** Roughly one token per KiB of PCM WAV, including video_read soundtracks.
+ * A Chat video_url has no duration or provider sampling rate. Reserve at
+ * least one image and scale with bytes rather than counting Base64 as text. */
+function measuredClip(part: Record<string, unknown>, validBase64: (data: string) => boolean) {
+  const video = part.type === 'input_video' ? { url: part.video_url }
+    : part.type === 'video_url' ? part.video_url as { url?: unknown } | undefined : undefined
+  const audioUrl = part.type === 'input_audio' || typeof part.start_seconds === 'number' ? part.audio_url : undefined
+  const url = video?.url ?? audioUrl
+  if (typeof url === 'string') {
+    const header = (video ? /^data:video\/[\w.+-]+;base64,/ : /^data:audio\/[\w.+-]+;base64,/).exec(url)
+    if (!header) return
+    const data = url.slice(header[0].length)
+    if (!validBase64(data)) return
+    const tokens = Math.ceil(data.length * .75 / 1024)
+    if (video) return { tokens: Math.max(ESTIMATED_IMAGE_TOKENS, tokens),
+      part: { ...part, video_url: part.type === 'input_video' ? '[host-video]' : { ...video, url: '[host-video]' } } }
+    return { tokens, part: { ...part, audio_url: '[host-audio]' } }
+  }
   if (part.type !== 'input_audio') return
   const audio = part.input_audio as { format?: string; data?: string } | undefined
   if (audio?.format !== 'wav' || typeof audio.data !== 'string' || !validBase64(audio.data)) return
@@ -16,7 +31,7 @@ function measuredAudio(part: Record<string, unknown>, validBase64: (data: string
 
 /** Host-side estimate, not an exact tokenizer or a claim about an unknown provider. */
 export function estimateSerializedTokens(serialized: string): number {
-  let images = 0, audioTokens = 0
+  let images = 0, clipTokens = 0
   // Anthropic serializes image pixels as a typed source object instead of a
   // data URL. Count those images with the same estimate; ordinary data fields
   // and signed reasoning blocks remain text and are never reinterpreted.
@@ -24,8 +39,8 @@ export function estimateSerializedTokens(serialized: string): number {
   try {
     typedImages = JSON.stringify(JSON.parse(serialized), (_key, value: unknown) => {
       if (value && typeof value === 'object' && !Array.isArray(value)) {
-        const audio = measuredAudio(value as Record<string, unknown>, data => /^[A-Za-z0-9+/=]+$/.test(data))
-        if (audio) { audioTokens += audio.tokens; return audio.part }
+        const clip = measuredClip(value as Record<string, unknown>, data => /^[A-Za-z0-9+/=]+$/.test(data))
+        if (clip) { clipTokens += clip.tokens; return clip.part }
         const block = value as { type?: string; source?: { type?: string; media_type?: string; data?: string } }
         if (block.type === 'image' && block.source?.type === 'base64' && /^image\/(png|jpeg|webp|gif)$/.test(block.source.media_type ?? '')
           && typeof block.source.data === 'string' && /^[A-Za-z0-9+/=]+$/.test(block.source.data)) {
@@ -39,7 +54,7 @@ export function estimateSerializedTokens(serialized: string): number {
   const text = typedImages.replace(/data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+/g, () => { images++; return '[host-image]' })
   let nonAscii = 0
   for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) > 127) nonAscii++
-  return Math.ceil((text.length - nonAscii) / 3 + nonAscii * 1.5) + images * ESTIMATED_IMAGE_TOKENS + audioTokens
+  return Math.ceil((text.length - nonAscii) / 3 + nonAscii * 1.5) + images * ESTIMATED_IMAGE_TOKENS + clipTokens
 }
 
 interface JsonTokenMeasure { ascii: number; nonAscii: number; images: number }
@@ -55,8 +70,8 @@ export class PreparedPayloadTokenEstimator {
     if (typeof value === 'string') {
       if (this.scalars.has(value)) return
       this.scalars.set(value, undefined)
-      const image = /^data:image\/(?:png|jpeg|webp|gif);base64,([\s\S]+)$/.exec(value)
-      if (image && !this.scalars.has(image[1]!)) this.scalars.set(image[1]!, undefined)
+      const media = /^data:(?:image\/(?:png|jpeg|webp|gif)|(?:audio|video)\/[\w.+-]+);base64,([\s\S]+)$/.exec(value)
+      if (media && !this.scalars.has(media[1]!)) this.scalars.set(media[1]!, undefined)
     } else if (value && typeof value === 'object' && !this.accepted.has(value)) {
       this.accepted.add(value)
       for (const child of Object.values(value)) this.retain(child)
@@ -65,7 +80,7 @@ export class PreparedPayloadTokenEstimator {
 
   estimate(value: unknown): number {
     const total: JsonTokenMeasure = { ascii: 0, nonAscii: 0, images: 0 }
-    let audioTokens = 0
+    let clipTokens = 0
     const text = (value: string) => {
       let measured = this.scalars.get(value)
       if (!measured) {
@@ -97,9 +112,9 @@ export class PreparedPayloadTokenEstimator {
       }
       // This entry accepts adapter-built JSON values, not arbitrary serializers
       // or objects with toJSON/getters. Those keep estimateSerializedTokens.
-      const audio = measuredAudio(item as Record<string, unknown>, validBase64)
-      if (audio) audioTokens += audio.tokens
-      const object = (audio?.part ?? item) as Record<string, unknown>
+      const clip = measuredClip(item as Record<string, unknown>, validBase64)
+      if (clip) clipTokens += clip.tokens
+      const object = (clip?.part ?? item) as Record<string, unknown>
       const source = object.source as { type?: unknown; media_type?: unknown; data?: unknown } | undefined
       const typedImage = object.type === 'image' && source?.type === 'base64' && typeof source.media_type === 'string'
         && /^image\/(png|jpeg|webp|gif)$/.test(source.media_type) && typeof source.data === 'string' && validBase64(source.data)
@@ -115,7 +130,7 @@ export class PreparedPayloadTokenEstimator {
       }
     }
     visit(value)
-    return Math.ceil(total.ascii / 3 + total.nonAscii * 1.5) + total.images * ESTIMATED_IMAGE_TOKENS + audioTokens
+    return Math.ceil(total.ascii / 3 + total.nonAscii * 1.5) + total.images * ESTIMATED_IMAGE_TOKENS + clipTokens
   }
 }
 

@@ -8,6 +8,7 @@ export type FrameSampler = (snapshot: DocumentSnapshot, seconds: number[], signa
 
 export type ObserveWorkInput = ObservationSelection & {
   views?: string[]
+  selectTimes?: (duration: number) => number[]
   samplePageFrames?: FrameSampler
   host: DocumentHostService
   snapshot: DocumentSnapshot
@@ -34,7 +35,7 @@ export async function observeWork(input: ObserveWorkInput) {
     if (![x, y, w, h].every(Number.isInteger) || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > width || y + h > height)
       throw new Error('region 必须是观察视口内的整数像素矩形。')
   }
-  const options = { width, height, duration, fps, region, includeAudio, views: input.views }
+  const options = { width, height, duration, fps, region, includeAudio, views: input.views, selectTimes: input.selectTimes }
   const result = input.samplePageFrames
     ? await input.samplePageFrames(snapshot, seconds, signal, undefined, options)
     : await (await import('../video/exportVideo.js')).samplePageFrames(host, snapshot, seconds, signal, undefined, options)

@@ -45,6 +45,8 @@ export interface ModelSelection {
   outputLimit?: number
   /** The selected model declares audio input. The transport must support it too. */
   audioInput?: true
+  /** The catalog declares video input. Use only with an identified video transport. */
+  videoInput?: true
   /** Provider-native options, e.g. thinking/reasoning_effort. Cannot replace routing/messages/tools/stream. */
   parameters?: ModelJsonObject
 }

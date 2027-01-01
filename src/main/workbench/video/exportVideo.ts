@@ -169,6 +169,7 @@ type Stage = Pick<VideoExportRequest, 'stageSelector' | 'hideSelector' | 'framin
 
 type ObservationOptions = Pick<ObservationSelection, 'region'> & {
   views?: string[]
+  selectTimes?: (duration: number) => number[]
   duration?: number; fps?: number; width?: number; height?: number; includeAudio?: boolean
 }
 type PageFrame = { seconds: number; url: string; label?: string; dialogue?: boolean; motion?: boolean; sound?: string
@@ -224,6 +225,8 @@ export async function samplePageFrames(host: DocumentHostService, snapshot: Docu
       } else {
         if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0)
           throw new Error(['作品未声明有效片长，请提供实际 duration。', ...errors].join('\n'))
+        // Plan a draft review in this same renderer, once the film has registered its real duration.
+        if (observation.selectTimes) seconds = observation.selectTimes(duration)
         if (seconds.some(t => t > duration)) throw new Error(`观察时间超出作品片长 ${duration} 秒。`)
         observedDuration = duration
         timing = { duration, fps: observation.fps, audio }

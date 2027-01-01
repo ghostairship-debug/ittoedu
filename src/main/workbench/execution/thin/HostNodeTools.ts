@@ -35,15 +35,15 @@ export type { GuolingToolProjection, BrainToolExecutor }
 const authorBrief = `你是作品的独立作者。按用户要求直接创作，保留当前稿里的手改。所有路径相对工程根目录。
 常规单文件一次 write(done: true) 完整交稿，局改用 patch(done: true)。分步制作仅最后一次设 done: true。宿主负责保存和交付。
 离线单页 HTML 导出时宿主自动内联并压缩本地图片。视觉丰富的网页或动画按需用 image 生图，无依赖的图可并行，不必强行全手写 Canvas 代替插画。
-复杂作品有构图风险时可在 write 附 check，动画给少量高风险 times（秒），网页给 views 如 ['top','mid','bottom'] 或选择器。看一次接触表，有硬伤用一次 patch(done: true) 精准修完。
 ${inlineThreeGuide}`
-const observeGuide = '只核查指定作品的真实渲染画面。用 observe 查看所问时刻，尽可能少用。按时间和位置报告白屏、截断、遮挡、错位或音画脱节等客观问题，区分未核实项。只回报结论，不改稿。'
+const observeGuide = '只核查指定作品。一次 observe 批量查看所问时刻，最多 8 帧，尽可能少用。按时间和位置报告白屏、截断、遮挡、错位或音画脱节等客观问题，区分未核实项。只回报结论，不改稿。'
 export const AUTHOR_SYSTEM_PROMPT = `${authorBrief}
 先完成所需素材。独立音效可并行，配音尽量一次 speak 传齐全部台词。
 纯代码动画必须按宿主统一时钟绘制：import { film } from 'guoling/film'; film(duration, (t, progress) => { ... })
 音轨使用 audio[src][data-at]，宿主补入本轮录音实长和类别。按实测秒数同步对白、口型和动作。绝不自写播放控件，宿主提供画面点播、暂停和底部自动隐藏时间轴。`
 
-export const MAIN_SYSTEM_PROMPT = `直接答复，按需用 research 查资料、review_visual 只读核查画面。按当前稿保存或导出直接用 deliver，无需保存原稿时传 save:false。
+export const MAIN_SYSTEM_PROMPT = `直接答复，按需用 research 查资料。按当前稿保存或导出直接用 deliver，无需保存原稿时传 save:false。
+默认不观察成品。仅当用户明确要求看画面时，已有作品只读复看用 review_visual，创作或续改后核查用 produce.visualReview，用户只要报告时设 reportOnly:true。看用户提供的参考素材不代表需要核查成品。
 凡新建或修改作品内容（含 HTML、动画、文本文件），直接调用 produce(action: 'create' | 'edit') 委派作者。作者自带已有稿的完整会话上下文，禁止委派前先 read 源码替作者找位置。明确指定 mode。${produceModeGuide}
 作者没有主会话历史，依赖前文结论或资料时在 produce.instruction 简写依据及来源。离线单页 HTML 导出时宿主自动内联并压缩本地图片，切勿在 produce.instruction 要求手写插画或禁止生成本地图片。
 交接即结束，不在同批追加操作。只有还需额外答复时才设 needReply。`
@@ -116,6 +116,11 @@ export function mediaKey(root: string, tool: string, name: string) {
   return tool + ':' + normalizeWorkspacePath(path.resolve(root, name))
 }
 
+function sampleDraftTimes(duration: number) {
+  const count = Math.min(8, contactSheetFrameBudget(duration))
+  return Array.from({ length: count }, (_, i) => duration * (i + 0.5) / count)
+}
+
 export class HostNodeTools {
   readonly systemPrompt: string
   readonly tools: AgentTool<object, unknown>[]
@@ -125,50 +130,59 @@ export class HostNodeTools {
   readonly conflicts = new Map<string, string>()
   hasUnknownEffect = false
   observed = false
-  private checkedVisual = false
-  get visualCheckUsed() { return this.checkedVisual }
+  private observationStarted = false
+  reviewComplete = false
+  repairRequest?: string
   private readonly pendingFiles = new Map<string, AuthorSession['files'][string]>()
   private readonly activeAssets = new Set<string>()
   private readonly inFlightImages = new Set<Promise<unknown>>()
   private readonly files: AuthorSession['files']
   private readonly draftOnly: boolean
+  private readonly priorDrafts = new Map<string, SourceCommit>()
 
   constructor(private readonly host: ThinHost, private readonly runId: string,
     readonly node: 'main_session' | 'author' | 'visual_review' | 'worker' | 'final_reply', private readonly target?: string,
     session?: AuthorSession, options: Pick<Produce, 'mode' | 'mp4' | 'save'> & {
       allowOpenAgent?: boolean; native?: Pick<NativeAuthor, 'tools' | 'systemPrompt'>
-      drafts?: Map<string, string>; observation?: VisualReview; visualCheckUsed?: boolean
+      drafts?: Map<string, string>; observation?: VisualReview; draftReview?: Produce['visualReview']; priorCommits?: SourceCommit[]
     } = {},
     private readonly recordings: SoloAudio[] = [], private readonly generatedImages = new Set<string>()) {
     this.files = session?.files ?? {}
-    this.checkedVisual = !!options.visualCheckUsed
+    for (const commit of options.priorCommits ?? []) if (commit.untitled) this.priorDrafts.set(normalizeWorkspacePath(commit.path), commit)
     this.draftOnly = node === 'author' && options.save === false
     const simple = options.mode === 'html' && !options.mp4
-    if (node === 'visual_review') {
+    if (node === 'visual_review' && options.draftReview) {
+      const { reportOnly } = options.draftReview
+      this.systemPrompt = '依据成稿接触表一次核查用户关心的画面，按时刻、位置集中列出有证据的客观问题，说明未核实处。'
+        + (reportOnly ? '只报告，不修改。' : '发现明确问题时调用一次 request_changes 汇总全部修复意见。无问题或证据不足时直接简短答复。')
+      this.tools = reportOnly ? [] : [tool('request_changes', '一次交回全部客观问题和对应修复意见。', nodeSchemas.visual_review.request_changes, p => {
+        this.repairRequest ??= p.issues
+        return { ...result('已交回作者'), details: { done: true }, terminate: true }
+      })]
+    } else if (node === 'visual_review') {
       this.systemPrompt = observeGuide
       this.tools = [this.reader(), tool('observe', '按 times 秒或 range 起止秒抽帧，单次最多 8 帧。默认 640×360，按需最高 1280×720，region 按视口像素裁剪，includeAudio 返回音轨和能量。',
-        observe, (p, s) => this.observe({ ...options.observation, ...(p.times || p.range ? { times: undefined, range: undefined } : {}), ...p }, s), 'parallel')]
+        observe, (p, s) => this.observe({ ...options.observation, ...(p.times || p.range ? { times: undefined, range: undefined } : {}), ...p }, s))]
     } else if (node === 'main_session') {
       this.systemPrompt = host.selectionOnly ? selectionBrief : host.readOnly
-        ? '只读会话。按需读取、查资料或核查画面，根据实际结果答复。' : MAIN_SYSTEM_PROMPT
+        ? '只读会话。按需读取或查资料。仅用户明确要求时核查画面，根据实际结果答复。' : MAIN_SYSTEM_PROMPT
       this.tools = [...(host.selectionOnly ? [] : this.mainTools(!!options.allowOpenAgent)), ...this.extraMainTools()]
     } else if (node === 'final_reply') {
       this.systemPrompt = '依据宿主交付回执简短答复。准确说明已交付和缺失项。'
       this.tools = []
     } else if (options.native) {
       this.systemPrompt = options.native.systemPrompt
-      this.tools = options.native.tools
+      this.tools = [...options.native.tools, ...this.host.mediaTools?.(this.runId) ?? []]
     } else {
       this.systemPrompt = simple ? authorBrief : AUTHOR_SYSTEM_PROMPT
-      this.tools = node === 'worker' ? [this.reader(options.drafts)] : this.authorTools(simple)
+      this.tools = node === 'worker' ? [this.reader(options.drafts)] : [...this.authorTools(simple), ...this.host.mediaTools?.(this.runId) ?? []]
     }
     this.projection = projectNodeTools(this.tools.map(({ name, description, parameters }) =>
       ({ name, description, inputSchema: parameters as ModelJsonObject })), node === 'main_session' ? 'main-session'
         : node === 'visual_review' ? 'local-explore' : 'author')
   }
 
-  // Each CLI turn gets its own queue. A handoff seals that turn, not a
-  // subsequent main-session decision after the read-only review.
+  // Each CLI turn gets its own queue. A handoff seals that turn.
   get brain(): BrainToolExecutor {
     let writes = Promise.resolve()
     const reads: Promise<Result>[] = []
@@ -216,6 +230,7 @@ export class HostNodeTools {
 
   private mainTools(allowOpenAgent: boolean) {
     const transfer = (handoff: Handoff): Result => {
+      if (this.reviewComplete) throw new Error('本轮只读核查已结束，请直接报告结果。')
       if (handoff.action === 'visual_review') projectPath(this.host.workspaceRoot, handoff.from)
       else if (handoff.action !== 'open_task') validateDeliveryPaths(handoff, this.host.workspaceRoot)
       return { ...result('已交接'), details: { handoff }, terminate: true }
@@ -223,8 +238,9 @@ export class HostNodeTools {
     const reading = [
       tool('read', '只读目标信息、directory 目录或 start/end 局部字符范围。禁止委派前替作者读源码定位。',
         mainRead, (p, s) => this.read(p, s), 'parallel'),
+      ...this.host.mediaTools?.(this.runId) ?? [],
       ...(this.host.workspaceRoot && this.host.canObserve !== false ? [
-        tool('review_visual', '按需交给独立只读节点核查真实画面。给作品路径和问题，可指定时刻、区域或音轨。', review_visual,
+        tool('review_visual', '仅用户明确要求只读复看已有作品时调用一次。给作品路径和问题，可指定时刻、区域或音轨。创作后的核查用 produce.visualReview。', review_visual,
           p => transfer({ action: 'visual_review', ...p }))] : []),
     ]
     if (this.host.readOnly) return reading
@@ -338,14 +354,16 @@ export class HostNodeTools {
   }
 
   async snapshot(name: string, signal?: AbortSignal) {
-    const doc = await readSource(this.host, this.runId, name, signal)
+    const key = normalizeWorkspacePath(projectPath(this.host.workspaceRoot, name))
+    const doc = await readSource(this.host, this.runId, name, signal, this.priorDrafts.get(key))
     return doc && authorFile(doc.model.source, doc.revision)
   }
 
   private async current(name = this.target, signal?: AbortSignal) {
     if (!name) throw new Error('请提供 from 文件路径')
     const file = projectPath(this.host.workspaceRoot, name)
-    const doc = await readSource(this.host, this.runId, file, signal, this.commits.get(normalizeWorkspacePath(file)))
+    const key = normalizeWorkspacePath(file)
+    const doc = await readSource(this.host, this.runId, file, signal, this.commits.get(key) ?? this.priorDrafts.get(key))
     if (!doc) throw new Error('未找到文件 ' + name)
     return doc
   }
@@ -437,7 +455,7 @@ export class HostNodeTools {
     const { file } = await authorizedFile(this.host, this.runId, name, 'write')
     const docs = this.host.documents
     const key = normalizeWorkspacePath(file)
-    const doc = await readSource(this.host, this.runId, file, signal, this.commits.get(key))
+    const doc = await readSource(this.host, this.runId, file, signal, this.commits.get(key) ?? this.priorDrafts.get(key))
     const previous = this.files[name]?.text
     let next = 'text' in input ? input.text : ''
     let acknowledged: string | undefined
@@ -505,30 +523,14 @@ export class HostNodeTools {
       authorizedFile(this.host, this.runId, asset, 'read').then(ref => ref.exists, () => false)))
     const missingAssets = references.filter((_, i) => !present[i])
     const checks = syntaxErrors.length || missingAssets.length ? { syntaxErrors, missingAssets } : undefined
-    const response = async () => {
-      const receipt = { file: name, revision, dirty, operationId, notice, checks }
-      const details = { done: input.done === true && !syntaxErrors.length, modified, ...(syntaxErrors.length && { syntaxError: true }) }
-      const check = 'check' in input && input.check
-      if (this.node === 'author' && !changes && /\.html?$/i.test(name) && !syntaxErrors.length && !this.checkedVisual
-        && check && (check.times?.length || check.views?.length) && this.host.canObserve !== false) {
-        this.checkedVisual = true
-        try {
-          const images = await this.contactSheets(committed, check, signal)
-          const visualCheck = '已按需截取关键帧接触表（仅此一次）。若无明显遮挡、截断、穿帮、白屏或错位等硬伤，直接简短回复结束；若有硬伤，请用一次 patch(done: true) 精准修复。'
-          return { ...result({ ...receipt, visualCheck }, images), details: { ...details, done: false, visualCheck: true } }
-        } catch (error) {
-          signal.throwIfAborted()
-          return { ...result({ ...receipt, visualCheckError: errorMessage(error) }), details }
-        }
-      }
-      return { ...result(receipt), details }
-    }
+    const receipt = { file: name, revision, dirty, operationId, notice, checks }
+    const details = { done: input.done === true && !syntaxErrors.length, modified, ...(syntaxErrors.length && { syntaxError: true }) }
     this.pendingFiles.delete(name)
     const savedVersion = !dirty && committed.binding.kind === 'file' ? committed.binding.version ?? undefined : undefined
     const commit = { path: file, documentId, revision, savedVersion, operationId, untitled: committed.binding.kind === 'untitled' }
     if (!modified) {
       if (!this.commits.has(key)) this.confirmed.set(key, { ...commit, unchanged: true })
-      return response()
+      return { ...result(receipt), details }
     }
     this.confirmed.delete(key)
     this.commits.set(key, commit)
@@ -541,33 +543,42 @@ export class HostNodeTools {
       for (const range of ranges) rememberFragment(this.files[name], committed, range.from, range.to)
     }
     await this.host.onCommit?.(commit)
-    return response()
+    return { ...result(receipt), details }
   }
 
-  private async contactSheets(snapshot: DocumentSnapshot, check: NonNullable<z.infer<typeof write>['check']>, signal: AbortSignal) {
+  async contactSheets(plan: Produce, commit: SourceCommit | undefined, signal: AbortSignal) {
+    if (!plan.visualReview || this.node !== 'visual_review' || this.host.canObserve === false) throw new Error('当前无法核查成稿画面')
+    const snapshot = await readSource(this.host, this.runId, plan.to, signal, commit)
+    if (!snapshot || commit && commit.revision !== snapshot.revision) throw new Error('未取得交稿版本，已跳过视觉核查')
+    const check = plan.visualReview
     const { observeWork } = await import('../hostObserveService.js')
-    const hasViews = !!check.views?.length
-    const inferredDuration = check.duration ?? (!hasViews && check.times?.length ? Math.max(...check.times) : undefined)
-    const budget = contactSheetFrameBudget(hasViews ? undefined : inferredDuration)
-    const views = hasViews ? [...new Set(check.views)].slice(0, budget) : undefined
-    const times = views ? undefined : [...new Set(check.times)].sort((a, b) => a - b).slice(0, budget)
-    const width = views ? 1280 : 640, height = views ? 720 : 360
+    const duration = check.duration ?? plan.video?.duration
+    const views = check.views?.length ? [...new Set(check.views)].slice(0, 6)
+      : !check.times && !duration && plan.mode === 'html' ? ['top', 'mid', 'bottom'] : undefined
+    const times = !views && check.times ? [...new Set(check.times)].sort((a, b) => a - b).slice(0, 8) : undefined
+    const ratio = plan.video?.height && plan.video.width ? plan.video.width / plan.video.height : 16 / 9
+    const width = views ? 1280 : Math.max(2, Math.round(640 * Math.min(1, ratio)))
+    const height = views ? 720 : Math.max(2, Math.round(640 / Math.max(1, ratio)))
     const { frames, errors } = await observeWork({ host: this.host.documents, snapshot, signal,
-      samplePageFrames: this.host.samplePageFrames, width, height, times, views, duration: check.duration })
+      samplePageFrames: this.host.samplePageFrames, width, height, times, views, duration, fps: plan.video?.fps,
+      selectTimes: !views && !times ? sampleDraftTimes : undefined })
     if (!frames.length) throw new Error(errors.join('\n') || '未取得观察帧')
     const sheets = await stitchContactSheets(frames.map((frame, i) => ({
       label: frame.label ?? views?.[i] ?? `t=${Number(frame.seconds.toFixed(3))}s`,
       bytes: Buffer.from(imageContent(frame.url).data, 'base64'),
-    })))
+    })), height > width ? { tileWidth: 270, tileHeight: 480 } : undefined)
     return sheets.map(({ mimeType, bytes }): ImageContent => ({ type: 'image', mimeType, data: Buffer.from(bytes).toString('base64') }))
   }
 
   private async observe(p: z.infer<typeof observe>, signal: AbortSignal) {
+    if (p.from && this.relative(p.from) !== this.relative(this.target!)) throw new Error('只能核查指定作品')
+    if (this.observationStarted) return result('已用完本轮的一次观察，请根据已取得的画面直接报告。')
+    this.observationStarted = true
     const snapshot = await this.current(p.from, signal)
     const { observeWork } = await import('../hostObserveService.js')
     const { frames, ...info } = await observeWork({ ...p, range: p.range as [number, number] | undefined,
       host: this.host.documents, snapshot, signal, samplePageFrames: this.host.samplePageFrames })
-    if (frames.length && (!p.from || this.relative(p.from) === this.relative(this.target!))) this.observed = true
+    this.observed = !!frames.length
     return result({ ...info, frames: frames.map(({ url, ...facts }) => facts) }, frames.map(f => imageContent(f.url)))
   }
 

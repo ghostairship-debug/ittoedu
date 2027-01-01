@@ -153,6 +153,25 @@ it('runs OAuth text, tools, user images and image generation/edit through the re
     guolingUsage: { inputTokens: 101, cachedInputTokens: 80, outputTokens: 41, reasoningTokens: 8, totalTokens: 142 } })
 })
 
+it('shares timed video and audio with the author but omits old clips on the next edit', async () => {
+  const f = await fixture()
+  const wire = responses(oauth, [call('produce', { ...create, mode: 'html' })], [write()], '完成')
+  f.options.model = wire.model
+  const audio = 'data:audio/wav;base64,AAAA'
+  const run = await f.graph().run(start({ userParts: [{ type: 'text', text: '参考视频中 0.5 秒' },
+    { type: 'video_frame', image_url: { url: dataUrl } }, { type: 'input_audio', audio_url: audio }] }))
+  expect(run.status).toBe('completed')
+  for (const payload of wire.payloads.slice(0, 2)) {
+    const parts = payload.input.flatMap(item => item.content ?? [])
+    expect(parts).toContainEqual({ type: 'input_image', image_url: dataUrl })
+    expect(parts).toContainEqual({ type: 'input_audio', audio_url: audio })
+  }
+  const history = JSON.stringify((await f.authors.load('c', 'work')).messages)
+  expect(history).toContain('参考视频中 0.5 秒')
+  expect(history).not.toContain(dataUrl)
+  expect(history).not.toContain(audio)
+})
+
 it.each([api, oauth])('keeps the exact request prefix after restart and a one-line human edit on $connection.protocol', async selection => {
   const large = '<body>\n' + 'unchanged paragraph\n'.repeat(4300) + '人工改前\n作者改前\n</body>'
   const old = await fixture()
@@ -353,7 +372,62 @@ it('gives a cold author a small live draft as the patch basis without repeating 
   }
 })
 
-it('isolates controlled Codex visual review and carries PNG bytes through repeated observations', async () => {
+it.each([true, false])('reviews the committed draft once and hands all issues to one repair (save=%s)', async save => {
+  const issues = '1 秒标题被遮，3 秒落款错位。'
+  const model = script([call('produce', { ...create, mode: 'animation', save, visualReview: { times: [3, 1, 3] } })],
+    [call('write', { to, text: source, done: true })], [call('request_changes', { issues })],
+    [call('patch', { to, changes: [{ old: '原文', text: '修正' }], done: true })])
+  const f = await fixture(model)
+  const sample = f.host.samplePageFrames = vi.fn<NonNullable<ThinHost['samplePageFrames']>>(async (_, times) => ({
+    warnings: [], frames: times.map(seconds => ({ seconds, width: 4, height: 3, url: dataUrl, pixelHash: 'fixture' })),
+  }))
+  const run = await f.graph().run(start({ instruction: '做动画，完成后检查画面并修正。' }))
+  expect(run).toMatchObject({ status: 'completed', repairRounds: 0, reply: expect.stringContaining(issues) })
+  expect(f.nodes).toEqual(['main_session', 'author', 'visual_review', 'author', 'host_deliver'])
+  expect(model.requests).toHaveLength(4)
+  expect(model.requests[2]!.tools?.map(t => t.name)).toEqual(['request_changes'])
+  expect(JSON.stringify(model.requests[2]!.messages)).toContain('data:image/jpeg')
+  expect(JSON.stringify(model.requests[3]!.messages)).not.toContain('data:image/jpeg')
+  expect(model.requests[3]!.messages.at(-1)?.content).toContain(issues)
+  expect(sample).toHaveBeenCalledTimes(1)
+  expect(sample).toHaveBeenCalledWith(expect.objectContaining({ model: expect.objectContaining({ source }) }),
+    [1, 3], expect.anything(), undefined, expect.objectContaining({ width: 640, height: 360 }))
+  if (save) expect(await fs.readFile(f.file(), 'utf8')).toBe(source.replace('原文', '修正'))
+  else {
+    await expect(fs.stat(f.file())).rejects.toMatchObject({ code: 'ENOENT' })
+    const doc = await f.host.documents.internalAPI.read(sample.mock.calls[0]![0].documentId)
+    expect(doc.model.source).toBe(source.replace('原文', '修正'))
+  }
+})
+
+it.each([true, false])('finishes a reported draft without unnecessary repairs (reportOnly=%s)', async reportOnly => {
+  const report = reportOnly ? '文字超出画布' : '未见遮挡'
+  const model = script([call('produce', { ...create, mode: 'html', visualReview: { reportOnly } })],
+    [call('write', { to, text: source, done: true })], report)
+  const f = await fixture(model)
+  f.host.samplePageFrames = async () => ({ warnings: [],
+    frames: [{ seconds: 0, width: 4, height: 3, url: dataUrl, pixelHash: 'fixture' }] })
+  const run = await f.graph().run(start({ instruction: '完成后检查画面' }))
+  expect(run).toMatchObject({ status: 'completed', reply: report })
+  expect(f.nodes).toEqual(['main_session', 'author', 'visual_review', 'host_deliver'])
+  if (reportOnly) expect(model.requests[2]!.tools ?? []).toHaveLength(0)
+  expect(await fs.readFile(f.file(), 'utf8')).toBe(source)
+})
+
+it('keeps a draft after a failed review without repeating the render', async () => {
+  const model = script([call('produce', { ...create, mode: 'html', visualReview: { views: ['top', 'top', '#quiz'] } })],
+    [call('write', { to, text: source, done: true })])
+  const f = await fixture(model)
+  const sample = f.host.samplePageFrames = vi.fn(async () => { throw new Error('renderer unavailable') })
+  const run = await f.graph().run(start({ instruction: '完成后检查画面' }))
+  expect(run).toMatchObject({ status: 'partial', reply: expect.stringContaining('renderer unavailable') })
+  expect(sample).toHaveBeenCalledTimes(1)
+  expect(sample).toHaveBeenCalledWith(expect.anything(), [0], expect.anything(), undefined,
+    expect.objectContaining({ views: ['top', '#quiz'], width: 1280, height: 720 }))
+  expect(await fs.readFile(f.file(), 'utf8')).toBe(source)
+})
+
+it('isolates controlled Codex visual review and limits it to a single observation batch', async () => {
   const f = await fixture()
   await fs.writeFile(f.file(), source)
   const video = await import('../../src/main/workbench/video/exportVideo')
@@ -386,7 +460,7 @@ it('isolates controlled Codex visual review and carries PNG bytes through repeat
     }
     expect(req.toolProjection.codexDynamicTools).toEqual(apiTools.projection.apiTools)
     await expect(invoke('write', { to, text: source })).rejects.toThrow('未准入')
-    for (const input of [{ region: { x: 637, y: 0, width: 4, height: 3 } }, { width: 1281 }, { height: 721 },
+    for (const input of [{ width: 1281 }, { height: 721 },
       { width: 159 }, { height: 89 }, { times: Array(9).fill(0) }, { count: 9 }])
       expect((await invoke('observe', input)).isError).toBe(true)
     expect(sample).not.toHaveBeenCalled()
@@ -399,14 +473,9 @@ it('isolates controlled Codex visual review and carries PNG bytes through repeat
     expect(JSON.parse(frame.text.split('\n用户补充：')[0]!)).not.toHaveProperty('observeRemaining')
     expect(sample.mock.calls[0][5]).toMatchObject({ includeAudio: true, width: 640, height: 360, region: undefined })
     const last = await invoke('observe', { range: [62, 63], count: 1 })
-    expect(last.images).toEqual([{ imageUrl: dataUrl }])
-    expect(sample.mock.calls[1][2]).toEqual([62])
-    const region = { x: 0, y: 0, width: 4, height: 3 }
-    expect((await invoke('observe', { region, width: 1280, height: 720, range: [0, 7], count: 8 })).images).toEqual([{ imageUrl: dataUrl }])
-    expect(sample.mock.calls[2][5]).toMatchObject({ width: 1280, height: 720, region })
-    expect(sample.mock.calls[2][2]).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
-    expect((await invoke('observe', { times: [0, 1, 2, 3, 4, 5, 6, 7] })).isError).toBeFalsy()
-    expect(sample).toHaveBeenCalledTimes(4)
+    expect(last.images).toEqual([])
+    expect(last.text).toContain('一次观察')
+    expect(sample).toHaveBeenCalledTimes(1)
     await expect(invoke('run', {})).rejects.toThrow('未准入')
     reviewed = true
     return { text: '画面正常', outcome: 'completed' }

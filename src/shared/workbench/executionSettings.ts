@@ -1,5 +1,5 @@
 import type { ModelConnectionSnapshot, ModelJsonObject, ModelSelection } from './modelProvider'
-import { effectiveModelProtocol } from './modelRouting'
+import { effectiveModelProtocol, isOpenAIPlanConnection, OPENAI_PLAN_BASE_URL } from './modelRouting'
 import type { BodyStreamingRecord } from './bodyStreaming'
 import type { ModelCapabilityRecord } from './modelCapabilities'
 import type { LocalSpeechSelection, SpeechGenerationSelection } from './speechSettings'
@@ -66,8 +66,36 @@ export interface ExecutionSettingsView {
 export function settingsAcceptAudio(settings: ExecutionSettingsView, explicitImages: boolean): boolean {
   return settings.audioInput?.[explicitImages ? 'withImages' : 'conversation'] === true
 }
+function astraMedia(selection: ModelSelection) {
+  return /^(?:openai\/)?gpt-6\.3-astra(?:-\d{4}-\d{2}-\d{2})?$/i.test(selection.capabilityModel ?? selection.model)
+}
+function openAIService(selection: ModelSelection) {
+  return effectiveModelProtocol(selection) === 'openai-responses'
+    && selection.connection.baseURL.replace(/\/+$/, '') === OPENAI_PLAN_BASE_URL
+    && !isOpenAIPlanConnection(selection.connection)
+}
 export function supportsWavInput(selection: ModelSelection): boolean {
-  return selection.audioInput === true && effectiveModelProtocol(selection) === 'openai-chat'
+  const protocol = effectiveModelProtocol(selection)
+  return selection.audioInput === true && (protocol === 'openai-chat'
+    || astraMedia(selection) && (protocol === 'chatgpt-responses' || openAIService(selection)))
+}
+export function wavInputPart(selection: ModelSelection, dataUrl: string): ModelJsonObject {
+  return effectiveModelProtocol(selection) === 'openai-chat'
+    ? { type: 'input_audio', input_audio: { format: 'wav', data: dataUrl.slice(dataUrl.indexOf(',') + 1) } }
+    : { type: 'input_audio', audio_url: dataUrl }
+}
+/** Codex OAuth accepts Astra audio but rejects the native video_read tool. */
+export function videoInputRoute(selection: ModelSelection): 'client' | 'video_url' | 'sample' {
+  if (openAIService(selection) && astraMedia(selection) && selection.connection.capabilities.tools !== 'unsupported') return 'client'
+  if (!selection.videoInput) return 'sample'
+  const protocol = effectiveModelProtocol(selection)
+  const base = selection.connection.baseURL
+  if ((protocol === 'openai-chat' || protocol === 'openai-responses')
+    && /^https:\/\/openrouter\.ai\/api\/v1\/?$/i.test(base)) return 'video_url'
+  if (protocol === 'openai-responses'
+    && /^https:\/\/(?:[\w-]+\.[\w-]+\.maas\.aliyuncs\.com|dashscope(?:-intl)?\.aliyuncs\.com)\/compatible-mode\/v1\/?$/i.test(base))
+    return 'video_url'
+  return 'sample'
 }
 export interface SaveExecutionProfile {
   expectedRevision?: number
