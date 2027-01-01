@@ -24,12 +24,15 @@ export interface AuthorSession {
  * description and the author's conclusions, never a stale client video ID. */
 function authorHistory(messages: AgentMessage[]): AgentMessage[] {
   return messages.flatMap<AgentMessage>(message => {
+    if (message.role === 'user' && 'draftFrames' in message && Array.isArray(message.content))
+      return [{ role: 'user', timestamp: message.timestamp, content: message.content.filter(c => c.type === 'text') }]
     if (message.role === 'user' && 'guolingMedia' in message) {
       const { guolingMedia, ...history } = message
       return [{ ...history, content: [...(typeof history.content === 'string' ? [{ type: 'text' as const, text: history.content }] : history.content),
         { type: 'text', text: '以上为历史引用。本次未重新附上历史音视频或采样画面。' }] }]
     }
     if (message.role === 'toolResult') {
+      if (message.toolName === 'observe') return [{ ...message, content: message.content.filter(c => c.type === 'text') }]
       if (message.toolName === 'video_read') return []
       if (message.toolName === 'read_reference_media' || message.toolName === 'read_video_frames') return [{ ...message, details: {} }]
     }

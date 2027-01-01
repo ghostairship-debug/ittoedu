@@ -37,7 +37,7 @@ export interface DeliveryPlan {
 }
 export type Produce = DeliveryPlan & {
   action: 'create' | 'edit'
-  visualReview?: import('zod').infer<typeof import('./nodeSchemas').nodeSchemas.main_session.produce>['visualReview']
+  reviewRequest?: string
   mode?: 'html' | 'project' | 'animation' | 'office' | 'glx'
   instruction?: string
   needReply?: boolean
@@ -142,6 +142,8 @@ export interface ThinRun {
   activeFile?: string
   instruction: string
   mainContext?: string
+  /** User message before references, workbench facts and history are attached. */
+  userInstruction?: string
   /** Original ordered parts, including region labels, image data and provider-native audio. */
   userParts?: import('../../../../shared/workbench/modelProvider').ModelJsonObject[]
   context?: string

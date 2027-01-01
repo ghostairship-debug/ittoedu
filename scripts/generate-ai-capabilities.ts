@@ -122,7 +122,7 @@ export async function generateAiCapabilityArtifacts(
     Object.fromEntries(Object.entries(schemas).map(([name, schema]) => [name, z.toJSONSchema(schema, { target: 'draft-7' })]))]))
   const summary = '主会话用 produce 委托作者，deliver 直接交付。交接结束当前批次。宿主保存和独立导出，按需零工具终答。'
   resources.set(desktopNodes, readableResourceJson({ summary, nodes,
-    context: '内置会话可提问。选区工具按当前文档授权提供。受控 Codex 复用作者工具。' }))
+    context: '内置会话可提问。选区工具按当前文档授权提供。受控 Codex 复用作者工具。author_check 是本轮用户核查原话对应的写稿参数。作者提交多轮核查需求后才增加 author_repeat 工具。' }))
   entries.push({ id: 'desktop-nodes', kind: 'reference', path: desktopNodes, label: '桌面执行节点',
     scopes: allScopes, carriers: ['workspace', 'html', 'markdown'], summary,
     keywords: Object.values(nodeSchemas).flatMap(schema => Object.keys(schema)).join(' ') })

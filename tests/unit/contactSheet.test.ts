@@ -63,8 +63,8 @@ it('selects a bounded spread of frames when the renderer knows the film length',
   }))
   const author = new HostNodeTools(host, 'run', 'author', to)
   await author.tools.find(t => t.name === 'write')!.execute('one', { to, text: '<body>Film</body>', done: true })
-  const review = new HostNodeTools(host, 'run', 'visual_review', to, undefined, { draftReview: {} })
-  const sheets = await review.contactSheets({ action: 'create', to, mode: 'animation', visualReview: {} },
+  const review = new HostNodeTools(host, 'run', 'author', to, undefined, { reviewing: {} })
+  const sheets = await review.contactSheets({ action: 'create', to, mode: 'animation' }, {},
     [...author.commits.values()][0], new AbortController().signal)
   expect(sample).toHaveBeenCalledTimes(1)
   const select = sample.mock.calls[0]![4]!.selectTimes!

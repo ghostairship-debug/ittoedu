@@ -271,6 +271,7 @@ export class DesktopInput {
     const { input, runId } = record
     const { conversationId, selection, inputContext, directOutput, brainExecutor } = input
     const base = { conversationId, runId, instruction: input.instruction, signal: this.signal,
+      userInstruction: record.delegatedBy ? '' : input.instruction,
       controlled: brainExecutor?.kind === 'codex-cli' ? brainExecutor : undefined }
     if (typeof directOutput === 'object') return { ...base, direct: directOutput }
     this.singlePass = singlePass !== undefined || !!input.studioProposal

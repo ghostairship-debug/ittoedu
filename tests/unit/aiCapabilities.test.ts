@@ -36,7 +36,9 @@ it('publishes all 12 ordinary tools, active extensions and the four GLX document
   const discovery = read('discovery.json') as { tools: { id: string; catalog: string; path: string }[]; protocols: { id: string }[] }
   const desktop = read('protocols/desktop-nodes.json') as { nodes: Record<string, object> }
   expect(Object.keys(desktop.nodes.author).sort()).toEqual(['image', 'patch', 'read', 'sound', 'speak', 'write'])
-  expect(Object.keys(desktop.nodes.visual_review).sort()).toEqual(['observe', 'read', 'request_changes'])
+  expect(Object.keys(desktop.nodes.author_check).sort()).toEqual(['patch', 'write'])
+  expect(Object.keys(desktop.nodes.author_repeat)).toEqual(['observe'])
+  expect(Object.keys(desktop.nodes.visual_review).sort()).toEqual(['observe', 'read'])
   expect(desktop.nodes.main_session).toHaveProperty('review_visual')
   expect(desktop.nodes.main_session).not.toHaveProperty('write')
   expect(desktop.nodes.final_reply).toEqual({})

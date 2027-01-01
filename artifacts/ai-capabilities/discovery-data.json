@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "1bc7207c26d498e4cbc62e96698e1345a57c8b4ef444182e351ac67324d98600",
+  "semanticVersion": "038b516d11dfa5b4cb7ba7a9de8aa2b1b994855f9daf216208eb5e01d632a040",
   "entries": [
     {
       "id": "ask_user",
@@ -180,7 +180,7 @@
         "markdown"
       ],
       "summary": "主会话用 produce 委托作者，deliver 直接交付。交接结束当前批次。宿主保存和独立导出，按需零工具终答。",
-      "keywords": "read produce deliver review_visual read write patch speak sound image read observe request_changes"
+      "keywords": "read produce deliver review_visual read write patch speak sound image write patch observe read observe"
     },
     {
       "id": "document.export",

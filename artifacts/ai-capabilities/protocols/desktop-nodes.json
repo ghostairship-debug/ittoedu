@@ -1,5 +1,5 @@
 {
-  "context": "内置会话可提问。选区工具按当前文档授权提供。受控 Codex 复用作者工具。",
+  "context": "内置会话可提问。选区工具按当前文档授权提供。受控 Codex 复用作者工具。author_check 是本轮用户核查原话对应的写稿参数。作者提交多轮核查需求后才增加 author_repeat 工具。",
   "nodes": {
     "author": {
       "image": {
@@ -265,6 +265,254 @@
         "type": "object"
       }
     },
+    "author_check": {
+      "patch": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "properties": {
+          "changes": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "old": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "old",
+                "text"
+              ],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "check": {
+            "additionalProperties": false,
+            "description": "仅按用户本人本轮明确的画面核查要求随稿提交一次。动画选关键秒数 times，网页选视口或选择器 views，{} 自动取样。",
+            "properties": {
+              "duration": {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              "reportOnly": {
+                "description": "只报告，不返修。",
+                "type": "boolean"
+              },
+              "rounds": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "const": "auto",
+                    "type": "string"
+                  }
+                ],
+                "description": "默认一次。仅用户明确要求反复核查才设置，指定轮数填上限，授权自主多轮填 auto。按需提前结束。"
+              },
+              "times": {
+                "items": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "views": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "done": {
+            "description": "常规单文件一次写完设为 true。分步制作时仅在最后一次 write 或 patch 设为 true。",
+            "type": "boolean"
+          },
+          "to": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "to",
+          "changes"
+        ],
+        "type": "object"
+      },
+      "write": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "properties": {
+          "check": {
+            "additionalProperties": false,
+            "description": "仅按用户本人本轮明确的画面核查要求随稿提交一次。动画选关键秒数 times，网页选视口或选择器 views，{} 自动取样。",
+            "properties": {
+              "duration": {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              "reportOnly": {
+                "description": "只报告，不返修。",
+                "type": "boolean"
+              },
+              "rounds": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "const": "auto",
+                    "type": "string"
+                  }
+                ],
+                "description": "默认一次。仅用户明确要求反复核查才设置，指定轮数填上限，授权自主多轮填 auto。按需提前结束。"
+              },
+              "times": {
+                "items": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "views": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "done": {
+            "description": "常规单文件一次写完设为 true。分步制作时仅在最后一次 write 或 patch 设为 true。",
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          },
+          "to": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "to",
+          "text"
+        ],
+        "type": "object"
+      }
+    },
+    "author_repeat": {
+      "observe": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "description": "仅用户指定取样数量时填写，默认按时长安排。",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "duration": {
+            "type": "number"
+          },
+          "fps": {
+            "type": "number"
+          },
+          "from": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "height": {
+            "maximum": 720,
+            "minimum": 90,
+            "type": "integer"
+          },
+          "includeAudio": {
+            "type": "boolean"
+          },
+          "range": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "region": {
+            "additionalProperties": false,
+            "properties": {
+              "height": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "width": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "x": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "y": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ],
+            "type": "object"
+          },
+          "times": {
+            "items": {
+              "minimum": 0,
+              "type": "number"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "views": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "width": {
+            "maximum": 1280,
+            "minimum": 160,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      }
+    },
     "final_reply": {},
     "main_session": {
       "deliver": {
@@ -391,6 +639,11 @@
             "minLength": 1,
             "type": "string"
           },
+          "reviewRequest": {
+            "description": "仅当用户明确要求核查所创作的画面，逐字摘录本轮该项完整原话。不要转述或引用附件。",
+            "minLength": 1,
+            "type": "string"
+          },
           "save": {
             "description": "默认 true 保存本次修改的原稿。用户明确要求先别保存或仅改草稿时设为 false。",
             "type": "boolean"
@@ -449,55 +702,6 @@
                 "minimum": 2,
                 "multipleOf": 2,
                 "type": "integer"
-              }
-            },
-            "type": "object"
-          },
-          "visualReview": {
-            "additionalProperties": false,
-            "description": "仅用户明确要求视觉核查 HTML 或代码动画时传入。成稿后批量核查，有明确问题才集中返修。按需指定关键秒数 times 或网页视口/选择器 views。",
-            "properties": {
-              "duration": {
-                "exclusiveMinimum": 0,
-                "type": "number"
-              },
-              "question": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "reportOnly": {
-                "description": "只报告，不返修。用户未授权返修时设为 true。",
-                "type": "boolean"
-              },
-              "rounds": {
-                "anyOf": [
-                  {
-                    "exclusiveMinimum": 0,
-                    "maximum": 9007199254740991,
-                    "type": "integer"
-                  },
-                  {
-                    "const": "auto",
-                    "type": "string"
-                  }
-                ],
-                "description": "默认一次。仅用户明确要求反复核查才设置，指定轮数填上限，授权自主多轮填 auto。按需提前结束。"
-              },
-              "times": {
-                "items": {
-                  "minimum": 0,
-                  "type": "number"
-                },
-                "minItems": 1,
-                "type": "array"
-              },
-              "views": {
-                "items": {
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "minItems": 1,
-                "type": "array"
               }
             },
             "type": "object"
@@ -779,43 +983,6 @@
             "type": "array"
           }
         },
-        "type": "object"
-      },
-      "request_changes": {
-        "$schema": "http://json-schema.org/draft-07/schema#",
-        "additionalProperties": false,
-        "properties": {
-          "issues": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "recheck": {
-            "additionalProperties": false,
-            "description": "仅用户授权多轮且本轮修改后确需复查时传。可指定新时刻或视图，{} 复查相同位置。",
-            "properties": {
-              "times": {
-                "items": {
-                  "minimum": 0,
-                  "type": "number"
-                },
-                "minItems": 1,
-                "type": "array"
-              },
-              "views": {
-                "items": {
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "minItems": 1,
-                "type": "array"
-              }
-            },
-            "type": "object"
-          }
-        },
-        "required": [
-          "issues"
-        ],
         "type": "object"
       }
     }
