@@ -60,6 +60,12 @@ it('仅有序号且行已互换时，即使两处改字不重叠或按钮同名�
     edit: { oldText: '<article><i>甲题</i><b>Click</b></article><article><i>乙题</i><b>Click</b></article>',
       newText: '<article><i>乙题</i><b>Click</b></article><article><i>甲题</i><b>Click</b></article>' } })
   expect(() => applySourceEdits(sameBtnSource, swapPlan)).toThrow('局部手改冲突')
+  const nested = '<main><article><i>甲题</i><button>Click</button><button>Help</button></article><article><i>乙题</i><button>Click</button><button>Help</button></article></main>'
+  const nestedSource = writeHtmlTextOverrides(nested, [{ selector: 'main > article:nth-child(1) > button:nth-child(2)', index: 0, before: 'Click', after: '手改' }])
+  const nestedSwap = await planSourceEdit({ base: nested, source: nestedSource, filename: 'a.html', version: '1', operationId: randomUUID(),
+    edit: { oldText: '<article><i>甲题</i><button>Click</button><button>Help</button></article><article><i>乙题</i><button>Click</button><button>Help</button></article>',
+      newText: '<article><i>乙题</i><button>Click</button><button>Help</button></article><article><i>甲题</i><button>Click</button><button>Help</button></article>' } })
+  expect(() => applySourceEdits(nestedSource, nestedSwap)).toThrow('局部手改冲突')
 })
 
 it.each([

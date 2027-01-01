@@ -527,27 +527,27 @@ export class HostNodeTools {
     const { media } = this.host
     if (!media || !/\.wav$/i.test(to)) throw new Error('需要已配置的声音通道及 WAV 目标')
     const file = await this.newAsset(input.kind === 'speech' ? 'speak' : 'sound', to, signal)
-    let started
-    try { started = await media.start(this.runId, input, { signal }) }
-    catch (error) {
+    try {
+      const started = await media.start(this.runId, input, { signal })
+      if (started.status === 'unknown') throw new MediaSubmissionError('unknown', started.reason)
+      if (started.status !== 'started') throw new Error(started.status + ' ' + started.reason)
+      const { job } = started, resource = job.resources?.[0]
+      if (job.status !== 'ready' || !resource) throw new MediaSubmissionError('unknown', job.jobId + ' ' + job.status + '，请查询原请求')
+      const { bytes } = await media.readResource(this.runId, resource.resourceId)
+      const written = await this.publish(file, 'media', resource.resourceId, bytes, signal, {
+        relativePath: this.relative(file), soundKind: input.kind === 'video' ? undefined : input.kind, role: input.role,
+        model: job.configuredModel, speed: job.speed, voice: job.voice, cue: job.cue, durationSeconds: resource.durationSeconds,
+      })
+      const durationSeconds = written.durationSeconds ?? resource.durationSeconds
+      if (durationSeconds === undefined) throw new Error('录音已写入但未取得时长 ' + written.path)
+      const name = this.relative(written.path)
+      if (input.kind !== 'video') this.recordings.push({ kind: input.kind,
+        result: { kind: 'read', data: { status: written.status, relativePath: name, durationSeconds } } })
+      return { path: name, durationSeconds, role: input.role, voice: job.voice, model: job.configuredModel }
+    } catch (error) {
       if (signal.aborted && !(error instanceof MediaSubmissionError)) throw new MediaSubmissionError('unknown', errorMessage(error))
       throw error
     }
-    if (started.status === 'unknown') throw new MediaSubmissionError('unknown', started.reason)
-    if (started.status !== 'started') throw new Error(started.status + ' ' + started.reason)
-    const { job } = started, resource = job.resources?.[0]
-    if (job.status !== 'ready' || !resource) throw new MediaSubmissionError('unknown', job.jobId + ' ' + job.status + '，请查询原请求')
-    const { bytes } = await media.readResource(this.runId, resource.resourceId)
-    const written = await this.publish(file, 'media', resource.resourceId, bytes, signal, {
-      relativePath: this.relative(file), soundKind: input.kind === 'video' ? undefined : input.kind, role: input.role,
-      model: job.configuredModel, speed: job.speed, voice: job.voice, cue: job.cue, durationSeconds: resource.durationSeconds,
-    })
-    const durationSeconds = written.durationSeconds ?? resource.durationSeconds
-    if (durationSeconds === undefined) throw new Error('录音已写入但未取得时长 ' + written.path)
-    const name = this.relative(written.path)
-    if (input.kind !== 'video') this.recordings.push({ kind: input.kind,
-      result: { kind: 'read', data: { status: written.status, relativePath: name, durationSeconds } } })
-    return { path: name, durationSeconds, role: input.role, voice: job.voice, model: job.configuredModel }
   }
 
   private async image(p: z.infer<typeof image>, signal: AbortSignal) {
@@ -568,25 +568,24 @@ export class HostNodeTools {
     }
     signal.throwIfAborted()
     const jobId = randomUUID()
-    let response
     try {
-      response = await channel.provider.generate({ runId: this.runId, jobId,
+      const response = await channel.provider.generate({ runId: this.runId, jobId,
         documentId: this.commits.values().next().value?.documentId ?? this.runId,
         selection: channel.selection, operation: references.length ? 'edit' : 'generate', prompt: p.prompt,
         referenceIds: references.map(r => r.referenceId),
         output: { format, size: p.size, quality: p.quality, background: p.background } }, references, { signal })
+      if (response.status === 'failed') {
+        const reason = jobId + ' ' + response.failure.message
+        if (response.failure.outcome === 'unknown') throw new MediaSubmissionError('unknown', reason)
+        throw new Error(reason)
+      }
+      const { bytes, mimeType } = response.images[0]
+      const written = await this.publish(file, 'image', jobId, bytes, signal)
+      this.generatedImages.add(written.path)
+      return result({ path: this.relative(written.path), jobId }, [{ type: 'image', mimeType, data: Buffer.from(bytes).toString('base64') }])
     } catch (error) {
       if (signal.aborted && !(error instanceof MediaSubmissionError)) throw new MediaSubmissionError('unknown', errorMessage(error))
       throw error
     }
-    if (response.status === 'failed') {
-      const reason = jobId + ' ' + response.failure.message
-      if (response.failure.outcome === 'unknown') throw new MediaSubmissionError('unknown', reason)
-      throw new Error(reason)
-    }
-    const { bytes, mimeType } = response.images[0]
-    const written = await this.publish(file, 'image', jobId, bytes, signal)
-    this.generatedImages.add(written.path)
-    return result({ path: this.relative(written.path), jobId }, [{ type: 'image', mimeType, data: Buffer.from(bytes).toString('base64') }])
   }
 }

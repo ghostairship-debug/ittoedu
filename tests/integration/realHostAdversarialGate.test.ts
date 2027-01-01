@@ -1096,37 +1096,51 @@ describe('execution audit with live documents and deterministic provider events'
     expect(await readFile(f.file(page), 'utf8')).toContain('animated')
   })
 
-  it('blocks duplicate speech submission on continuation after an interrupted in-flight speak', async () => {
-    let release!: () => void
-    let startedSpeak!: () => void
-    const entered = new Promise<void>(resolve => { startedSpeak = resolve })
-    const submit = vi.fn(async (_runId: string, _input: unknown, opts?: { signal?: AbortSignal }) => {
-      startedSpeak()
-      await new Promise<void>(resolve => {
-        release = resolve
-        opts?.signal?.addEventListener('abort', () => resolve(), { once: true })
+  it('blocks duplicate speech submission on continuation after an interrupted in-flight speak or post-submit publish stop', async () => {
+    for (const stopAfterSubmit of [false, true]) {
+      let release!: () => void
+      let gate!: () => void
+      const entered = new Promise<void>(resolve => { gate = resolve })
+      const submit = vi.fn(async (_runId: string, _input: unknown, opts?: { signal?: AbortSignal }) => {
+        if (stopAfterSubmit) {
+          return { status: 'started' as const, kind: 'speech' as const,
+            job: { jobId: 'j1', status: 'ready' as const, configuredModel: 'm',
+              resources: [{ resourceId: 'r1', source: 'local' as const, mimeType: 'audio/wav',
+                filename: 'line1.wav', byteLength: 3, durationSeconds: 1 }] } }
+        }
+        gate()
+        await new Promise<void>(resolve => {
+          release = resolve
+          opts?.signal?.addEventListener('abort', () => resolve(), { once: true })
+        })
+        return { status: 'unknown' as const, kind: 'speech' as const, reason: '中断' }
       })
-      return { status: 'unknown' as const, kind: 'speech' as const, reason: '中断' }
-    })
-    const author = () => [call('produce', { action: 'create', mode: 'animation', to: page })]
-    const speak = call('speak', { lines: [{ to: 'line1.wav', role: '演员', language: 'zh', text: '早安' }] })
-    const f = await fixture(author(), [speak], author(), [speak])
-    f.host.media = { start: submit, readResource: vi.fn() }
-    const started = await f.engine.start({ conversationId: f.turn.conversationId, taskId: randomUUID(),
-      instruction: f.turn.instruction, selection, documents: [], workspaceRoot: f.host.workspaceRoot, permission: 'full' })
-    await entered
-    await f.engine.stop(started.runId)
-    release()
-    const first = await f.engine.wait(started.runId)
-    expect(first.status).toBe('stopped')
-    const firstSpeak = first.tools.find(t => t.call.name === 'speak')
-    expect(firstSpeak?.observationFailure?.outcome === 'unknown'
-      || firstSpeak?.result?.kind === 'error' && firstSpeak.result.code === 'tool-outcome-unknown').toBe(true)
-    expect(submit).toHaveBeenCalledTimes(1)
-    const second = await f.engine.wait((await f.engine.resume(first.runId, first.input)).runId)
-    expect(second.status).toBe('partial')
-    expect(second.tools.find(t => t.call.name === 'speak')?.result).toMatchObject({ code: 'tool-outcome-unknown', message: expect.stringContaining('仍待核对') })
-    expect(submit).toHaveBeenCalledTimes(1)
+      const readResource = vi.fn(async () => {
+        gate()
+        await new Promise<void>(resolve => { release = resolve })
+        return { bytes: new Uint8Array([1, 2, 3]), mimeType: 'audio/wav', filename: 'line1.wav' }
+      })
+      const author = () => [call('produce', { action: 'create', mode: 'animation', to: page })]
+      const speak = call('speak', { lines: [{ to: 'line1.wav', role: '演员', language: 'zh', text: '早安' }] })
+      const f = await fixture(author(), [speak], author(), [speak])
+      f.host.media = { start: submit, readResource }
+      const started = await f.engine.start({ conversationId: f.turn.conversationId, taskId: randomUUID(),
+        instruction: f.turn.instruction, selection, documents: [], workspaceRoot: f.host.workspaceRoot, permission: 'full' })
+      await entered
+      const stopping = f.engine.stop(started.runId)
+      release()
+      await stopping
+      const first = await f.engine.wait(started.runId)
+      expect(first.status).toBe('stopped')
+      const firstSpeak = first.tools.find(t => t.call.name === 'speak')
+      expect(firstSpeak?.observationFailure?.outcome === 'unknown'
+        || firstSpeak?.result?.kind === 'error' && firstSpeak.result.code === 'tool-outcome-unknown').toBe(true)
+      expect(submit).toHaveBeenCalledTimes(1)
+      const second = await f.engine.wait((await f.engine.resume(first.runId, first.input)).runId)
+      expect(second.status).toBe('partial')
+      expect(second.tools.find(t => t.call.name === 'speak')?.result).toMatchObject({ code: 'tool-outcome-unknown', message: expect.stringContaining('仍待核对') })
+      expect(submit).toHaveBeenCalledTimes(1)
+    }
   })
 
   it('keeps the two-request creation path and lets queued steering override done', async () => {

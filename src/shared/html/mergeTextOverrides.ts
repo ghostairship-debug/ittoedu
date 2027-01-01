@@ -43,7 +43,7 @@ function instanceOwner({ document, lists }: ReturnType<typeof listDocument>, row
     const child = el.children.filter(adapter.isTextNode)[row.index]
     if (!guard || !('up' in guard)) {
       if (peers.length !== 1 || !child) return null
-      const nth = parts.findLastIndex(part => position.test(part))
+      const nth = parts.findIndex(part => position.test(part))
       let scope: Dom['element'] = el
       for (let i = parts.length - 1; nth >= 0 && i > nth; i--) {
         if (!scope.parent || !adapter.isElementNode(scope.parent)) return null

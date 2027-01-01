@@ -994,17 +994,21 @@ it('preserves a real save when followed by a case-variant unchanged patch on Win
 })
 
 it('rejects a stale partial-read quote after human reorders objects onto another item', async () => {
-  for (const [before, after] of [
-    ['a: 红花\nb: 绿叶', 'b: 红花\na: 荷花'],
-    ['{a:"红花",b:"绿叶"}', '{b:"红花",a:"荷花"}'],
-  ]) {
+  for (const [before, after, sliceOnly] of [
+    ['a: 红花\nb: 绿叶', 'b: 红花\na: 荷花', false],
+    ['a:\n  红花\nb:\n  绿叶', 'b:\n  红花\na:\n  荷花', false],
+    ['{a:"红花",b:"绿叶"}', '{b:"红花",a:"荷花"}', false],
+    ['{a:"红花",b:"绿叶"}', '{b:"红花",a:"荷花"}', true],
+  ] as const) {
     const f = await fixture()
     const file = path.join(f.host.workspaceRoot, 'items.txt')
     await fs.writeFile(file, before)
     const doc = await f.host.documents.open(file)
     const tools = new HostNodeTools(f.host, 'run-order', 'author', 'items.txt', { messages: [], files: {} })
     const exec = (name: string, args: object) => tools.tools.find(t => t.name === name)!.execute(randomUUID(), args, new AbortController().signal)
-    await exec('read', { from: 'items.txt', start: 0, end: before.indexOf('绿叶') })
+    const start = sliceOnly ? before.indexOf('红花') : 0
+    const end = sliceOnly ? start + '红花'.length : before.indexOf('绿叶')
+    await exec('read', { from: 'items.txt', start, end })
     tools.commitReadBaselines()
     await f.host.documents.internalAPI.dispatch({ documentId: doc.documentId, epoch: doc.epoch, actor: 'human',
       operationId: randomUUID(), baseRevision: doc.revision, mutation: { type: 'command', command: { type: 'markdown.replace', source: after } } })
@@ -1013,6 +1017,22 @@ it('rejects a stale partial-read quote after human reorders objects onto another
     await expect(exec('patch', { to: 'items.txt', changes: [{ old: '红花', text: '玫瑰' }] })).rejects.toThrow(/重叠或存在歧义/)
     expect((await f.host.documents.internalAPI.read(doc.documentId)).model.source).toBe(after)
   }
+
+  // Unique HTML id-anchored sibling on the same line must still allow patching the untouched element.
+  const fHtml = await fixture()
+  const htmlFile = path.join(fHtml.host.workspaceRoot, 'pair.html')
+  const origHtml = '<p id="a">红花</p><p id="b">绿叶</p>'
+  const editedHtml = '<p id="a">红花</p><p id="b">新叶</p>'
+  await fs.writeFile(htmlFile, origHtml)
+  const htmlDoc = await fHtml.host.documents.open(htmlFile)
+  const htmlTools = new HostNodeTools(fHtml.host, 'run-id-pair', 'author', 'pair.html', { messages: [], files: {} })
+  const execHtml = (name: string, args: object) => htmlTools.tools.find(t => t.name === name)!.execute(randomUUID(), args, new AbortController().signal)
+  await execHtml('read', { from: 'pair.html', start: 0, end: origHtml.length - 1 })
+  htmlTools.commitReadBaselines()
+  await fHtml.host.documents.internalAPI.dispatch({ documentId: htmlDoc.documentId, epoch: htmlDoc.epoch, actor: 'human',
+    operationId: randomUUID(), baseRevision: htmlDoc.revision, mutation: { type: 'command', command: { type: 'markdown.replace', source: editedHtml } } })
+  await execHtml('patch', { to: 'pair.html', changes: [{ old: '红花', text: '玫瑰' }] })
+  expect((await fHtml.host.documents.internalAPI.read(htmlDoc.documentId)).model.source).toBe('<p id="a">玫瑰</p><p id="b">新叶</p>')
 })
 
 it('marks empty-handed create as partial even when the entry file already exists', async () => {

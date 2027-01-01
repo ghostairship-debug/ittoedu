@@ -1,9 +1,10 @@
 import type { DocumentSession } from '../documents/DocumentSession'
 import { isSourceDocumentModel, type DocumentSnapshot } from '../../shared/workbench/document'
-import { mergedDocumentSource, planDocumentSourceMerge, splitsSurrogate } from '../../shared/document/sourceMerge'
+import { mergedDocumentSource, planDocumentSourceMerge, sequenceSourceEditRanges, splitsSurrogate } from '../../shared/document/sourceMerge'
 import { HTML_AUTHORING_DATA_ID } from '../../shared/html/htmlAuthoringRecords'
 import { hasHtmlTextOverrides } from '../../shared/html/liveEdit'
 import { reconcileHtmlRewrite } from '../../shared/html/htmlRewrite'
+import { indexHtmlElements } from '../../shared/html/htmlSourceScanner'
 import { applyTextPatches, matchTextPatch, mergeAuthorSource, nativeFrameEdit, type FilePatch, type LocatedEdit } from './textPatchMatch'
 import { mapMarkdownRange } from './ToolTargets'
 import { planVersionedPatch } from './patchCorrection'
@@ -36,12 +37,20 @@ export function observedPatch(file: ObservedBaseline | undefined, doc: DocumentS
         const from = fragment.from + literal.from, to = fragment.from + literal.to
         const mapped = mapMarkdownRange(before, source, { kind: 'markdown-range', from, to })
         if (before !== source) {
-          if (before.includes('\n') && !oldText.includes('\n')) {
-            const line = (s: string, a: number, b: number) => s.slice(s.lastIndexOf('\n', a - 1) + 1, (s.indexOf('\n', b) + 1 || s.length + 1) - 1)
-            if (line(before, from, to) !== line(source, mapped.from, mapped.to)) throw conflict()
-          } else {
-            const span = mapMarkdownRange(before, source, { kind: 'markdown-range', from: fragment.from, to: fragment.from + fragment.text.length })
-            if (source.slice(span.from, span.to) !== fragment.text) throw conflict()
+          const anchoredById = before.includes('<') && (() => {
+            const els = indexHtmlElements(before).elements
+            const owner = [...els].reverse().find(el => el.id && el.full.start <= from && el.full.end >= to)
+            return !!owner && els.filter(el => el.id === owner.id).length === 1
+          })()
+          if (!anchoredById) {
+            if (!before.includes('\n')) throw conflict()
+            const oldLines = before.split('\n'), nextLines = source.split('\n')
+            const startRow = before.slice(0, from).split('\n').length - 1
+            const endRow = before.slice(0, Math.max(from, to - 1)).split('\n').length - 1
+            const lo = startRow > 0 && oldLines[startRow - 1]!.trim() ? startRow - 1 : startRow
+            const hi = endRow + 1 < oldLines.length && oldLines[endRow + 1]!.trim() ? endRow + 1 : endRow
+            if (sequenceSourceEditRanges(oldLines, nextLines).some(e => e.from <= hi && (e.to > lo || e.from === e.to && e.from >= lo && e.from <= hi + 1)))
+              throw conflict()
           }
         }
         if (range && (range.from !== mapped.from || range.to !== mapped.to)) throw conflict()
