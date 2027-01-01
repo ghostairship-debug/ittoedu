@@ -109,7 +109,7 @@ export class DesktopInput {
   private async ask(raw: unknown, callId: string, compareText = false) {
     const question = userQuestionInputSchema.parse(raw), view = userQuestionView(question)
     if (compareText) view.compareText = true
-    const { runId, tools } = this.log.record
+    const { runId, tools, input } = this.log.record
     const id = tools.findLast(t => t.providerCallId === callId)!.callId
     const handles = question.currentDraft?.map(d => d.target) ?? []
     if (handles.length) view.currentDraft = await Promise.all(handles.map(async target => {
@@ -120,10 +120,31 @@ export class DesktopInput {
     this.question = { id, view, handles, resolve: next.resolve }
     await this.log.event('run-state', 'run.state', { status: 'waiting', phase: 'user', label: '等待你的选择' })
     await this.log.event(id, 'tool', { status: 'waiting', toolName: 'ask_user', question: view, text: view.text })
-    const answer = await next.promise
+    let autoSelected = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const autoMs = this.options.questionAutoSelectMs ?? 45_000
+    const canAuto = input.permission === 'full' && !compareText && !view.currentDraft?.length
+      && !view.mustWait && view.options.length > 0 && !view.multiple && autoMs > 0
+    if (canAuto) {
+      const explicit = view.options.findIndex(o => o.recommended)
+      const labeled = explicit >= 0 ? explicit : view.options.findIndex(o => /推荐|recommended/i.test(o.label))
+      const choice = labeled >= 0 ? labeled : 0
+      timer = setTimeout(() => {
+        if (this.question?.id !== id || this.signal.aborted) return
+        autoSelected = true
+        const answer: UserAnswer = { choices: [choice] }
+        this.question = undefined
+        void this.log.event(id, 'tool', { status: 'completed', answer, text: '超时无回复，已自动采用推荐项' }, 'append')
+        next.resolve(answer)
+      }, autoMs)
+    }
+    let answer: UserAnswer
+    try { answer = await next.promise }
+    finally { if (timer) clearTimeout(timer) }
     this.signal.throwIfAborted()
     await this.log.enter(this.log.node)
-    return answerForModel(view, answer)
+    const modeled = answerForModel(view, answer)
+    return autoSelected ? { ...modeled, autoSelected: true } : modeled
   }
 
   private async selection() {
@@ -169,8 +190,8 @@ export class DesktopInput {
     const { input, runId } = this.log.record
     const { gateway } = this.options
     const output = input.contentOutput
-    if (input.documents.length && !input.directOutput) {
-      for (const name of this.selectionOnly ? ['text.replace', 'text.format', 'html.update', 'inspect', 'read', 'project.edit'] : ['inspect']) {
+    if (this.selectionOnly && input.documents.length && !input.directOutput) {
+      for (const name of ['text.replace', 'text.format', 'html.update', 'inspect', 'read', 'project.edit']) {
         if (input.permission === 'read-only' && name !== 'inspect' && name !== 'read') continue
         const definition = await gateway.resolveRunTool(runId, name)
         if (!definition) continue

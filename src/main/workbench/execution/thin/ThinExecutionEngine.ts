@@ -54,6 +54,7 @@ export interface ThinExecutionEngineOptions {
   imageFor?(input: ExecutionStart, op: 'generate' | 'edit'): ThinHost['image']
   samplePageFrames?: ThinHost['samplePageFrames']
   brainExecutors?: Partial<Record<BrainExecutorKind, BrainExecutor>>
+  questionAutoSelectMs?: number
   subscribePreview?: (runId: string, receive: (event: import('../../../../shared/workbench/toolPorts').PreviewDelta) => void) => () => void
   setAdvancementMode?(conversationId: string, mode: ExecutionAdvancementMode, isCurrent?: () => boolean): Promise<void>
   onPageReply?(conversationId: string): void

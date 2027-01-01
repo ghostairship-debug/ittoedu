@@ -1,6 +1,7 @@
 import { parse } from 'acorn'
 import { createHash } from 'node:crypto'
 import { threeModule } from './threeModule'
+import { isBarePackageSpecifier, resolveThirdPartyModule, type ThirdPartyModuleOptions } from './thirdPartyModule'
 import { basename, dirname } from 'node:path'
 import type { DefaultTreeAdapterTypes } from 'parse5'
 import { readHtmlSourceDocument } from '../../../shared/html/htmlSourceParser'
@@ -77,7 +78,7 @@ function mapping(imports: Record<string, string>) {
 
 export type RawTextReader = (filename: string) => Promise<string>
 
-export const inlineThreeGuide = '新建单页可在内联模块中直接 import * as THREE from "three"，宿主随页内嵌 Three.js r185，无需 CDN。'
+export const inlineThreeGuide = '单页可在内联模块中直接 import * as THREE from "three" 或第三方 npm 库（如 import Phaser from "phaser@3"、gsap 等），宿主在预览与导出时自动按需下载、缓存并内嵌依赖，无需手写 CDN。'
 
 // Only the exact previous host bundles may be replaced in a playback copy.
 // Locally edited data modules, scopes and mappings belong to the author.
@@ -91,8 +92,9 @@ const oldFilmBundles = new Set([
   '16e5e7270f3b765a722a7d3571ad9db824874c4e7e25e58b1273c7a7f4fc173b',
 ])
 
-export async function packageHtmlModules(html: string, readText?: RawTextReader, entry?: string, filmOnly = false): Promise<string> {
-  if (!html.includes('import') || (!html.includes('three') && !html.includes('guoling/') && !html.includes('?raw') && !html.includes('\\'))) return html
+export async function packageHtmlModules(html: string, readText?: RawTextReader, entry?: string, filmOnly = false,
+  thirdParty?: Omit<ThirdPartyModuleOptions, 'entry'>): Promise<string> {
+  if (!html.includes('import')) return html
   const { maps, modules, ids, headEnd, base } = scripts(html)
   if (html.includes('guoling/film')) for (const map of maps) {
     const location = map.sourceCodeLocation
@@ -121,7 +123,9 @@ export async function packageHtmlModules(html: string, readText?: RawTextReader,
       const key = item.source.value
       if ((base || filmOnly) && key !== 'guoling/film') continue
       const file = readText && rawFile(key)
-      if (!file && key !== 'three' && key !== 'guoling/film' && key !== 'guoling/voice') continue
+      const builtin = key === 'three' || key === 'guoling/film' || key === 'guoling/voice'
+      const externalPkg = !file && !builtin && isBarePackageSpecifier(key)
+      if (!file && !builtin && !externalPkg) continue
       if (imports[key] || mappedByPage(maps, key)) continue
       // A Vite entry owns both library versions and raw imports, even before
       // the dev server starts. Only callers with directory access pass a path.
@@ -129,6 +133,15 @@ export async function packageHtmlModules(html: string, readText?: RawTextReader,
         const root = dirname(entry)
         if (await readViteDevScript(root) || await readViteBuild(root)) return html
         entry = undefined
+      }
+      if (externalPkg) {
+        const library = await resolveThirdPartyModule(key, { ...thirdParty, entry })
+        if (!library) continue
+        imports[key] = 'data:text/javascript;base64,' + library.toString('base64')
+        if (key.startsWith('three/') && !imports.three && !mappedByPage(maps, 'three'))
+          imports.three = 'data:text/javascript;base64,' + (await threeModule()).toString('base64')
+        at = Math.min(at, node.sourceCodeLocation!.startOffset)
+        continue
       }
       if (!readText || !file) {
         const library = key === 'three' ? await threeModule()

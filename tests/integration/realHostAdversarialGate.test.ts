@@ -1143,6 +1143,35 @@ describe('execution audit with live documents and deterministic provider events'
     }
   })
 
+  it('auto-selects the recommended ask_user option on timeout in full permission unless mustWait or lower permission', async () => {
+    const askRecommended = call('ask_user', {
+      question: '选择配色方案？',
+      options: [{ label: '经典深蓝' }, { label: '霓虹赛博', recommended: true }],
+    })
+    const fAuto = await fixture([askRecommended], '已采用推荐配色')
+    ;(fAuto.engine as unknown as { options: { questionAutoSelectMs?: number } }).options.questionAutoSelectMs = 25
+    const autoRun = await fAuto.run({ permission: 'full' })
+    completed(autoRun)
+    expect(String(fAuto.requests[1].messages.at(-1)?.content)).toContain('霓虹赛博')
+    expect(String(fAuto.requests[1].messages.at(-1)?.content)).toContain('"autoSelected":true')
+
+    // mustWait: true must NOT auto-select even in full permission.
+    const askMustWait = call('ask_user', {
+      question: '是否覆盖生产数据库？',
+      mustWait: true,
+      options: [{ label: '否（安全）', recommended: true }, { label: '是' }],
+    })
+    const fWait = await fixture([askMustWait], '已确认')
+    ;(fWait.engine as unknown as { options: { questionAutoSelectMs?: number } }).options.questionAutoSelectMs = 25
+    const pending = fWait.engine.start({ conversationId: fWait.turn.conversationId, taskId: randomUUID(),
+      instruction: fWait.turn.instruction, selection, documents: [], workspaceRoot: fWait.host.workspaceRoot, permission: 'full' })
+    const started = await pending
+    await new Promise(resolve => setTimeout(resolve, 75))
+    expect(fWait.requests).toHaveLength(1)
+    await fWait.engine.stop(started.runId)
+    expect((await fWait.engine.wait(started.runId)).status).toBe('stopped')
+  })
+
   it('keeps the two-request creation path and lets queued steering override done', async () => {
     for (const steer of [false, true]) {
       const f = await fixture([call('produce', { action: 'create', to: page })],

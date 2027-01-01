@@ -1,6 +1,10 @@
 // @vitest-environment node
-import { expect, it } from 'vitest'
+import { mkdtemp, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { packageHtmlModules } from '../../src/main/workbench/htmlImport/packagedModules'
+import { isBarePackageSpecifier } from '../../src/main/workbench/htmlImport/thirdPartyModule'
 import { extractHtmlResources } from '../../src/core/htmlImport/extractHtmlResources'
 import { preparePortableHtml } from '../../src/main/workbench/htmlImport/preparePortableHtml'
 import { inspectHtmlSource } from '../../src/shared/html/htmlSourceStructure'
@@ -84,4 +88,47 @@ it('keeps an embedded snapshot usable alongside an actual sibling script in the 
   expect(result).toContain('报告')
   expect(result).toContain('rows.csv?raw')
   expect(result).toContain('id\n17')
+})
+
+it('mechanically fetches, caches and embeds bare third-party npm ESM modules and shares three for three/addons', async () => {
+  const cacheDir = await mkdtemp(path.join(os.tmpdir(), 'guoling-mod-cache-'))
+  onTestFinished(() => rm(cacheDir, { recursive: true, force: true, maxRetries: 5 }))
+
+  expect(isBarePackageSpecifier('phaser@3')).toBe(true)
+  expect(isBarePackageSpecifier('three/addons/controls/OrbitControls.js')).toBe(true)
+  expect(isBarePackageSpecifier('./local.js')).toBe(false)
+  expect(isBarePackageSpecifier('https://cdn.example/a.js')).toBe(false)
+  expect(isBarePackageSpecifier('node:fs')).toBe(false)
+  expect(isBarePackageSpecifier('guoling/film')).toBe(false)
+
+  const fetcher = vi.fn(async (input: string | URL | Request) => {
+    const url = String(input)
+    if (url === 'https://esm.sh/phaser@3?bundle&target=es2022') {
+      return new Response('export * from "/phaser@3.90.0/es2022/phaser.bundle.mjs";\nexport { default } from "/phaser@3.90.0/es2022/phaser.bundle.mjs";',
+        { status: 200, headers: { 'content-type': 'application/javascript; charset=utf-8' } })
+    }
+    if (url === 'https://esm.sh/phaser@3.90.0/es2022/phaser.bundle.mjs') {
+      return new Response('export const VERSION = "3.90.0";\nexport default { VERSION };\n//# sourceMappingURL=phaser.bundle.mjs.map',
+        { status: 200, headers: { 'content-type': 'application/javascript; charset=utf-8' } })
+    }
+    return new Response('not found', { status: 404 })
+  }) as unknown as typeof fetch
+
+  const source = '<head></head><script type="module">import Phaser from "phaser@3";import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";console.log(Phaser, RoundedBoxGeometry)</script>'
+  const first = await packageHtmlModules(source, undefined, undefined, false, { cacheDir, fetcher, allowRemote: true })
+  const map = JSON.parse(/<script type="importmap">(.*?)<\/script>/.exec(first)![1]).imports
+  expect(map['phaser@3']).toMatch(/^data:text\/javascript;base64,/)
+  expect(Buffer.from(map['phaser@3'].split(',')[1], 'base64').toString('utf8')).toBe('export const VERSION = "3.90.0";\nexport default { VERSION };')
+  expect(map['three/addons/geometries/RoundedBoxGeometry.js']).toMatch(/^data:text\/javascript;base64,/)
+  expect(map.three).toMatch(/^data:text\/javascript;base64,/)
+  expect(fetcher).toHaveBeenCalledTimes(2)
+
+  // Second call hits local disk cache with zero network requests.
+  const second = await packageHtmlModules(source, undefined, undefined, false, { cacheDir, fetcher, allowRemote: true })
+  expect(second).toBe(first)
+  expect(fetcher).toHaveBeenCalledTimes(2)
+
+  // Author-owned importmap overrides host bundling.
+  const owned = '<script type="importmap">{"imports":{"phaser@3":"./custom-phaser.js"}}</script><script type="module">import Phaser from "phaser@3"</script>'
+  expect(await packageHtmlModules(owned, undefined, undefined, false, { cacheDir, fetcher, allowRemote: true })).toBe(owned)
 })
