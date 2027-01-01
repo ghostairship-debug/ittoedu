@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
@@ -425,11 +427,26 @@ let desktopService: Promise<ExecutionSettingsDesktopService> | undefined
 // Settings are read several times per task. Share only the sign-in bit, never
 // account details or credentials. Sound rechecks the account on submission.
 let loginCheck: { until: number; value: Promise<boolean> } | undefined
+async function readLocalCodexAuthBit(): Promise<boolean | undefined> {
+  const file = path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'auth.json')
+  try {
+    const parsed: unknown = JSON.parse(await fs.readFile(file, 'utf8'))
+    if (!isObject(parsed)) return undefined
+    const tokens = isObject(parsed.tokens) ? parsed.tokens : undefined
+    const hasTokens = typeof tokens?.access_token === 'string' && tokens.access_token.length > 0
+      || typeof tokens?.refresh_token === 'string' && tokens.refresh_token.length > 0
+    if (parsed.auth_mode === 'chatgpt') return hasTokens
+    if (typeof parsed.auth_mode === 'string') return false
+    return hasTokens ? true : undefined
+  } catch { return undefined }
+}
 async function localCodexLoggedIn() {
   if (loginCheck && loginCheck.until > Date.now()) return loginCheck.value
   const value = (async () => {
+    const fast = await readLocalCodexAuthBit()
+    if (fast !== undefined) return fast
     const client = new CodexAppServerClient()
-    const timeout = setTimeout(() => client.dispose(), 3000)
+    const timeout = setTimeout(() => client.dispose(), 10_000)
     try {
       await client.initialize()
       const { account } = await client.request('account/read', { refreshToken: false })
