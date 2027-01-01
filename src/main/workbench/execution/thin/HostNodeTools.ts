@@ -10,6 +10,7 @@ import { advanceAuthorSource, applySourceEdits, planSourceEdit } from '../../../
 import { javascriptKind } from '../../../../core/htmlImport/extractHtmlResources'
 import { htmlBaseHref, readHtmlSourceDocument } from '../../../../shared/html/htmlSourceParser'
 import { resolveHtmlBase, resolveRelative } from '../../../../shared/html/resourcePath'
+import { normalizeWorkspacePath } from '../../../../shared/workspaceIdentity'
 import { fileCapabilities } from '../../../../shared/workbench/sourceFileKind'
 import type { DocumentSnapshot } from '../../../../shared/workbench/document'
 import type { ModelJsonObject } from '../../../../shared/workbench/modelProvider'
@@ -385,14 +386,15 @@ export class HostNodeTools {
     const response = { ...result({ file: name, revision, dirty, operationId, notice, checks }),
       details: { done, modified, ...(syntaxErrors.length && { syntaxError: true }) } }
     this.pendingFiles.delete(name)
+    const key = normalizeWorkspacePath(file)
     const savedVersion = !dirty && committed.binding.kind === 'file' ? committed.binding.version ?? undefined : undefined
     const commit = { path: file, documentId, revision, savedVersion, operationId, untitled: committed.binding.kind === 'untitled' }
     if (!modified) {
-      this.confirmed.set(file, { ...commit, unchanged: true })
+      if (!this.commits.has(key)) this.confirmed.set(key, { ...commit, unchanged: true })
       return response
     }
-    this.confirmed.delete(file)
-    this.commits.set(file, commit)
+    this.confirmed.delete(key)
+    this.commits.set(key, commit)
     if (acknowledged !== undefined) this.files[name] = authorFile(acknowledged, revision)
     else delete this.files[name]
     await this.host.onCommit?.(commit)

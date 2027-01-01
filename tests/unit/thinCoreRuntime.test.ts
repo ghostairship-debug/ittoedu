@@ -815,3 +815,15 @@ it('does not save an unrelated main-session markdown draft when delivering anoth
   expect(await fs.readFile(mdFile, 'utf8')).toBe('title A\nfooter A')
   expect((await f.host.documents.internalAPI.read(mdDoc.documentId)).dirty).toBe(true)
 })
+
+it('preserves a real save when followed by a case-variant unchanged patch on Windows', async () => {
+  const f = await fixture(script([
+    call('patch', { to: 'index.html', changes: [{ old: 'OLD', text: 'NEW' }] }),
+    call('patch', { to: 'Index.html', changes: [{ old: 'NEW', text: 'NEW' }], done: true }),
+  ]))
+  const file = path.join(f.host.workspaceRoot, to)
+  await fs.writeFile(file, '<main>OLD</main>')
+  const run = await f.graph().run(start({ direct: { action: 'edit', to } }))
+  expect(run.status).toBe('completed')
+  expect(await fs.readFile(file, 'utf8')).toBe('<main>NEW</main>')
+})

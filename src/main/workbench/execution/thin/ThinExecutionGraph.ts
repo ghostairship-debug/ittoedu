@@ -317,7 +317,7 @@ export class ThinExecutionGraph {
           const { commit, ...target } = await native.finish()
           const failed = target.status === 'failed'
           const delivery: DeliveryResult = { status: failed ? 'partial' : 'completed', targets: [target], missing: failed ? ['source'] : [] }
-          if (kind === 'glx' && !failed && exporting)
+          if (kind === 'glx' && !failed && exporting && (target.status === 'delivered' || target.revision !== undefined))
             return new Command({ goto: 'host_deliver', update: { handoff: { ...handoff, save: false },
               commits: commit ? [commit] : [], delivery, reply, unresolved, hasUnknownEffect } })
           return new Command({ goto: handoff.needReply && !failed ? 'final_reply' : END,
@@ -325,11 +325,11 @@ export class ThinExecutionGraph {
         }
         if (!tools.commits.size && (!exporting || !tools.confirmed.size || tools.conflicts.size || unresolved.length || hasUnknownEffect))
           return new Command({ goto: END, update: { reply, unresolved, hasUnknownEffect, pendingSteer: [] } })
-        const commits = new Map(state.commits.map(c => [c.path, c]))
-        for (const [path, commit] of tools.confirmed) if (!commits.has(path)) commits.set(path, commit)
-        for (const [path, commit] of tools.commits) commits.set(path, commit)
+        const commits = new Map(state.commits.map(c => [normalizeWorkspacePath(c.path), c]))
+        for (const [key, commit] of tools.confirmed) if (!commits.has(key)) commits.set(key, commit)
+        for (const [key, commit] of tools.commits) commits.set(key, commit)
         const conflicts = [...tools.conflicts.values()]
-        const chosen = input.chooseEntry && !commits.has(projectPath(host.workspaceRoot, handoff.to))
+        const chosen = input.chooseEntry && !commits.has(normalizeWorkspacePath(projectPath(host.workspaceRoot, handoff.to)))
           ? [...commits.values()].find(c => /\.html?$/i.test(c.path)) ?? [...commits.values()].at(-1) : undefined
         return new Command({ goto: 'host_deliver', update: { reply, unresolved, hasUnknownEffect, pendingSteer: [],
           ...(chosen && { handoff: { ...handoff, to: chosen.path } }), commits: [...commits.values()], conflicts,
@@ -345,8 +345,9 @@ export class ThinExecutionGraph {
         })
         const update = { delivery }
         if (delivery.status === 'partial') {
+          const entryCommit = state.commits.find(c => sameWorkspacePath(c.path, projectPath(host.workspaceRoot, handoff.to)))
           const savedConflict = (state.delivery?.targets.some(t => t.kind === 'source' && t.status === 'delivered')
-            || state.commits.length > 0 && state.commits.every(c => c.unchanged))
+            || !!entryCommit?.unchanged)
             && delivery.targets.some(t => t.failureCode === 'write-conflict')
           if (!savedConflict && !state.hasUnknownEffect && handoff.action !== 'deliver' && repairRounds < maxRepairRounds &&
             delivery.targets.some(t => t.failureCode) && !delivery.targets.some(t => t.unknown))
