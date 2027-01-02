@@ -90,7 +90,7 @@ export async function executeDocumentDeliveryTool(
   if (!parsed.success) return { kind: 'error', code: 'invalid-input',
     message: name === 'document.export' && raw && typeof raw === 'object' && 'format' in raw
       && !documentExportInputSchema.shape.format.safeParse(raw.format).success
-      ? 'GLX 工程支持 html-offline、html-online、web-package、mp4、gif，独立 HTML 支持 html-offline、mp4、playback-html、gif。GIF 用 options.startTime 和 duration 选段，默认循环无声。原件保存请使用 file.save。'
+      ? 'GLX 工程支持 html-offline、html-online、web-package、mp4、gif，独立 HTML 支持 html-offline、web-package、mp4、playback-html、gif。GIF 用 options.startTime 和 duration 选段，默认循环无声。原件保存请使用 file.save。'
       : '保存或导出参数无效：' + parsed.error.issues.map(issue => issue.message).join('；') }
   const existing = await service.lookup({ runId: context.runId, operationId: context.operationId, requestDigest: context.requestDigest })
   if (existing) return documentDeliveryReceiptResult(existing)

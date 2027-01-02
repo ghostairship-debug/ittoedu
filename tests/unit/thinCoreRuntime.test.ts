@@ -346,7 +346,10 @@ it.each(['html', 'animation', 'project'] as const)('keeps observe outside %s aut
   const tools = new HostNodeTools(f.host, 'run', 'author', to, undefined, { mode })
   expect(tools.projection.admittedNames.has('observe')).toBe(false)
   expect(tools.systemPrompt).toContain('write(done: true)')
-  expect(tools.systemPrompt).toContain('import * as THREE')
+  expect(tools.systemPrompt).not.toMatch(/THREE|npm|phaser/i)
+  const prior = { messages: [], files: { [to]: { text: '<script type="module">import * as THREE from "three"</script>' } } }
+  const continued = new HostNodeTools(f.host, 'run', 'author', to, prior, { mode })
+  expect(await continued.environmentFacts(true, new AbortController().signal)).toContain('npm 裸模块')
   expect(JSON.stringify([main.systemPrompt, tools.systemPrompt, tools.projection.apiTools]))
     .not.toMatch(/常规单文件|先完成所需素材|尽量一次|切勿在 produce|不必强行|单页可在内联/)
   expect(tools.systemPrompt).toContain('相对工程根目录')

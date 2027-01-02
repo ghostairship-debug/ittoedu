@@ -58,7 +58,7 @@ const definitions = [
       retry: text, omit: array(number) }) },
   { name: 'file.save', description: '用 target 保存文档，destination 另存。source 仅接受工具返回的成果引用，不能填文件路径。', inputSchema:
     fields({ target: text, destination: text, source: text }) },
-  { name: 'document.export', description: movieHint + 'GLX 视频可指定起始页 options.pageId。' + offlineHtmlHint + 'GLX 另支持 html-online 和 web-package（读者网页包，不含可编辑源工程）。GLX 可用 options.scope.pageIds 指定交付顺序或用 programPath 交付单个网页程序。', inputSchema:
+  { name: 'document.export', description: movieHint + 'GLX 视频可指定起始页 options.pageId。' + offlineHtmlHint + '需保留相对文件时，独立 HTML 和 GLX 可用 web-package（网页包）。GLX 另支持 html-online。GLX 可用 options.scope.pageIds 指定交付顺序或用 programPath 交付单个网页程序。', inputSchema:
     fields({ target: text, destination: text, format: choice('html-offline', 'html-online', 'web-package', 'mp4', 'gif'),
       options: fields({ ...movieFields, pageId: text, readerProfile: choice('safe','enhanced'), scope: fields({ pageIds: strings, entryPageId: text, programPath: text,
         redirects: { type: 'object', additionalProperties: { type: ['string', 'null'] } } }) }) }) },

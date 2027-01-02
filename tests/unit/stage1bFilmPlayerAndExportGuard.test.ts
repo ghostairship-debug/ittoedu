@@ -283,7 +283,9 @@ it('观察长片时按实际片长取 PNG、裁剪、标记同像素帧，并传
   expect(close.frames.map(f => f.seconds)).toEqual([42.001, 42.002])
   expect(close.frames[1].duplicateOf).toBe(42.001)
   await expect(observeWork({ ...input, duration: 200, times: [91] })).rejects.toThrow('90 秒')
-  await expect(observeWork({ ...input, times: Array(17).fill(1) })).rejects.toThrow('16')
+  const requested = Array.from({ length: 17 }, (_, i) => i + 1)
+  expect((await observeWork({ ...input, times: requested })).frames.map(frame => frame.seconds)).toEqual(requested)
+  await expect(observeWork({ ...input, times: [-1] })).rejects.toThrow('非负')
   await expect(observeWork({ ...input, region: { ...input.region, x: 7 } })).rejects.toThrow('region')
 })
 

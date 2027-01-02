@@ -1,10 +1,11 @@
-import { parse } from 'acorn'
+import { moduleImportReferences } from '../../../shared/runtime/moduleImportReferences'
+import { resolveHtmlBase, resolveSitePath } from '../../../shared/html/resourcePath'
 import { createHash } from 'node:crypto'
 import { threeModule } from './threeModule'
 import { isBarePackageSpecifier, resolveThirdPartyModule, type ThirdPartyModuleOptions } from './thirdPartyModule'
-import { basename, dirname } from 'node:path'
+import { basename, dirname, posix } from 'node:path'
 import type { DefaultTreeAdapterTypes } from 'parse5'
-import { readHtmlSourceDocument } from '../../../shared/html/htmlSourceParser'
+import { htmlBaseHref, readHtmlSourceDocument } from '../../../shared/html/htmlSourceParser'
 import { dataModule } from '../../../shared/html/csvDataModule'
 import { encodeTable } from '../../../shared/html/csvCellSource'
 import { filmModule } from './filmModule'
@@ -17,25 +18,26 @@ import { readViteDevScript } from '../htmlPreview/localDevelopment'
 function scripts(html: string) {
   const maps: DefaultTreeAdapterTypes.Element[] = [], modules: DefaultTreeAdapterTypes.Element[] = []
   const ids = new Set<string>()
-  let headEnd: number | undefined, base = false
+  let headEnd: number | undefined
   function visit(node: DefaultTreeAdapterTypes.Node) {
     if ('tagName' in node) {
       const attr = (key: string) => node.attrs.find(item => item.name === key)?.value
       const id = attr('id')
       if (id) ids.add(id)
       if (node.namespaceURI === 'http://www.w3.org/1999/xhtml' && node.sourceCodeLocation) {
-        if (node.tagName === 'base' && attr('href') !== undefined) base = true
         if (node.tagName === 'head') headEnd = node.sourceCodeLocation.endTag?.startOffset
         if (node.tagName === 'script') {
           const type = attr('type')?.trim().toLowerCase()
           if (type === 'importmap') maps.push(node)
-          if (type === 'module' && attr('src') === undefined) modules.push(node)
+          if (type === 'module') modules.push(node)
         }
       }
     }
     if ('childNodes' in node) node.childNodes.forEach(visit)
   }
-  visit(readHtmlSourceDocument(html))
+  const document = readHtmlSourceDocument(html)
+  visit(document)
+  const base = resolveHtmlBase('', htmlBaseHref(document) ?? '')
   return { maps, modules, ids, headEnd, base }
 }
 
@@ -78,7 +80,23 @@ function mapping(imports: Record<string, string>) {
 
 export type RawTextReader = (filename: string) => Promise<string>
 
-export const inlineThreeGuide = '可在内联模块中直接 import * as THREE from "three" 或第三方 npm 库（如 import Phaser from "phaser@3"、gsap 等），宿主在预览与导出时自动按需下载、缓存并内嵌依赖，无需手写 CDN。'
+type PackageOptions = Omit<ThirdPartyModuleOptions, 'entry'> & {
+  readModule?: (path: string) => Promise<string | undefined>
+}
+
+function importsIn(code: string) {
+  if (!/import|export/.test(code)) return []
+  try { return moduleImportReferences(code).flatMap(item => item.reference ?? []) }
+  catch { return [] } // The source reader and compiler own syntax diagnostics.
+}
+
+export function hasModuleEntry(source: string) {
+  return /module/i.test(source) && scripts(source).modules.length > 0
+}
+
+export function usesPackage(source: string) {
+  return /module/i.test(source) && scripts(source).modules.some(node => importsIn(scriptText(node)).some(key => key === 'three' || isBarePackageSpecifier(key)))
+}
 
 // Only the exact previous host bundles may be replaced in a playback copy.
 // Locally edited data modules, scopes and mappings belong to the author.
@@ -92,9 +110,9 @@ const oldFilmBundles = new Set([
   '16e5e7270f3b765a722a7d3571ad9db824874c4e7e25e58b1273c7a7f4fc173b',
 ])
 
-export async function packageHtmlModules(html: string, readText?: RawTextReader, entry?: string, filmOnly = false,
-  thirdParty?: Omit<ThirdPartyModuleOptions, 'entry'>): Promise<string> {
-  if (!html.includes('import')) return html
+export async function packageHtmlModules(html: string, readText?: RawTextReader, entry?: string,
+  options: PackageOptions = {}): Promise<string> {
+  if (!/module|import/i.test(html)) return html
   const { maps, modules, ids, headEnd, base } = scripts(html)
   if (html.includes('guoling/film')) for (const map of maps) {
     const location = map.sourceCodeLocation
@@ -107,38 +125,51 @@ export async function packageHtmlModules(html: string, readText?: RawTextReader,
     const start = location.startTag.endOffset, end = location.endTag.startOffset
     mapping.imports['guoling/film'] = 'data:text/javascript;base64,' + Buffer.from(filmModule()).toString('base64')
     const body = JSON.stringify(mapping).replaceAll('<', '\\u003c')
-    return packageHtmlModules(html.slice(0, start) + body + html.slice(end), readText, entry, filmOnly)
+    return packageHtmlModules(html.slice(0, start) + body + html.slice(end), readText, entry, options)
   }
-  const imports: Record<string, string> = {}
-  let at = html.length, snapshots = '', index = 0
+  const imports: Record<string, string> = Object.create(null)
+  const readModule = options.readModule ?? readText
+  const visited = new Set<string>()
+  let at = html.length, snapshots = '', index = 0, checkedVite = false
   for (const node of modules) {
-    const code = scriptText(node)
-    if (!code.includes('import')) continue
-    let program
-    try {
-      program = parse(code, { ecmaVersion: 'latest', sourceType: 'module' })
-    } catch { continue } // Leave malformed source available for normal diagnosis and repair.
-    for (const item of program.body) {
-      if (item.type !== 'ImportDeclaration' || item.attributes.length || typeof item.source.value !== 'string') continue
-      const key = item.source.value
-      if ((base || filmOnly) && key !== 'guoling/film') continue
-      const file = readText && rawFile(key)
+    const src = node.attrs.find(attr => attr.name === 'src')?.value
+    const keys = new Set<string>()
+    // Only follow reachable modules. Raw imports in external files keep their
+    // own importer and remain the responsibility of the local module graph.
+    async function follow(dir: string | null, ref: string) {
+      const file = dir !== null && resolveSitePath(dir, ref)
+      if (!readModule || !file || visited.has(file) || !/\.[cm]?js$/i.test(file)) return
+      visited.add(file)
+      const code = await readModule(file)
+      if (code === undefined) return
+      for (const key of importsIn(code)) {
+        if (/^(?:\.{1,2}\/|\/)/.test(key)) await follow(posix.dirname(file), key)
+        else keys.add(key)
+      }
+    }
+    if (src !== undefined) await follow(base, src)
+    else for (const key of importsIn(scriptText(node))) {
+      keys.add(key)
+      if (/^(?:\.{1,2}\/|\/)/.test(key)) await follow(base, key)
+    }
+    for (const key of keys) {
+      const file = readText && base !== null && rawFile(key) && resolveSitePath(base, key)
       const builtin = key === 'three' || key === 'guoling/film' || key === 'guoling/voice'
       const externalPkg = !file && !builtin && isBarePackageSpecifier(key)
       if (!file && !builtin && !externalPkg) continue
       if (imports[key] || mappedByPage(maps, key)) continue
       // A Vite entry owns both library versions and raw imports, even before
       // the dev server starts. Only callers with directory access pass a path.
-      if (entry && basename(entry).toLowerCase() === 'index.html') {
+      if (!checkedVite && entry && basename(entry).toLowerCase() === 'index.html') {
         const root = dirname(entry)
         if (await readViteDevScript(root) || await readViteBuild(root)) return html
-        entry = undefined
+        checkedVite = true
       }
       if (externalPkg) {
-        const library = await resolveThirdPartyModule(key, { ...thirdParty, entry })
+        const library = await resolveThirdPartyModule(key, { ...options, entry })
         if (!library) continue
         imports[key] = 'data:text/javascript;base64,' + library.toString('base64')
-        if (key.startsWith('three/') && !imports.three && !mappedByPage(maps, 'three'))
+        if (/^three(?:@[^/]+)?\//.test(key) && !imports.three && !mappedByPage(maps, 'three'))
           imports.three = 'data:text/javascript;base64,' + (await threeModule()).toString('base64')
         at = Math.min(at, node.sourceCodeLocation!.startOffset)
         continue

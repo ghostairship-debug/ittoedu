@@ -1,6 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import { documentDigest } from '../../../../core/documents/documentDigest'
+import { artifactGroupInput } from '../../../../core/tools/artifactGroup'
+import { hasModuleEntry } from '../../htmlImport/packagedModules'
 import { savedFilePath } from '../../../../core/tools/modelToolResult'
 import { computeRunSchema } from '../../../../core/tools/ordinaryJobs'
 import { sameWorkspacePath } from '../../../../shared/workspaceIdentity'
@@ -74,6 +77,23 @@ async function definitionFor(options: ThinExecutionEngineOptions, graph: ThinExe
 
 type Worker = Extract<WorkflowNode, { kind: 'worker' }>
 type Candidate = { name: string; text: string }
+
+async function deliverHtml(host: ThinHost, runId: string, operationId: string, destination: string,
+  entry: string, text: string, candidates: Candidate[], signal: AbortSignal): Promise<ToolResult> {
+  const group = artifactGroupInput(entry, candidates.map(c => ({ name: c.name, bytes: Buffer.from(c.text) })))
+  const assets = Object.fromEntries([...group.siblingFiles].filter(([path]) => path !== '' && !path.startsWith('../')))
+  const { documentId, epoch, revision } = await host.documents.createSourceDraft('html', text, { assets, components: {} },
+    runId, randomUUID(), () => signal.throwIfAborted())
+  const request = { runId, documentId, epoch, revision, expectedRevision: revision, destination, format: 'html-offline' as const }
+  const fact = await host.delivery.export({ ...request, operationId, requestDigest: documentDigest(request) })
+  if (fact.status !== 'written') {
+    await host.onCommit?.({ documentId, path: destination, revision, untitled: true })
+    return { kind: 'error', code: fact.failureCode ?? fact.status,
+      message: `${entry} 未交付，已保留可编辑草稿。${fact.reason ?? fact.status}`, data: fact }
+  }
+  await host.documents.operate({ type: 'close', documentId, discardDirty: true, expected: { epoch, revision } })
+  return { kind: 'read', data: { ...fact, sourceKind: 'workflow', sourceId: documentId } }
+}
 
 function workerAttachments(host: ThinHost, node: WorkflowNode) {
   const sources = node.kind === 'worker' && isObject(node.delegation) && node.delegation.sources
@@ -276,19 +296,25 @@ export async function runStudioWorkflow(options: ThinExecutionEngineOptions, gra
           receipt = await produce(node, brief, graph, host, runId, local)
         } else if (product) {
           const parent = resolveOutput(node.needs![0]) as { data?: { candidates?: Candidate[] } } | undefined
-          const candidate = parent?.data?.candidates?.find(c => c.name === product.file)
+          const candidates = parent?.data?.candidates ?? []
+          const candidate = candidates.find(c => c.name === product.file)
           const destination = projectPath(host.workspaceRoot, product.file)
           await host.authorize(destination, 'write', runId)
           if (candidate) {
             const producer = definition.nodes.find(n => n.id === node.needs![0])!
             const attachments = workerAttachments(host, producer)
-            const data = await host.documents.artifactDeliveries.deliver({ runId, operationId: id, destination,
-              sourceKind: 'workflow', sourceId: node.needs![0], workspaceRoot: host.workspaceRoot,
-              bytes: Buffer.from(attachments && /\.html?$/i.test(candidate.name)
-                ? await attachments.bind(candidate.text, local) : candidate.text), prepareParent: true, permission: recordedPermissionMode(record.input.permission),
-              approvedTargetPath: destination, assertActive: () => local.throwIfAborted() })
-            receipt = data.status === 'written' ? { kind: 'read', data }
-              : { kind: 'error', code: data.status, message: data.message ?? data.status, data }
+            const html = /\.html?$/i.test(candidate.name)
+            const text = html && attachments ? await attachments.bind(candidate.text, local) : candidate.text
+            if (html && (product.portableHtml || hasModuleEntry(text))) {
+              receipt = await deliverHtml(host, runId, id, destination, candidate.name, text, candidates, local)
+            } else {
+              const data = await host.documents.artifactDeliveries.deliver({ runId, operationId: id, destination,
+                sourceKind: 'workflow', sourceId: node.needs![0], workspaceRoot: host.workspaceRoot,
+                bytes: Buffer.from(text), prepareParent: true, permission: recordedPermissionMode(record.input.permission),
+                approvedTargetPath: destination, assertActive: () => local.throwIfAborted() })
+              receipt = data.status === 'written' ? { kind: 'read', data }
+                : { kind: 'error', code: data.status, message: data.message ?? data.status, data }
+            }
           } else receipt = await invoke()
           if (receipt.kind !== 'error' && !sameWorkspacePath(savedFilePath({ ...task, result: receipt }), destination))
             throw new Error('没有取得指定文件的写盘回执 ' + product.file)

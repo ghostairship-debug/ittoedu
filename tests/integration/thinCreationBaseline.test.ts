@@ -194,3 +194,28 @@ it('tracks a partial patch that introduces media, including the next patch witho
   expect(saved).toContain('class="b"')
   expect(saved).toContain('<footer>keep</footer>')
 })
+
+it.each(['portable', 'module', 'missing', 'edited'])('Studio HTML publication uses the draft and offline writer (%s)', async kind => {
+  const text = '<!doctype html><script type="module">import "' + (kind === 'missing' ? 'guoling/absent' : 'guoling/film') + '"</script>'
+  const f = await creationWorkspace(() => ({ name: 'write', input: { to, text, done: true } }))
+  const file = join(f.workspaceRoot, to)
+  if (kind === 'edited') await writeFile(file, '外部手改')
+  const product = { file: to, ...(kind !== 'module' && { portableHtml: true as const }) }
+  const run = await f.send('交付', [], [], [], [], undefined, { schemaVersion: 2, name: '作品', nodes: [
+    { id: 'art', kind: 'worker', task: '创作', product, delegation: { outputs: [to] } },
+    workflowSaveNode('art', '交付', product),
+  ] })
+  if (kind === 'missing' || kind === 'edited') {
+    expect(run.status).toBe('partial')
+    expect(JSON.stringify(run.remainingGoal)).toContain(kind === 'missing' ? 'guoling/absent' : '已保留原文件')
+    expect(f.host.registry.list().some(doc => doc.dirty && doc.model.source === text)).toBe(true)
+    if (kind === 'edited') expect(await readFile(file, 'utf8')).toBe('外部手改')
+    else expect(await readdir(f.workspaceRoot)).not.toContain(to)
+  } else {
+    expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
+    expect(await readFile(file, 'utf8')).toContain('"guoling/film":"data:text/javascript;base64,')
+    expect(run.tools.find(t => t.call.name === 'file.save')?.result).toMatchObject({
+      kind: 'read', data: { format: 'html-offline', status: 'written', exportedRevision: 1 },
+    })
+  }
+})

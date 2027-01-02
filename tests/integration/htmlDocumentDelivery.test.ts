@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { unzipSync } from 'fflate'
+import { webPackageRequirements } from '../../src/main/workbench/delivery/htmlWebPackage'
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -27,7 +29,7 @@ function deliveryHost(root: string, workspaceRoot: string) {
       const open = host.registry.findOpenFile(filename)
       if (open) await open.drain()
     },
-    buildHtml: (runId, snapshot) => buildHtmlDocumentDelivery(host, snapshot, { runId, ...fileAccess }), writer: workbenchExportWriter,
+    buildHtml: (runId, snapshot, options) => buildHtmlDocumentDelivery(host, snapshot, { runId, ...fileAccess }, options), writer: workbenchExportWriter,
   })
   gateway.configureHostServices({ deliveries: service })
   const fileAccess = { permission: 'workspace' as const, workspaceRoot }
@@ -244,3 +246,54 @@ it('exports an opened HTML draft with its picture through the ordinary document 
     await rm(root, { recursive: true, force: true, maxRetries: 5 })
   }
 }, 25000)
+
+it.each([
+  ['fetch("file.json")', 'file.json'],
+  ['const xhr = new XMLHttpRequest();xhr.open("GET","./list.csv")', 'list.csv'],
+  ['const im=new Image();im.src="local.png";ctx.drawImage(im,0,0)', 'local.png'],
+  ['gl.texImage2D(0,0,1,1,0,document.getElementById("photo"))', 'photo.png'],
+  ['new Worker("./calc.js")', 'calc.js'],
+  ['ctx.audioWorklet.addModule("gain.js")', 'gain.js'],
+])('identifies a local server requirement in %s', (source, file) => {
+  const html = '<img id="photo" src="photo.png"><script>' + source + '</script>'
+  expect(webPackageRequirements(html, new Map())).toEqual({ server: true, paths: new Set([file]) })
+})
+
+it('ignores examples, unused images, non-local URLs and unrelated methods', () => {
+  const html = '<canvas></canvas><img src="pic.png"><script type="application/json">fetch("x")</script>'
+    + '<template><script type="module" src="x.js"></script></template><script>/* new Worker("x") */'
+    + 'const img=new Image;img.src="data:image/gif;base64,Rw==";ctx.drawImage(img,0,0);'
+    + 'fetch("https://example.org");other.open("GET","a");other.addModule("b");new Worker("blob:123")</script>'
+  expect(webPackageRequirements(html, new Map()).server).toBe(false)
+})
+
+it.each([true, false])('publishes just the reachable web package and startup files through document.export (server=%s)', async server => {
+  const root = await mkdtemp(path.join(tmpdir(), 'web-package-'))
+  const workspaceRoot = path.join(root, 'workspace')
+  await mkdir(workspaceRoot)
+  const { host, gateway, fileAccess } = deliveryHost(root, workspaceRoot)
+  const runId = 'package'
+  try {
+    const html = '<img src="pic.png"><script ' + (server ? 'type="module" ' : '') + 'src="app.js"></script>'
+    await writeFile(path.join(workspaceRoot, 'source.html'), html)
+    await writeFile(path.join(workspaceRoot, 'app.js'), server
+      ? 'import {film} from "guoling/film"; new Worker("job.js"); const x=new XMLHttpRequest();x.open("GET","data.txt")'
+      : 'document.title="standalone"')
+    for (const file of ['pic.png', 'data.txt', 'job.js', 'private.txt']) await writeFile(path.join(workspaceRoot, file), file)
+    await gateway.beginRun({ runId, actor: 'agent', documents: [], fileAccess })
+    const file = await host.agentFiles.execute({ runId, ...fileAccess }, 'file.open', { path: 'source.html' }, 'open')
+    const { target } = await gateway.completeOpenedDocument(runId, file.opened!, { selection: 'select' })
+    const result = await gateway.execute(runId, 'zip', { name: 'document.export',
+      input: { target, destination: 'site.zip', format: 'web-package' } })
+    expect(result).toMatchObject({ kind: 'read', data: { status: 'written', format: 'web-package' } })
+    const files = unzipSync(await readFile(path.join(workspaceRoot, 'site.zip')))
+    expect(Object.keys(files).sort()).toEqual(['index.html', 'app.js', 'pic.png', ...(server ? ['启动预览.cmd', 'job.js', 'data.txt'] : [])].sort())
+    const entry = new TextDecoder().decode(files['index.html'])
+    expect(entry).toContain('src="pic.png"')
+    if (server) expect(entry).toContain('"guoling/film":"data:text/javascript;base64,')
+    expect(await readFile(path.join(workspaceRoot, 'source.html'), 'utf8')).toBe(html)
+  } finally {
+    await gateway.stop(runId)
+    await rm(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+})

@@ -809,7 +809,15 @@ export class HtmlPreviewService implements HtmlPreviewHost {
         || projected.resourceUrls.some((url, index) => url !== resourceUrls[index])) {
         const script = this.options.agentBundlePath
           ? `<script src="/${lease.token}/_agent/${HTML_PREVIEW_AGENT_PATH}"></script>` : ''
-        const runtime = development ? source : await packageHtmlModules(source, undefined, lease.entryRealPath)
+        const runtime = development ? source : await packageHtmlModules(source, undefined, lease.entryRealPath, {
+          readModule: async relative => {
+            const file = lease.readDraftResource ? relative : await resolveHtmlPreviewResource(lease.rootRealPath, relative)
+            if (!file) return
+            const bytes = lease.readDraftResource ? lease.readDraftResource(snapshot, relative)
+              : lease.openedSources?.get(file) ?? await fs.readFile(file)
+            if (bytes) return new TextDecoder().decode(bytes)
+          },
+        })
         const assets = projectCompiledHtmlPreviewAssets(runtime, id =>
           `${htmlPreviewOrigin(lease.token)}/${lease.token}/_embedded/asset-${encodeURIComponent(id)}`)
         const entry = development ? await developmentEntry(development, assets.source) : assets.source

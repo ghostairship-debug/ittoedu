@@ -100,7 +100,7 @@ export interface DocumentDeliveryServiceOptions {
   resolveSaveDestination(input: { runId: string; snapshot: DocumentSnapshot; requested?: string }): Promise<string | undefined>
   /** null leaves a generated artifact in the receipt without claiming disk delivery. */
   resolveExportDestination(input: { runId: string; snapshot: DocumentSnapshot; requested?: string; format: ExportFormat; suggestedName: string }): Promise<string | null>
-  buildHtml?(runId: string, snapshot: DocumentSnapshot, options?: { readerProfile?: 'safe' | 'enhanced'; signal?: AbortSignal }):
+  buildHtml?(runId: string, snapshot: DocumentSnapshot, options?: { archive?: boolean; readerProfile?: 'safe' | 'enhanced'; signal?: AbortSignal }):
     Promise<{ bytes: Uint8Array; warnings: readonly string[]; offlineHtml?: string; matchesSavedSources?: () => boolean
       sourcePaths?: readonly string[]; navigationPaths?: readonly string[] }>
   buildVideo?(snapshot: DocumentSnapshot, input: VideoExportRequest, signal: AbortSignal,
@@ -411,10 +411,10 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
         body = archive ? reader.archive() : reader.bytes
         warnings = reader.warnings(archive)
       } else {
-        if (input.format !== 'html-offline' || otherOptions || input.options?.scope)
-          throw new Error('独立 HTML 支持离线网页、纯播放 HTML、MP4、WebM 和 GIF，请使用对应格式的选项。')
+        if (!archive && input.format !== 'html-offline' || otherOptions || input.options?.scope)
+          throw new Error('独立 HTML 支持离线网页、网页包、纯播放 HTML、MP4、WebM 和 GIF，请使用对应格式的选项。')
         if (!this.options.buildHtml) throw new Error('独立网页导出尚未连接。')
-        const built = await this.options.buildHtml(input.runId, snapshot, { readerProfile, signal })
+        const built = await this.options.buildHtml(input.runId, snapshot, { readerProfile, signal, archive })
         signal?.throwIfAborted()
         if (!built.bytes.byteLength) throw new Error('网页为空，未导出。')
         body = built.bytes

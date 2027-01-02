@@ -68,6 +68,8 @@ child.on('exit', async (code) => {
         banner: { js: '/*!\n' + readFileSync(path.join(workspace, 'node_modules/three/LICENSE'), 'utf8') + '\n*/' },
         outfile: path.join(output, 'main/workbench/htmlImport/three.module.js'),
       })
+      writeFileSync(path.join(output, 'main/workbench/htmlImport/three.version'),
+        JSON.parse(readFileSync(path.join(workspace, 'node_modules/three/package.json'), 'utf8')).version)
       await writePixabayDefaultKey(output)
       const builtAt = new Date().toISOString()
       let revision = 'unversioned'

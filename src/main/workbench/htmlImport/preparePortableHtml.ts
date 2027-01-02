@@ -20,7 +20,7 @@ import { compressPortableImage } from '../images/imageTranscode'
 import { hasMaterialFilePlaceholder, hasMaterialPlaceholder, materialScriptGlobals } from '../images/imageResultSources'
 import type { ExtractHtmlResourcesResult } from '../../../core/htmlImport/types'
 
-type OfflineDocument = { filename: string; text: string; closure: ExtractHtmlResourcesResult & { siblingFiles?: ReadonlyMap<string, Uint8Array> } }
+type OfflineDocument = { sourcePath?: string; filename: string; text: string; closure: ExtractHtmlResourcesResult & { siblingFiles?: ReadonlyMap<string, Uint8Array> } }
 
 function unavailable(reason: string, offline: boolean) {
   return offline
@@ -59,18 +59,42 @@ export function portableHtmlWarnings(closure: ExtractHtmlResourcesResult): strin
   return [`${sample}${details.size > 3 ? '等' + details.size + ' 类情况' : ''}。请断网打开导出的文件确认。`]
 }
 
-/** Consume a sealed worker group or Main's already resolved document. Never read disk or network here. */
+// Some callers supply the result of extractHtmlResources directly. If a
+// new import map requires another parse, keep those captured media too.
+function retainedFiles(closure: ExtractHtmlResourcesResult) {
+  const files = new Map<string, Uint8Array>()
+  for (const [key, code] of Object.entries(closure.modules ?? {})) files.set(key, Buffer.from(code))
+  for (const resource of closure.resources) for (const origin of resource.origins)
+    if (origin.path) files.set(origin.path, resource.bytes)
+  return files
+}
+
+// Relative files come only from the capture. An authorized entry path also
+// selects the project's installed npm packages, never a sibling from disk.
+export async function preparePortableSource(group: ArtifactGroupInput | OfflineDocument) {
+  const offline = 'closure' in group
+  if (group.text === undefined) throw unavailable('HTML 入口无法解码。', offline)
+  const siblings = offline ? group.closure.siblingFiles : group.siblingFiles
+  const text = await packageHtmlModules(group.text, undefined, offline ? group.sourcePath : undefined, {
+    readModule: async path => {
+      const bytes = siblings?.get(path)
+      return bytes ? new TextDecoder().decode(bytes) : offline ? group.closure.modules?.[path] : undefined
+    },
+  })
+  const closure = offline && text === group.text ? group.closure
+    : extractHtmlResources({ html: text, siblingFiles: siblings ?? (offline ? retainedFiles(group.closure) : undefined), portableData: true })
+  const unresolved = closure.diagnostics.find(issue => issue.code === 'unresolved-module-reference' && issue.reference
+    && !/^(?:[a-z][\w+.-]*:|[./])/i.test(issue.reference))
+  if (unresolved) throw unavailable('未解析模块 ' + unresolved.reference, offline)
+  return { text, siblings, closure }
+}
+
 export async function preparePortableHtml(group: ArtifactGroupInput | OfflineDocument, warnings: string[] = [],
   options: Pick<HtmlDocumentExportRequest, 'readerProfile'> & { signal?: AbortSignal; video?: boolean } = {}): Promise<Uint8Array> {
   const offline = 'closure' in group
   const error = (reason: string) => unavailable(reason, offline)
-  if (group.text === undefined) throw error('HTML 入口无法解码。')
-  const siblings = offline ? group.closure.siblingFiles : group.siblingFiles
-  // Sealed groups can bypass DocumentHostService. Resolve only the built-in
-  // film module here, using the same captured dependencies and no disk reads.
-  const text = group.text.includes('guoling/film') ? await packageHtmlModules(group.text, undefined, undefined, true) : group.text
-  const closure = offline && text === group.text ? group.closure
-    : extractHtmlResources({ html: text, siblingFiles: siblings, portableData: true })
+  const { text, siblings, closure } = await preparePortableSource(group)
+  if (offline && !options.video) warnings.push(...portableHtmlWarnings(closure))
   const globals = materialScriptGlobals(siblings ? text : closure.html, siblings, closure.localReferences)
   if (hasMaterialPlaceholder(text, 'html', globals) || !siblings && hasMaterialPlaceholder(closure.html, 'html', globals)
     || closure.localReferences.some(name => {
@@ -110,14 +134,15 @@ export async function preparePortableHtml(group: ArtifactGroupInput | OfflineDoc
     ...resource, ...await compressPortableImage(resource.bytes, resource.mediaType),
   }))) : closure.resources
   // Inline data URLs have no local path but may still need the smaller reader copy.
-  if (!closure.localReferences.length && !resources.some((resource, i) => resource.bytes !== closure.resources[i].bytes))
+  if (!closure.localReferences.length && !resources.some((r, i) => r.origins?.length > 1 || r.bytes !== closure.resources[i].bytes))
     return offline || text !== group.text ? finish(refreshHtmlAuthoringConsumer(text)) : group.bytes
-  const { page, embed, embedScript } = embedHtmlMedia(text, closure, warnings, offline, resources)
+  const media = embedHtmlMedia(text, closure, warnings, offline, resources, true)
   const embedModules = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).map(([key, code]) =>
-    [key, /\.css$/i.test(key) ? embed(code) : /\.(?:csv|json)$/i.test(key) ? code : embedScript(code)]))
+    [key, /\.css$/i.test(key) ? media.embed(code) : /\.(?:csv|json)$/i.test(key) ? code : media.embedScript(code)]))
   const overrides = closure.moduleOverrides && Object.fromEntries(Object.entries(closure.moduleOverrides)
     .map(([documentPath, files]) => [documentPath, embedModules(files)]))
-  return finish(await portablePrograms(page, closure.modules && embedModules(closure.modules),
+  const modules = closure.modules && embedModules(closure.modules)
+  return finish(await portablePrograms(media.page, modules,
     async input => {
       const result = await compileHtmlModules(reader ? { ...input, options: { ...input.options, minify: true } } : input)
       if (result.status === 'ready') {
@@ -135,7 +160,7 @@ export async function preparePortableHtml(group: ArtifactGroupInput | OfflineDoc
 /** Image-only author edits share the resource substitution, without invoking
  * offline module compilation or requiring unrelated dependencies to exist. */
 export function embedHtmlMedia(source: string, closure: ExtractHtmlResourcesResult, warnings: string[] = [], offline = false,
-  resources = closure.resources) {
+  resources = closure.resources, portable = false) {
   // Author bindings below still resolve against the original captured bytes.
   const media = new Map(resources.map(resource =>
     [resource.key, 'data:' + resource.mediaType + ';base64,' + Buffer.from(resource.bytes).toString('base64')]))
@@ -150,6 +175,25 @@ export function embedHtmlMedia(source: string, closure: ExtractHtmlResourcesResu
     if (handled.size) htmlSource = patchHtmlAuthoringRecords(htmlSource, records)
     else if (offline) htmlSource = refreshHtmlAuthoringConsumer(htmlSource)
   }
+  // Keep the author copy untouched. A reader stores shared URLs in static
+  // CSS so styles work before scripting. Parser-blocking setters run at the
+  // element's own position, before even a following classic script or film().
+  const shared = new Map<string, string>()
+  if (portable) for (const resource of resources) {
+    if ((resource.origins?.length ?? 0) < 2 || !/^(image|audio|video)\//.test(resource.mediaType)) continue
+    shared.set(resource.key, 'media-' + resource.key.slice(0, 16))
+  }
+  const used = new Set<string>()
+  const expression = (key: string) => {
+    used.add(key)
+    return `document.getElementById("${shared.get(key)}").textContent.match(/data:[^"')\\s]+/)[0]`
+  }
+  const css = (value: string) => embed(value.replace(/url\(\s*(["']?)cw-resource:([a-f0-9]{64})\1\s*\)/gi,
+    (raw, _quote, key) => {
+      if (!shared.has(key)) return raw
+      used.add(key)
+      return 'var(--' + shared.get(key) + ')'
+    }))
   // Resource tokens are string contents. A matching regular expression or comment
   // is author code and must survive even when that resource is present.
   const embedScript = (code: string) => {
@@ -160,7 +204,8 @@ export function embedHtmlMedia(source: string, closure: ExtractHtmlResourcesResu
         if (!['string', 'template', 'invalidTemplate'].includes(token.type.label)) continue
         const raw = code.slice(token.start, token.end)
         if (!raw.includes('cw-resource')) continue
-        result += code.slice(cursor, token.start) + embed(raw)
+        const key = token.type.label === 'string' && /^cw-resource:([a-f0-9]{64})$/.exec(raw.slice(1, -1))?.[1]
+        result += code.slice(cursor, token.start) + (key && shared.has(key) ? expression(key) : embed(raw))
         cursor = token.end
       }
     } catch { return code } // Compilation owns syntax diagnostics.
@@ -168,14 +213,45 @@ export function embedHtmlMedia(source: string, closure: ExtractHtmlResourcesResu
   }
   let page = htmlSource
   if (media.size && htmlSource.includes('cw-resource')) {
-    let cursor = 0
+    let templates = 0
     page = ''
     for (const token of scanHtmlSource(htmlSource).tokens) {
-      if (token.rawKind !== 'script') continue
-      page += embed(htmlSource.slice(cursor, token.span.start)) + embedScript(htmlSource.slice(token.span.start, token.span.end))
-      cursor = token.span.end
+      let raw = htmlSource.slice(token.span.start, token.span.end)
+      if (token.name === 'template') templates += token.kind === 'start-tag' ? 1 : -1
+      if (token.rawKind === 'script') { page += embedScript(raw); continue }
+      if (token.rawKind === 'style') { page += css(raw); continue }
+      let setters = ''
+      if (!templates && token.kind === 'start-tag' && raw.includes('cw-resource')) {
+        for (const attr of [...token.attributes ?? []].reverse()) {
+          if (!attr.valueSpan) continue
+          const start = attr.valueSpan.start - token.span.start, end = attr.valueSpan.end - token.span.start
+          if (attr.name === 'style') {
+            raw = raw.slice(0, start) + css(raw.slice(start, end)) + raw.slice(end)
+            continue
+          }
+          const key = /^cw-resource:([a-f0-9]{64})$/.exec(attr.decodedValue ?? '')?.[1]
+          if (!key || !shared.has(key) || !['src', 'poster'].includes(attr.name)
+              || !['audio', 'video', 'img', 'source'].includes(token.name!)) continue
+          raw = raw.slice(0, attr.span.start - token.span.start) + raw.slice(end + attr.quote.length)
+          setters += `if(!e.hasAttribute("${attr.name}"))e.${attr.name}=${expression(key)};`
+        }
+      }
+      page += embed(raw)
+      if (setters) {
+        const target = token.name === 'audio' || token.name === 'video' ? 'parentElement' : 'previousElementSibling'
+        page += `<script>(s=>{const e=s.${target};${setters}s.remove()})(document.currentScript)</script>`
+      }
     }
-    page += embed(htmlSource.slice(cursor))
   }
-  return { page, embed, embedScript }
+  function withStorage() {
+    if (!used.size) return page
+    const styles = [...used].map(key => {
+      const id = shared.get(key)
+      return `<style id="${id}">:root{--${id}:url("${media.get(key)}")}</style>`
+    }).join('')
+    const at = scanHtmlSource(page).tokens.find(t => !(t.kind === 'doctype' || t.kind === 'comment' || t.kind === 'text' && !page.slice(t.span.start, t.span.end).trim()
+      || t.kind === 'start-tag' && ['html', 'head', 'meta', 'base'].includes(t.name!)))?.span.start ?? 0
+    return page.slice(0, at) + styles + page.slice(at)
+  }
+  return { get page() { return withStorage() }, embed: css, embedScript }
 }

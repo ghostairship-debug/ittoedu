@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "c9328745e38b01c29f7a7909e09ae9e99a5304ec89d467e9806a0c23ddbc87bd",
+  "semanticVersion": "053d626ceb44b04d9aacb582d838163e40ee9becfcdc69bc8bcb65e2967e4996",
   "entries": [
     {
       "id": "ask_user",
@@ -206,7 +206,7 @@
         "html",
         "markdown"
       ],
-      "summary": "视频用 mp4，动图用 gif（无声，startTime 起点秒数，loop 默认循环）。options.duration 必填秒数。交付失败只重试导出。GLX 视频可指定起始页 options.pageId。format=\"html-offline\" 自动内嵌本地引用的 CSS、JS 和图片，生成可独立离线运行的单文件 HTML，无需用 Python 编写打包脚本。GLX 另支持 html-online 和 web-package（读者网页包，不含可编辑源工程）。GLX 可用 options.scope.pageIds 指定交付顺序或用 programPath 交付单个网页程序。"
+      "summary": "视频用 mp4，动图用 gif（无声，startTime 起点秒数，loop 默认循环）。options.duration 必填秒数。交付失败只重试导出。GLX 视频可指定起始页 options.pageId。format=\"html-offline\" 自动内嵌本地引用的 CSS、JS 和图片，生成可独立离线运行的单文件 HTML，无需用 Python 编写打包脚本。需保留相对文件时，独立 HTML 和 GLX 可用 web-package（网页包）。GLX 另支持 html-online。GLX 可用 options.scope.pageIds 指定交付顺序或用 programPath 交付单个网页程序。"
     },
     {
       "id": "file.archive",

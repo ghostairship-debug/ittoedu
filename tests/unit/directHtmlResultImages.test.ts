@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { JSDOM } from 'jsdom'
 import { expect, it, onTestFinished } from 'vitest'
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
@@ -29,13 +30,19 @@ it('packages a shared result used by the page and its named script and styleshee
   const closure = await captureHtmlClosure({ html: page.source, portableData: true,
     siblingFiles: new Map(Object.entries(page.resources.assets)) })
   const bytes = await preparePortableHtml({ filename: 'index.html', text: page.source, closure }, [], { readerProfile: 'uncompressed' })
-  const dom = new JSDOM(Buffer.from(bytes).toString(), { runScripts: 'dangerously' })
+  // JSDOM returns the literal var() expression instead of the computed URL.
+  const browser = await launchTestChromium()
   try {
-    const [first, other] = dom.window.document.images
-    expect(other.src).toBe(first.src)
-    expect(dom.window.getComputedStyle(dom.window.document.body).backgroundImage).toContain(first.src)
-    expect((await sharp(Buffer.from(first.src.split(',')[1]!, 'base64')).metadata()).width).toBe(49)
-  } finally { dom.window.close() }
+    const tab = await browser.newPage({ offline: true })
+    const html = new TextDecoder().decode(bytes)
+    await tab.setContent(html)
+    const [first, other, background] = await tab.evaluate(() => [document.images[0].src,
+      document.images[1].src, getComputedStyle(document.body).backgroundImage])
+    expect(other).toBe(first)
+    expect(background).toContain(first)
+    expect((await sharp(Buffer.from(first.split(',')[1]!, 'base64')).metadata()).width).toBe(49)
+    expect(html.split(first.split(',')[1])).toHaveLength(2)
+  } finally { await browser.close() }
 })
 
 it('locates the sole unnamed script in direct HTML output and resolves script-only results', async () => {

@@ -1,8 +1,9 @@
-import { parse } from 'acorn'
+import { moduleImportReferences } from '../../../shared/runtime/moduleImportReferences'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { threeModule } from './threeModule'
 import { loadRuntimeEsbuild } from '../../../core/delivery/esbuildRuntime'
 
 const BARE_PACKAGE = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*(?:@[a-z0-9._~^+-]+)?(?:\/[a-z0-9._~@+-]+)*$/i
@@ -25,21 +26,24 @@ export function isBarePackageSpecifier(specifier: string): boolean {
   return BARE_PACKAGE.test(specifier)
 }
 
-function packageName(specifier: string): string {
-  const parts = specifier.split('/')
-  const head = specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]!
-  const at = head.startsWith('@') ? head.indexOf('@', 1) : head.indexOf('@')
-  return at > 0 ? head.slice(0, at) : head
+const installedRoot = path.resolve(__dirname, '../../../..')
+
+async function installedVersion(root: string, name: string): Promise<string | undefined> {
+  const file = path.join(root, 'node_modules', name, 'package.json')
+  const manifest = await readFile(file, 'utf8').catch(() => undefined)
+  if (manifest) return JSON.parse(manifest).version
 }
 
-function stripVersion(specifier: string): string {
-  const parts = specifier.split('/')
-  const idx = specifier.startsWith('@') ? 1 : 0
-  const seg = parts[idx]
-  if (!seg) return specifier
-  const at = seg.indexOf('@')
-  if (at > 0) parts[idx] = seg.slice(0, at)
-  return parts.join('/')
+export async function threeVersion(): Promise<string> {
+  if (__filename.endsWith('.js')) return readFile(path.join(__dirname, 'three.version'), 'utf8')
+  const version = await installedVersion(installedRoot, 'three')
+  if (!version) throw new Error('未找到本机 three 版本')
+  return version
+}
+
+function packageParts(specifier: string) {
+  const [, name, version, subpath] = /^((?:@[^/]+\/)?[^@/]+)(?:@([^/]+))?(.*)$/.exec(specifier)!
+  return { name: name!, version, subpath: subpath! }
 }
 
 async function resolveCacheDir(explicit?: string): Promise<string> {
@@ -54,25 +58,17 @@ async function resolveCacheDir(explicit?: string): Promise<string> {
   return path.join(os.tmpdir(), 'guoling-module-cache')
 }
 
-async function findLocalPackageRoot(specifier: string, entry?: string): Promise<string | undefined> {
-  if (/@[0-9]/.test(specifier.replace(/^@[^/]+\//, ''))) return undefined
-  const pkg = packageName(specifier)
-  const candidates: string[] = []
+async function findLocalPackage(name: string, version?: string, entry?: string) {
+  const candidates = new Set<string>()
   if (entry) {
     let dir = path.dirname(path.resolve(entry))
-    for (let depth = 0; depth < 6; depth++) {
-      candidates.push(dir)
-      const parent = path.dirname(dir)
-      if (parent === dir) break
-      dir = parent
-    }
+    while (!candidates.has(dir)) { candidates.add(dir); dir = path.dirname(dir) }
   }
-  if (!__filename.endsWith('.js')) candidates.push(path.resolve(__dirname, '../../../..'))
+  candidates.add(installedRoot)
   for (const root of candidates) {
-    const target = path.join(root, 'node_modules', ...pkg.split('/'))
-    if (await stat(target).then(s => s.isDirectory(), () => false)) return root
+    const actual = await installedVersion(root, name)
+    if (actual && (!version || actual === version)) return { root, version: actual }
   }
-  return undefined
 }
 
 async function bundleFromLocal(specifier: string, root: string): Promise<Buffer> {
@@ -80,7 +76,7 @@ async function bundleFromLocal(specifier: string, root: string): Promise<Buffer>
   const external = specifier.startsWith('three/') ? ['three'] : []
   const result = await build({
     absWorkingDir: root,
-    entryPoints: [stripVersion(specifier)],
+    entryPoints: [specifier],
     bundle: true,
     platform: 'browser',
     format: 'esm',
@@ -93,28 +89,15 @@ async function bundleFromLocal(specifier: string, root: string): Promise<Buffer>
   return Buffer.from(result.outputFiles[0].contents)
 }
 
-function externalSources(code: string): string[] {
-  const program = parse(code, { ecmaVersion: 'latest', sourceType: 'module' })
-  const sources: string[] = []
-  for (const item of program.body) {
-    if ((item.type === 'ImportDeclaration' || item.type === 'ExportAllDeclaration' || item.type === 'ExportNamedDeclaration')
-      && item.source && typeof item.source.value === 'string') {
-      sources.push(item.source.value)
-    }
-  }
-  return [...new Set(sources)]
-}
-
 function stripSourceMapComment(code: string): string {
   return code.replace(/\n?\/\/# sourceMappingURL=[^\r\n]*\s*$/u, '')
 }
 
-async function fetchEsmBundle(specifier: string, fetcher: typeof fetch): Promise<Buffer> {
-  const isThreeAddon = specifier.startsWith('three/')
-  const entryPath = isThreeAddon
-    ? `three@0.185.0/${specifier.slice('three/'.length)}?external=three&bundle&target=es2022`
-    : `${specifier}?bundle&target=es2022`
-  let url = `${ESM_ORIGIN}/${entryPath}`
+async function fetchEsmBundle(specifier: string, fetcher: typeof fetch) {
+  const { name, subpath } = packageParts(specifier)
+  const isThreeAddon = name === 'three' && !!subpath
+  let url = `${ESM_ORIGIN}/${specifier}?${isThreeAddon ? 'external=three&' : ''}bundle&target=es2022`
+  let version: string | undefined
   let code = ''
   for (let hop = 0; hop < 3; hop++) {
     const response = await fetcher(url, { signal: AbortSignal.timeout(45_000) })
@@ -123,10 +106,14 @@ async function fetchEsmBundle(specifier: string, fetcher: typeof fetch): Promise
     if (contentType && !/javascript|ecmascript|text\/plain/i.test(contentType))
       throw new Error(`非 JS 响应类型：${contentType}`)
     code = stripSourceMapComment(await response.text())
-    const sources = externalSources(code)
+    for (const source of [url, response.url, response.headers.get('x-esm-path')]) {
+      const part = source?.split('/' + name + '@')[1]
+      version = part?.match(/^(\d+\.\d+\.\d+(?:-[\w.-]+)?)(?:[/?]|$)/)?.[1] ?? version
+    }
+    const sources = [...new Set(moduleImportReferences(code).flatMap(ref => ref.reference ?? []))]
     const allowed = isThreeAddon ? new Set(['three']) : new Set<string>()
     const unresolved = sources.filter(s => !allowed.has(s))
-    if (!unresolved.length) return Buffer.from(code, 'utf8')
+    if (!unresolved.length) return { bytes: Buffer.from(code, 'utf8'), version }
     const next = unresolved.length === 1 && unresolved[0]!.startsWith('/') ? unresolved[0] : undefined
     if (!next) throw new Error(`模块仍含未打包外部依赖：${unresolved.slice(0, 3).join('、')}`)
     url = `${ESM_ORIGIN}${next}`
@@ -146,41 +133,52 @@ async function writeCacheAtomic(file: string, bytes: Buffer) {
  * so preview, video capture and offline standalone export work without CDN. */
 export async function resolveThirdPartyModule(specifier: string, options: ThirdPartyModuleOptions = {}): Promise<Buffer | undefined> {
   if (!isBarePackageSpecifier(specifier)) return undefined
+  const { name, subpath, version: requested } = packageParts(specifier)
+  if (name === 'three' && !subpath && requested === await threeVersion()) return threeModule()
   const cacheDir = await resolveCacheDir(options.cacheDir)
-  const key = createHash('sha256').update(specifier).digest('hex').slice(0, 24)
-  const safeName = specifier.replace(/[^a-z0-9._-]+/gi, '_').slice(0, 48)
-  const cacheFile = path.join(cacheDir, `${safeName}-${key}.mjs`)
-  const dedupeKey = `${cacheFile}::${options.entry ?? ''}::${options.allowRemote ?? ''}`
-
+  const version = requested ?? (name === 'three' ? await threeVersion() : undefined)
+  const local = await findLocalPackage(name, version, options.entry)
+  const hash = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 24)
+  const request = name + (version ? '@' + version : '') + subpath
+  const project = options.entry ? path.dirname(path.resolve(options.entry)) : ''
+  const lock = path.join(cacheDir, hash(JSON.stringify([project, request])) + '.json')
+  const file = (source: string, actual: string) => path.join(cacheDir, hash(JSON.stringify([source, name, actual, subpath])) + '.mjs')
+  const remote = options.allowRemote ?? (!!options.fetcher || !process.env.VITEST || process.env.GUOLING_ALLOW_REMOTE_MODULES === '1')
+  const dedupeKey = JSON.stringify([lock, local, remote])
   const existing = inFlight.get(dedupeKey)
   if (existing) return existing
-
   const task = (async () => {
-    const cached = await readFile(cacheFile).catch(() => undefined)
-    if (cached?.length) return cached
-
-    const localRoot = await findLocalPackageRoot(specifier, options.entry)
-    if (localRoot) {
-      try {
-        const bundled = await bundleFromLocal(specifier, localRoot)
-        await writeCacheAtomic(cacheFile, bundled)
-        return bundled
-      } catch { /* fall through to remote if permitted */ }
-    }
-
-    const remoteAllowed = options.allowRemote ?? (!!options.fetcher || !process.env.VITEST || process.env.GUOLING_ALLOW_REMOTE_MODULES === '1')
-    if (!remoteAllowed) return undefined
-
-    try {
-      const bytes = await fetchEsmBundle(specifier, options.fetcher ?? fetch)
-      await writeCacheAtomic(cacheFile, bytes)
+    const pin = await readFile(lock, 'utf8').then(data => JSON.parse(data)).catch(() => undefined)
+    async function remember(source: string, version: string, bytes: Buffer) {
+      if (pin?.source !== source || pin?.version !== version)
+        await writeCacheAtomic(lock, Buffer.from(JSON.stringify({ request, source, version })))
       return bytes
+    }
+    if (local) {
+      const target = file(local.root, local.version)
+      const cached = await readFile(target).catch(() => undefined)
+      if (cached?.length) return remember(local.root, local.version, cached)
+      try {
+        const bytes = await bundleFromLocal(name + subpath, local.root)
+        await writeCacheAtomic(target, bytes)
+        return remember(local.root, local.version, bytes)
+      } catch (error) { if (!remote && pin?.source !== ESM_ORIGIN) throw error }
+    }
+    if (pin?.request === request && (!local || pin.version === local.version)) {
+      const cached = await readFile(file(pin.source, pin.version)).catch(() => undefined)
+      if (cached?.length) return cached
+    }
+    if (!remote) return undefined
+    try {
+      const result = await fetchEsmBundle(local ? name + '@' + local.version + subpath : request, options.fetcher ?? fetch)
+      const actual = result.version ?? 'content-' + hash(result.bytes.toString())
+      await writeCacheAtomic(file(ESM_ORIGIN, actual), result.bytes)
+      return remember(ESM_ORIGIN, actual, result.bytes)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       throw new Error(`无法自动获取并打包第三方模块 "${specifier}"：${message}`)
     }
   })()
-
   inFlight.set(dedupeKey, task)
   try { return await task }
   finally { inFlight.delete(dedupeKey) }

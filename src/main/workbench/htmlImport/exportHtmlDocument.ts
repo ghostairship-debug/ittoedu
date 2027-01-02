@@ -5,7 +5,7 @@ import type { HtmlDocumentExportRequest } from '../../../shared/workbench/htmlDo
 import { writeHtmlFile } from '../../fileDialogs'
 import type { DocumentHostService } from '../DocumentHostService'
 import { captureViteExport, usesViteTransforms, type HtmlBuildControl } from './viteExport'
-import { portableHtmlWarnings, preparePortableHtml } from './preparePortableHtml'
+import { preparePortableHtml } from './preparePortableHtml'
 import { htmlNavigationPaths } from '../selectedExport'
 
 type HtmlCapture = Awaited<ReturnType<DocumentHostService['captureHtmlExport']>>
@@ -58,7 +58,7 @@ export async function exportHtmlDocument(window: BrowserWindow, documents: Docum
     bytes = await preparePortableHtml(captured, warnings, options)
   }
   if (control?.signal.aborted) return null
-  const { filename, sourcePath, closure } = captured
+  const { filename, sourcePath } = captured
   const sourcePaths = htmlSourcePaths(documents, captured, build?.entry)
   if (build) sourcePaths.push(...capturedPaths(original))
   const result = await writeHtmlFile(window, path.parse(filename).name + ' - 离线.html', {
@@ -67,6 +67,5 @@ export async function exportHtmlDocument(window: BrowserWindow, documents: Docum
   if (!result) return null
   if (build) warnings.unshift(build.status)
   if (captured.notice) warnings.push((build?.fresh ? '新构建中' : '已有构建中') + captured.notice)
-  warnings.push(...portableHtmlWarnings(closure))
   return warnings.length ? { ...result, warning: warnings.join(' ') } : result
 }

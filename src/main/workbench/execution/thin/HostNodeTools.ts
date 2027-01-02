@@ -21,7 +21,7 @@ import type { ModelJsonObject } from '../../../../shared/workbench/modelProvider
 import { localSoundCues, localSoundNotation } from '../../../../shared/workbench/localSoundCues'
 import { nodeSchemas, produceModeGuide, type AuthorCheck } from './nodeSchemas'
 import { mediaFileInput, wavDuration } from '../../admittedMediaResource'
-import { inlineThreeGuide } from '../../htmlImport/packagedModules'
+import { usesPackage } from '../../htmlImport/packagedModules'
 import { transcodeGeneratedImage } from '../../images/imageTranscode'
 import { MediaSubmissionError, type MediaGenerateInput, type MediaStartResult } from '../../media/MediaCapabilityService'
 import { contactSheetFrameBudget, stitchContactSheets } from '../contactSheet'
@@ -38,8 +38,8 @@ export type { GuolingToolProjection, BrainToolExecutor }
 
 const authorBrief = `你是作品的独立作者。按用户要求直接创作，保留当前稿里的手改。所有路径相对工程根目录。
 用 write 写入文件，patch 局改。仅在交稿的最后一次调用设 write(done: true) 或 patch(done: true)。宿主负责保存和交付。
-image 可生成或编辑图片。离线单页 HTML 导出时宿主自动内联并压缩本地图片。
-${inlineThreeGuide}`
+image 可生成或编辑图片。离线单页 HTML 导出时宿主自动内联并压缩本地图片。`
+const moduleGuide = '已有稿使用 npm 裸模块，预览和离线导出会按需打包依赖，可沿用原导入。'
 const checkGuide = '完成后会集中核查一次。请在最后一次 write 或 patch 随 done:true 附 check，一批选齐关键画面，省略时自动取样。'
 const observeGuide = '只核查指定作品。集中查看所问时刻，按时间和位置报告白屏、截断、遮挡、错位或音画脱节等客观问题，区分未核实项。只回报结论，不改稿。'
 export const AUTHOR_SYSTEM_PROMPT = `${authorBrief}
@@ -453,7 +453,8 @@ export class HostNodeTools {
   async environmentFacts(continuing: boolean, signal: AbortSignal) {
     if (!this.target) return ''
     const name = this.baselineName(this.relative(this.target))
-    if (continuing && this.files[name]) return '' // humanChanges already reports changes to known drafts.
+    // humanChanges already reports changes to known drafts.
+    if (continuing && this.files[name]) return usesPackage(this.files[name].text ?? '') ? moduleGuide : ''
     const facts: string[] = []
     if (!continuing) {
       const entries = await this.directory('.')
@@ -466,6 +467,7 @@ export class HostNodeTools {
     const doc = current && this.authorView(name, current).doc
     facts.push('目标文件 ' + JSON.stringify(name) + (doc
       ? ` 已有（${doc.model.source.length} 字符，修订号 ${doc.revision}）` : ' 新建（尚未存在）'))
+    if (doc && /\.html?$/i.test(name) && usesPackage(doc.model.source)) facts.push(moduleGuide)
     if (!continuing && doc && doc.model.source.length <= 32_768) {
       this.files[name] = authorFile(doc.model.source, doc.revision)
       facts.push('当前稿源码（已读，可直接 patch）\n' + doc.model.source)

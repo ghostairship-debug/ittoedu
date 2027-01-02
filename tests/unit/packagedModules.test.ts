@@ -1,10 +1,10 @@
 // @vitest-environment node
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { packageHtmlModules } from '../../src/main/workbench/htmlImport/packagedModules'
-import { isBarePackageSpecifier } from '../../src/main/workbench/htmlImport/thirdPartyModule'
+import { isBarePackageSpecifier, resolveThirdPartyModule, threeVersion } from '../../src/main/workbench/htmlImport/thirdPartyModule'
 import { extractHtmlResources } from '../../src/core/htmlImport/extractHtmlResources'
 import { preparePortableHtml } from '../../src/main/workbench/htmlImport/preparePortableHtml'
 import { inspectHtmlSource } from '../../src/shared/html/htmlSourceStructure'
@@ -115,7 +115,7 @@ it('mechanically fetches, caches and embeds bare third-party npm ESM modules and
   }) as unknown as typeof fetch
 
   const source = '<head></head><script type="module">import Phaser from "phaser@3";import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";console.log(Phaser, RoundedBoxGeometry)</script>'
-  const first = await packageHtmlModules(source, undefined, undefined, false, { cacheDir, fetcher, allowRemote: true })
+  const first = await packageHtmlModules(source, undefined, undefined, { cacheDir, fetcher, allowRemote: true })
   const map = JSON.parse(/<script type="importmap">(.*?)<\/script>/.exec(first)![1]).imports
   expect(map['phaser@3']).toMatch(/^data:text\/javascript;base64,/)
   expect(Buffer.from(map['phaser@3'].split(',')[1], 'base64').toString('utf8')).toBe('export const VERSION = "3.90.0";\nexport default { VERSION };')
@@ -124,11 +124,38 @@ it('mechanically fetches, caches and embeds bare third-party npm ESM modules and
   expect(fetcher).toHaveBeenCalledTimes(2)
 
   // Second call hits local disk cache with zero network requests.
-  const second = await packageHtmlModules(source, undefined, undefined, false, { cacheDir, fetcher, allowRemote: true })
+  const second = await packageHtmlModules(source, undefined, undefined, { cacheDir, fetcher, allowRemote: true })
   expect(second).toBe(first)
   expect(fetcher).toHaveBeenCalledTimes(2)
 
+  const locks = await Promise.all((await readdir(cacheDir)).filter(n => n.endsWith('.json')).map(async name =>
+    JSON.parse(await readFile(path.join(cacheDir, name), 'utf8'))))
+  expect(locks).toContainEqual({ request: 'phaser@3', source: 'https://esm.sh', version: '3.90.0' })
+  expect(await resolveThirdPartyModule('phaser@3', { cacheDir, allowRemote: false })).toBeDefined()
+
   // Author-owned importmap overrides host bundling.
   const owned = '<script type="importmap">{"imports":{"phaser@3":"./custom-phaser.js"}}</script><script type="module">import Phaser from "phaser@3"</script>'
-  expect(await packageHtmlModules(owned, undefined, undefined, false, { cacheDir, fetcher, allowRemote: true })).toBe(owned)
+  expect(await packageHtmlModules(owned, undefined, undefined, { cacheDir, fetcher, allowRemote: true })).toBe(owned)
+})
+
+it('thirdPartyModule separates installation roots and resolved versions, including matching exact pins', async () => {
+  const cacheDir = await mkdtemp(path.join(os.tmpdir(), 'npm-projects-'))
+  onTestFinished(() => rm(cacheDir, { recursive: true, force: true }))
+  const fetcher = vi.fn<typeof fetch>()
+  for (const [project, version, value] of [['a', '1.0.0', 'APPLE'], ['b', '1.0.0', 'BANANA'], ['a', '2.0.0', 'APRICOT']]) {
+    const dir = path.join(cacheDir, project, 'node_modules', '@test', 'fruit')
+    await mkdir(dir, { recursive: true })
+    await writeFile(path.join(dir, 'package.json'), JSON.stringify({ version, main: 'index.js' }))
+    await writeFile(path.join(dir, 'index.js'), 'export default "' + value + '"')
+    const entry = path.join(cacheDir, project, 'index.html')
+    for (const name of ['@test/fruit', '@test/fruit@' + version]) {
+      const result = await packageHtmlModules('<script type="module">import "' + name + '"</script>', undefined, entry, { cacheDir, fetcher })
+      expect(Buffer.from(result.split('base64,')[1].split('"')[0], 'base64').toString()).toContain(value)
+    }
+  }
+  const version = await threeVersion()
+  expect(version).toBe(JSON.parse(await readFile('node_modules/three/package.json', 'utf8')).version)
+  const addon = await resolveThirdPartyModule('three@' + version + '/addons/geometries/RoundedBoxGeometry.js', { cacheDir, fetcher })
+  expect(addon?.toString()).toContain('from"three"')
+  expect(fetcher).not.toHaveBeenCalled()
 })
