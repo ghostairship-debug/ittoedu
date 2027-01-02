@@ -20,7 +20,7 @@ export { resolveHtmlProbe }
 export function htmlPreviewSource(frame: HTMLIFrameElement) {
   const { documentId, epoch, revision, linkedSourceVersion } = frame.dataset
   if (!documentId || !epoch || revision === undefined) return
-  return { documentId, epoch, revision: Number(revision), linkedSourceVersion,
+  return { documentId, epoch, revision: Number(revision), linkedSourceVersion, film: owners.get(frame)?.broker.readFilm(),
     current: () => frame.dataset.documentId === documentId && frame.dataset.epoch === epoch
       && frame.dataset.revision === revision && frame.dataset.linkedSourceVersion === linkedSourceVersion }
 }

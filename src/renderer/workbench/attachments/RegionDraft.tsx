@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { ChevronDown, Pencil, Pin, PinOff, RefreshCw, X } from 'lucide-react'
 import type { InputAttachmentReference } from '../../../shared/workbench/attachments'
 import type { ExecutionDocumentReference } from '../../../shared/workbench/executionDesktop'
-import { candidateSummary, comparisonSources, playbackLabel, regionSummary } from '../../../shared/workbench/visualRegion'
+import { candidateSummary, comparisonSources, moveSummary, playbackLabel, regionSummary } from '../../../shared/workbench/visualRegion'
 import { DismissibleError } from '../../ui/DismissibleError'
 import { shortReferenceName } from '../ReferenceScopePicker'
 import { VisualRegionButton, type VisualRegionHandle } from '../regions/VisualRegionButton'
@@ -241,10 +241,11 @@ export const RegionDraft = forwardRef<RegionDraftHandle, RegionDraftProps>(funct
         const hit = r?.candidates.find(candidate => candidate.role === 'hit')
         const target = hit?.text || (hit && candidateSummary(hit))
         const replay = r && playbackLabel(r)
-        const label = [replay, r?.file, page, r?.sheet, target].filter(Boolean).join(' · ') || '画面选区'
+        const move = r?.moveTarget && moveSummary(r.moveTarget)
+        const label = [move, replay, r?.file, page, r?.sheet, target].filter(Boolean).join(' · ') || '画面选区'
         const sameDocument = r?.documentId && props.reference?.documentId === r.documentId
         const showPage = page && !(sameDocument && r?.page !== undefined && props.reference?.htmlFocus?.page?.index === r.page)
-        const caption = replay ?? (!shortcut ? label : [
+        const caption = move ?? replay ?? (!shortcut ? label : [
           !sameDocument && r?.file && shortReferenceName(r.file, 7), showPage && page, r?.sheet, target,
         ].filter(Boolean).join(' · '))
         const referenceOnly = value && stale(value)
@@ -256,7 +257,7 @@ export const RegionDraft = forwardRef<RegionDraftHandle, RegionDraftProps>(funct
             onClick={() => void show(id)}>
             {value && !loading && <Thumbnail key={value.attachmentId} value={value} />}
             {loading ? <span>{model.pending.some(job => job.id === id && job.replayId) ? '正在复演…' : '正在生成截图…'}</span>
-              : caption && <span style={replay ? { maxWidth: 'none' } : undefined}>{caption}</span>}
+              : caption && <span style={replay || move ? { maxWidth: 'none' } : undefined}>{caption}</span>}
           </button>
           {!!r?.comparison?.frames.length && <small>{r.comparison.frames.length + 1} 图</small>}
           {referenceOnly && <small title="仅作画面参考">仅参考</small>}

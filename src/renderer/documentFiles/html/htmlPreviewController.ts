@@ -3,7 +3,7 @@ import { decodeHtmlEntities } from '../../../shared/html/htmlSourceScanner'
 import type { ComponentAuthorRecord, HtmlSelectedObject, VisualStyleEdit } from '../../../shared/html/preview/contracts'
 import {
   acceptHtmlPreviewPageMessage, htmlPreviewPageMessageSchema, HTML_PREVIEW_TARGET_MAX,
-  type HtmlElementProbe, type HtmlPointProbeRequest, type HtmlPreviewEditOutcome, type HtmlPreviewLease, type HtmlPreviewResolvedTarget, type HtmlPreviewRequest, type HtmlTextStyleRange,
+  type FilmCommand, type FilmState, type HtmlElementProbe, type HtmlPointProbeRequest, type HtmlPreviewEditOutcome, type HtmlPreviewLease, type HtmlPreviewResolvedTarget, type HtmlPreviewRequest, type HtmlTextStyleRange,
 } from '../../../shared/workbench/htmlPreview'
 import { htmlPreviewBindingVersion, htmlPreviewTargetReportSchema } from '../../../shared/workbench/htmlPreview'
 import type { z } from 'zod'
@@ -40,6 +40,7 @@ export interface HtmlPreviewControllerEvents {
   onTarget(target: HtmlSelectedTarget | null, issue?: string, probes?: HtmlElementProbe[], objects?: HtmlSelectedObject[]): void
   onInspectionLost?(): void
   onInspectionMoved?(rect: HtmlElementProbe['rect']): void
+  onFilmStage?(state?: FilmState): void
   onReady(sectionCount: number, ambiguous: boolean): void
   onDiagnostics?(messages: string[]): void
   onEditModeReady(enabled: boolean): void
@@ -82,6 +83,23 @@ function sameReloadedField(before: HtmlTargetReport, after: HtmlTargetReport): b
 
 /** Renderer broker. The opaque page only reports observations; all writes go through Main. */
 export class HtmlPreviewController {
+  private film?: FilmState
+  private filmListeners = new Set<() => void>()
+  readFilm = () => this.film
+  subscribeFilm = (notify: () => void) => {
+    this.filmListeners.add(notify)
+    return () => this.filmListeners.delete(notify)
+  }
+  controlFilm(command: FilmCommand) {
+    if (this.active && this.visible && !this.reloading && this.film)
+      this.iframe.contentWindow?.postMessage({ type: 'html-preview.film', loadId: this.lease.loadId, ...command }, '*')
+  }
+  private updateFilm(state?: FilmState) {
+    const previous = this.film
+    this.film = state
+    if (state?.width !== previous?.width || state?.height !== previous?.height) this.events.onFilmStage?.(state)
+    for (const notify of this.filmListeners) notify()
+  }
   private revision: number
   private bindingVersion: number
   private lastSeq = -1
@@ -168,7 +186,8 @@ export class HtmlPreviewController {
     if (this.reloading && message.event !== 'ready') return
     if (!acceptHtmlPreviewPageMessage(message, { leaseId: this.lease.leaseId, loadId: this.lease.loadId, lastSeq: this.lastSeq }).accept) return
     if (message.event !== 'ready') this.lastSeq = message.seq
-    if (message.event === 'ready') { this.lastSeq = -1; this.reloading = false; this.events.onReady(message.sectionCount, message.sectionsAmbiguous) }
+    if (message.event === 'film') { this.updateFilm(message.state); return }
+    if (message.event === 'ready') { this.updateFilm(); this.lastSeq = -1; this.reloading = false; this.events.onReady(message.sectionCount, message.sectionsAmbiguous) }
     if (message.event === 'element-probes') this.inspections.get(message.requestId)?.(message.probes)
     if (this.visible && message.event === 'image-drag') this.events.onImageDrag?.(message.origin, message.cancelled)
     if (this.visible && message.event === 'image-file-drag') this.events.onImageFileDrag?.(message.point, message.file)

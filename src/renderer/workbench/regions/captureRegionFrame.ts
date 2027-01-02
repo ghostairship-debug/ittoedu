@@ -85,7 +85,7 @@ function freezeLocation(frame: HTMLIFrameElement | null, bounds: Box, location: 
   if (!width || !height || !frame.clientWidth || !frame.clientHeight) return () => location
   const historical = { ...location, revision: undefined }
   if (!source || source.documentId !== location.documentId) return () => historical
-  const frozen = { ...location, revision: source.revision, replayView: { epoch: source.epoch, linkedSourceVersion: source.linkedSourceVersion,
+  const frozen = { ...location, time: source.film?.position, revision: source.revision, replayView: { epoch: source.epoch, linkedSourceVersion: source.linkedSourceVersion,
     viewport: { width: frame.clientWidth, height: frame.clientHeight },
     box: { x: x - bounds.x, y: y - bounds.y, width, height } } }
   return () => frame.isConnected && source.current() ? frozen : historical
@@ -118,7 +118,7 @@ export function armRegionPoint(documents: readonly ExecutionDocumentReference[])
         from: container.address.from, to: container.address.to })
     }
     const region = visualRegionSchema.parse({ ...source, mode: 'point', capturedAt, point, output: visibleReadout(frame, bounds, hit?.output),
-      time: hit?.mediaTime, viewport: { width, height }, crop: { x: 0, y: 0, width, height }, candidates })
+      time: hit?.mediaTime ?? ('time' in source ? source.time : undefined), viewport: { width, height }, crop: { x: 0, y: 0, width, height }, candidates })
     return { bytes: base64ToBytes(dataUrl.slice(dataUrl.indexOf(',') + 1)), region }
   }
   return { bounds, take }

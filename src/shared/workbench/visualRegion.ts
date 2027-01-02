@@ -10,6 +10,7 @@ export const maxRegionImageSide = 2560
 export const regionFrameRequestSchema = z.object({
   requestId: z.uuid(), documentId: identifier, epoch: identifier, revision: index, viewport,
   seconds: z.array(seconds.max(3600)).min(1).max(2),
+  fps: z.number().positive().max(240).optional(),
   wholeFrame: z.literal(true).optional(),
   linkedSourceVersion: identifier.optional(),
 }).strict()
@@ -21,6 +22,7 @@ export const visualRegionSchema = z.object({
   id: identifier.optional(), number: z.number().int().positive().optional(),
   pinned: z.boolean().optional(), originMessage: identifier.optional(),
   mode: z.enum(['rectangle', 'brush', 'mixed', 'point']),
+  moveTarget: z.object({ x: index, y: index, dx: z.int(), dy: z.int() }).strict().optional(),
   point: z.object({ x: index, y: index }).strict().optional(),
   output: z.string().max(160).optional(),
   annotated: z.literal(true).optional(),
@@ -68,6 +70,9 @@ export const visualRegionSchema = z.object({
     || item.from !== undefined && item.to !== undefined && item.from < item.to)).max(32),
   truncated: z.boolean().optional(),
 }).strict().refine(value => value.crop.x + value.crop.width <= value.viewport.width && value.crop.y + value.crop.height <= value.viewport.height)
+  .refine(({ moveTarget: target, crop, viewport }) => !target ||
+    target.x === crop.x + target.dx && target.y === crop.y + target.dy &&
+    target.x + crop.width <= viewport.width && target.y + crop.height <= viewport.height)
 export type VisualRegion = z.infer<typeof visualRegionSchema>
 export const comparisonSources = { playback: '隔离复演', trial: '现场试播', timeline: '时间轴预演' } as const
 
@@ -93,9 +98,14 @@ export function orderRegionReferences<T extends { region?: VisualRegion }>(refs:
   return refs.map(ref => ref.region?.number ? numbered[i++] : ref)
 }
 
+export function moveSummary({ x, y, dx, dy }: NonNullable<VisualRegion['moveTarget']>) {
+  return `移至 (${x}, ${y})，位移 (${dx}, ${dy})`
+}
+
 export function regionSummary(region: VisualRegion): string {
   const mode = playbackLabel(region) ?? { rectangle: '矩形框选', brush: '自由涂抹', mixed: '组合选区', point: '播放中点选' }[region.mode]
   return [mode, region.annotated && '已标绘', region.file, region.page === undefined ? undefined : `第 ${region.page + 1} 页`, region.pageName, region.sheet,
+    region.moveTarget && moveSummary(region.moveTarget),
     region.point && `按下位置 (${region.point.x}, ${region.point.y})`, region.output,
     region.time !== undefined && `${region.time} 秒`, region.point && '截图可能与点选相隔数帧',
     region.trialSeconds !== undefined && `现场试播 ${region.trialSeconds} 秒`,

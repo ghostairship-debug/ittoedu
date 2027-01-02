@@ -100,6 +100,7 @@ function runPlayer(bind: typeof bindPlaybackControls, { title, width, height, du
     const key = Symbol.for('guoling.export.clock')
     const clock = Reflect.get(win, key)
     if (!clock) throw new Error('未能启动动画时钟。')
+    await Reflect.get(win, Symbol.for('guoling.playback.stage'))?.waitAssetsReady()
     const result = await win.eval(stage) ?? {}
     // ResizeObserver must see the final stage before the first canvas draw.
     await clock.paint()

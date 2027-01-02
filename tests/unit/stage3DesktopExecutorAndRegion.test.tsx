@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ExecutionAssistant } from '../../src/renderer/workbench/ExecutionAssistant'
+import * as preview from '../../src/renderer/documentFiles/html/htmlRegionTargets'
 import { officeFocus } from '../../src/renderer/workbench/officeFocus'
 import type { AcpHostSnapshot } from '../../src/shared/workbench/acp'
 import type { ConversationRecord } from '../../src/shared/workbench/conversations'
@@ -198,6 +199,39 @@ function canvasFixture() {
   return drawImage
 }
 
+it('拖移像素框保留原截图和时刻，可重置，确认只加入草稿，由用户回车提交', async () => {
+  const { draft, executionDesktop, prepareSend } = htmlAssistant()
+  const current = preview.htmlPreviewSource
+  vi.spyOn(preview, 'htmlPreviewSource').mockImplementation(frame => ({ ...current(frame)!,
+    film: { duration: 15, position: 3.25, playing: false, ...viewport, fps: 24, renderMode: 'absolute', assetsReady: true } }))
+  canvasFixture()
+  await chooseCodex()
+  fireEvent.click(button('选区'))
+  const area = await screen.findByLabelText('在画面上拖动选择区域')
+  vi.spyOn(area, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 60, 640, 360))
+  polyfill(area, 'setPointerCapture', vi.fn())
+  const drag = (x: number, y: number, endX: number, endY: number) => {
+    fireEvent.pointerDown(area, { pointerId: 1, button: 0, clientX: x, clientY: y })
+    fireEvent.pointerMove(area, { pointerId: 1, clientX: endX, clientY: endY })
+    fireEvent.pointerUp(area, { pointerId: 1, clientX: endX, clientY: endY })
+  }
+  drag(80, 100, 200, 180)
+  drag(90, 110, 160, 190)
+  expect(area.querySelector('[data-moved=true]')).toBeTruthy()
+  fireEvent.click(button('重置目标'))
+  expect(area.querySelector('[data-moved=true]')).toBeNull()
+  drag(90, 110, 160, 190)
+  fireEvent.click(button('引用截图'))
+  const region = { time: 3.25, crop: { x: 60, y: 40, width: 120, height: 80 }, moveTarget: { x: 130, y: 120, dx: 70, dy: 80 } }
+  await waitFor(() => expect(draft.mock.calls.at(-1)?.[0].attachments?.[0].region).toMatchObject(region))
+  expect(prepareSend).not.toHaveBeenCalled()
+  expect(executionDesktop).not.toHaveBeenCalled()
+  fireEvent.keyDown(screen.getByRole('textbox', { name: '给果铃AI发消息' }), { key: 'Enter', code: 'Enter' })
+  await waitFor(() => expect(executionDesktop).toHaveBeenCalledOnce())
+  expect(executionDesktopRequestSchema.parse(executionDesktop.mock.calls[0][0])).toMatchObject({
+    type: 'send', documents: [page], attachments: [{ region }] })
+})
+
 it('普通框选仍可撤销重做，复演沿用选区相对网页的偏移和遮罩', async () => {
   const { draft, sampleRegionFrames, images } = htmlAssistant()
   const drawImage = canvasFixture()
@@ -234,7 +268,8 @@ it('在打开的 HTML 中按时段引用，局部复演替换对照帧，直接�
   await chooseCodex()
   fireEvent.click(button('选择选区工具'))
   fireEvent.click(screen.getByRole('menuitem', { name: '按时间引用' }))
-  await screen.findByText('片长 10 秒')
+  await screen.findByText('片长未知，可填至 3600 秒')
+  expect(screen.queryByText(/25 帧/)).toBeNull()
   fireEvent.click(button('时段'))
   change(screen.getByLabelText(/终点/), '4')
   change(screen.getByLabelText(/起点/), '2')

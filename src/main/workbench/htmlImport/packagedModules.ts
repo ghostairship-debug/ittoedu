@@ -101,6 +101,10 @@ export function usesPackage(source: string) {
 // Only the exact previous host bundles may be replaced in a playback copy.
 // Locally edited data modules, scopes and mappings belong to the author.
 const oldFilmBundles = new Set([
+  // d184347a6, before preview clock ownership (desktop and esbuild).
+  '99362b895e56f2b09f670a323d4a0287e1e331cebb979c938dccafab4e5bc03d',
+  '7b22be303096a8faab2f39c87e130ff6b06db4f6c12d69b5c1a0934ff4c85847',
+  'fe17113fb486dcde14adec6b372c603e2aa07a4fa75f1eb0dbc6102d654167bb',
   // Previous tsc and esbuild builds, with and without whitespace minification.
   'b9d036af036b87516ac02bb1a815d0d363c580324f5b698f13f505ef869a0bc3',
   '27e5bd553243ecb24bd4b8076ccd5b85f4e6dcf5e0dc0e16ece182d43037e2fa',

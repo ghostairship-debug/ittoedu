@@ -31,9 +31,66 @@ function page(html = '') {
   window.requestAnimationFrame = cb => { queueMicrotask(() => cb(0)); return 1 }
   window.cancelAnimationFrame = vi.fn()
   const film = window.eval(filmModule().replace('export const film = ', '')) as
-    (duration: number, draw: (time: number, progress: number) => void) => void
+    (duration: number, draw: (time: number, progress: number) => void, options?: { width: number; height: number; fps: number; renderMode: string }) => void
   return { win: window, doc: window.document, film }
 }
+
+const portrait = { width: 36, height: 64, fps: 24, renderMode: 'canvas' }
+
+it('宿主先接管时钟，等待图片和声音元数据后继续同一画面，无内嵌控制条或缩放', async () => {
+  const { win, doc, film } = page('<img src="still.png"><audio src="line.wav" data-at="2" data-volume=".3" data-muted></audio>')
+  Reflect.set(win, Symbol.for('guoling.preview.hostClock'), true)
+  const audio = doc.querySelector('audio')!
+  audio.play = vi.fn().mockResolvedValue(undefined)
+  win.requestAnimationFrame = vi.fn(() => 1)
+  const draw = vi.fn()
+  film(8, draw, portrait)
+  const stage = Reflect.get(win, Symbol.for('guoling.playback.stage'))
+  const clock = Reflect.get(win, Symbol.for('guoling.playback.controller'))
+  expect(stage).toMatchObject({ ...portrait, duration: 8, clockReady: true, assetsReady: false })
+  expect(doc.querySelector('[data-guoling-player]')).toBeNull()
+  expect(doc.head.textContent).not.toContain('scale:')
+  expect(draw).toHaveBeenCalledWith(0, 0)
+  expect(clock.playing()).toBe(false)
+  const update = vi.fn(), release = clock.subscribe(update)
+  clock.seek(3)
+  doc.images[0].dispatchEvent(new win.Event('load'))
+  await Promise.resolve()
+  expect(stage.assetsReady).toBe(false)
+  audio.dispatchEvent(new win.Event('loadedmetadata'))
+  await stage.waitAssetsReady()
+  expect(stage.assetsReady).toBe(true)
+  expect(draw).toHaveBeenLastCalledWith(3, 3 / 8)
+  expect(audio.play).not.toHaveBeenCalled()
+  clock.play()
+  expect(audio.play).toHaveBeenCalledOnce()
+  expect(audio.currentTime).toBeCloseTo(1)
+  expect(audio.volume).toBe(.3)
+  expect(audio.muted).toBe(true)
+  clock.pause()
+  expect(audio.pause).toHaveBeenCalledOnce()
+  expect(update).toHaveBeenCalled()
+  release()
+  update.mockClear()
+  clock.seek(100)
+  expect(clock.position()).toBe(8)
+  expect(update).not.toHaveBeenCalled()
+})
+
+it('素材永不响应时，导出使用真实超时结束等待且不冒充成功', async () => {
+  const { win, film } = page('<img src="pending.png">')
+  let expire!: () => void
+  vi.spyOn(win, 'setTimeout').mockImplementation((fn, ms) => {
+    if (ms === 5000) expire = fn as () => void
+    return 1
+  })
+  win.eval(videoClockSource())
+  film(2, () => {})
+  const stage = Reflect.get(win, Symbol.for('guoling.playback.stage'))
+  expire()
+  await stage.waitAssetsReady()
+  expect(stage).toMatchObject({ clockReady: true, assetsReady: false, fps: 30 })
+})
 
 it('只在调用 film 后装载底栏，暂停、拖动、继续和片尾重播共用画面时间', () => {
   const { win, doc, film } = page('<canvas></canvas>')
@@ -229,7 +286,7 @@ async function captureWindow(html: string, capture: (win: unknown, load: () => v
     if (!html.includes('no-clock')) film(90, seconds => {
       if (html.includes('bad-frame') && seconds >= 10) throw new Error('画面脚本异常')
       doc.title = html.includes('still') ? '0' : String(Math.floor(seconds * 10) % 100)
-    })
+    }, html.includes('portrait') ? portrait : undefined)
     client.emit('message', {}, 'Runtime.exceptionThrown', { exceptionDetails: { lineNumber: 2, columnNumber: 4, text: 'bad draw' } })
     client.emit('message', {}, 'Network.responseReceived', { response: { status: 404, url: 'https://example.invalid/missing.png' } })
   }, [])
@@ -259,6 +316,14 @@ it('不凭有限采样推断全片静止，长短无声画面均可导出', asyn
     const movie = await prepareVideo(host, draft, { ...input, duration }, signal, tmpdir())
     try { expect(movie.hasAudio).toBe(false) } finally { await movie.dispose() }
   }
+})
+
+it('观察自动采用竖屏实际舞台，显式视口继续有效', async () => {
+  const input = { host, snapshot: { ...snapshot, model: { ...snapshot.model, source: '<canvas id="portrait"></canvas>' } } }
+  const result = await observeWork(input)
+  expect(result).toMatchObject({ ...portrait, duration: 90 })
+  expect(result.frames[0]).toMatchObject({ width: 36, height: 64 })
+  expect((await observeWork({ ...input, width: 16, height: 10 })).frames[0]).toMatchObject({ width: 16, height: 10 })
 })
 
 it('观察长片时按实际片长取 PNG、裁剪、标记同像素帧，并传回异常和音轨事实', async () => {

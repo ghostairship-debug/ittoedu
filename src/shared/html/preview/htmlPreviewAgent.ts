@@ -115,7 +115,8 @@ type WriterCommand = { type: 'html-preview.writer'; loadId: string } & HtmlWrite
 type PickPoint = { type: 'html-preview.pick'; loadId: string; x: number; y: number; additive?: boolean } &
   ({ intent: 'select' | 'edit' } | { intent: 'marquee'; width: number; height: number })
 type VisualPreview = { type: 'html-preview.visual-preview'; loadId: string; edits: import('./contracts').VisualStyleEdit[] | null }
-type Command = Init | WriterCommand | Scroll | HtmlAnimationCommand | HtmlPointProbeRequest | Patch | PlaceImage | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource | PickPoint | DevelopmentStyles | InnerAction | VisualPreview
+type FilmControl = import('../../workbench/htmlPreview').FilmCommand & { type: 'html-preview.film'; loadId: string }
+type Command = Init | FilmControl | WriterCommand | Scroll | HtmlAnimationCommand | HtmlPointProbeRequest | Patch | PlaceImage | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource | PickPoint | DevelopmentStyles | InnerAction | VisualPreview
 
 interface RuntimeNodeTracking {
   markupOf: ReturnType<typeof inlineMarkupWrites>['lookup']
@@ -396,6 +397,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   earlyDiagnostics?: ReturnType<typeof watchHtmlPreviewDiagnostics>): () => void {
   const win = doc.defaultView
   if (!win || !doc.body) return () => {}
+  Reflect.set(win, Symbol.for('guoling.preview.hostClock'), true)
   const diagnostics = earlyDiagnostics ?? watchHtmlPreviewDiagnostics(doc)
   const tracking = inheritedTracking ?? trackScriptMutations(doc)
   const order = tracking.sourceOrder()
@@ -522,6 +524,23 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       message.revision = measuredRevision
     win.parent.postMessage({ ...message, protocol: 1, leaseId, loadId, ...(message.event === 'ready' ? {} : { seq: ++seq }) }, '*')
   }
+  let unsubscribe: (() => void) | undefined
+  const filmClock = () => Reflect.get(win, Symbol.for('guoling.playback.controller'))
+  function connectFilm() {
+    if (!loadId) return
+    const stage = Reflect.get(win!, Symbol.for('guoling.playback.stage'))
+    const clock = filmClock()
+    if (!stage?.clockReady || !clock) return
+    unsubscribe?.()
+    const report = () => {
+      const { duration, width, height, fps, renderMode, assetsReady } = stage
+      send({ event: 'film', state: { duration, width, height, fps, renderMode, assetsReady,
+        position: clock.position(), playing: clock.playing() } })
+    }
+    unsubscribe = clock.subscribe(report)
+    report()
+  }
+  win.addEventListener('guoling.playback.ready', connectFilm)
   const pagination: HtmlPreviewPagination = mountPagination(doc, indexed.sections, view => {
     send({ event: 'page', pageIndex: view.pageIndex, perPageScroll: view.perPageScroll })
   })
@@ -1013,8 +1032,10 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       suppressInputText(isText(node) ? node : undefined)
       scheduleDiscovery()
     }
-    if (!visible) pauseControlledActivity()
-    else {
+    if (!visible) {
+      filmClock()?.pause()
+      pauseControlledActivity()
+    } else {
       for (const media of pausedMedia) if (media.isConnected) void media.play().catch(() => undefined)
       for (const animation of pausedAnimations) if (animation.playState === 'paused') animation.play()
       pausedMedia.clear(); pausedAnimations.clear()
@@ -1493,10 +1514,24 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       leaseId = message.leaseId
       loadId = message.loadId
       send({ event: 'ready', sectionCount: pagination.pageCount, sectionsAmbiguous: indexed.sectionsAmbiguous })
+      connectFilm()
       diagnostics.connect(messages => send({ event: 'diagnostics', messages }))
       return
     }
     if (!loadId || message.loadId !== loadId) return
+    if (message.type === 'html-preview.film') {
+      const clock = filmClock()
+      if (!clock || !visible) return
+      if (message.action === 'play') clock.play()
+      if (message.action === 'pause') clock.pause()
+      if (message.action === 'seek' && Number.isFinite(message.seconds)) clock.seek(message.seconds)
+      if (message.action === 'step' && Number.isInteger(message.deltaFrames)) {
+        clock.pause()
+        const fps = Reflect.get(win, Symbol.for('guoling.playback.stage'))?.fps ?? 30
+        clock.seek(clock.position() + message.deltaFrames / fps)
+      }
+      return
+    }
     if (message.type === 'html-preview.visual-preview') {
       if (editMode && visible || !message.edits) tracking.withoutTracking(() => visualPreview.show(message.edits))
       return
@@ -1959,6 +1994,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   win.addEventListener('message', onMessage)
   win.parent.postMessage({ event: 'html-preview.hello', protocol: 1 }, '*')
   return () => {
+    unsubscribe?.()
+    win.removeEventListener('guoling.playback.ready', connectFilm)
     previewInput.abort()
     finishPreviewDrag()
     releaseInput()
@@ -2018,6 +2055,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
 }
 
 if (typeof document !== 'undefined' && document.currentScript) {
+  Reflect.set(window, Symbol.for('guoling.preview.hostClock'), true)
   const diagnostics = watchHtmlPreviewDiagnostics(document)
   const tracking = trackScriptMutations(document)
   const inputOptions: PreviewInputOwner['options'] = { editing: () => false, select: () => {} }

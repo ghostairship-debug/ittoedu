@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import sharp from 'sharp'
+import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
+import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
+import { serializeModelRequest } from '../../src/main/workbench/providers/OpenAIChatProvider'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ThinExecutionEngine, type ThinExecutionEngineOptions } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
@@ -64,7 +67,7 @@ async function history(record: ExecutionRunRecord) {
 
 // Only model responses, voice synthesis and frame/video rendering are scripted.
 type Step = ReturnType<typeof call> | string | Error | ((request: ModelRequest) => ReturnType<typeof call>)
-async function studio(steps: Step[], samplePageFrames?: ThinExecutionEngineOptions['samplePageFrames']) {
+async function studio(steps: Step[], samplePageFrames?: ThinExecutionEngineOptions['samplePageFrames'], withAttachments = false) {
   const root = await mkdtemp(join(tmpdir(), 'thin-film-'))
   const workspaceRoot = join(root, 'workspace')
   await mkdir(workspaceRoot)
@@ -114,7 +117,9 @@ async function studio(steps: Step[], samplePageFrames?: ThinExecutionEngineOptio
     }, writer: workbenchExportWriter,
   })
   const media: NonNullable<ThinExecutionEngineOptions['media']> = { start: synth, readResource: async () => voice }
-  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, delivery, provider, samplePageFrames,
+  const attachments = new AttachmentService({ directory: join(root, 'attachments') })
+  const engine = new ThinExecutionEngine({ ...(withAttachments && { materials: attachments,
+    initialCompiler: new PayloadCompiler({ attachments, serializePayload: serializeModelRequest }) }), documents: host, gateway: host.tools, delivery, provider, samplePageFrames,
     runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }),
     media })
   onTestFinished(async () => {
@@ -127,7 +132,7 @@ async function studio(steps: Step[], samplePageFrames?: ThinExecutionEngineOptio
       selection, permission: 'workspace', workspaceRoot, documents: [], ...extra })
     return engine.wait(run.runId)
   }
-  return { host, workspaceRoot, file, requests, send, renders, renderedSources, synth, media, failPlayer(value: boolean) { fail = value },
+  return { host, attachments, workspaceRoot, file, requests, send, renders, renderedSources, synth, media, failPlayer(value: boolean) { fail = value },
     async resume(run: ExecutionRunRecord) {
       const next = await engine.resume(run.runId, run.input)
       return engine.wait(next.runId)
@@ -144,6 +149,34 @@ it.each(['html', 'animation'])('creates a saved editable %s page without exporti
   expect((await f.host.open(f.file(to))).model.source).toBe(scene)
   expect(f.renders).toEqual([])
   expect(await readdir(f.workspaceRoot)).toEqual([to])
+})
+
+it('passes a pixel move through DesktopInput to the existing work author with its original image and time', async () => {
+  const f = await studio([create(), write(scene), patch('朝霞', '暮色')], undefined, true)
+  const first = await f.send('制作朝霞动画')
+  expect(first.status, report(first)).toBe('completed')
+  const doc = await f.host.open(f.file(to))
+  const bytes = await sharp({ create: { width: 12, height: 10, channels: 3, background: '#ffee88' } }).png().toBuffer()
+  const image = await f.attachments.receiveBytes({ name: '选区.png', bytes, source: { kind: 'paste' } })
+  const instruction = '按选区调整'
+  const moveTarget = { x: 80, y: 50, dx: 60, dy: -10 }
+  const run = await f.send(instruction, { documents: [grant(doc)], inputContext: { id: 'move', capturedAt: 2, instruction,
+    context: await history(first), attachments: [{ attachmentId: image.id, representationId: 'original-image',
+      role: 'reference', delivery: 'inline', region: { mode: 'rectangle', capturedAt: 2, time: 1.5, moveTarget,
+        documentId: doc.documentId, revision: doc.revision, candidates: [], viewport: { width: 360, height: 640 },
+        replayView: { epoch: doc.epoch, viewport: { width: 360, height: 640 }, box: { x: 0, y: 0, width: 360, height: 640 } },
+        crop: { x: 20, y: 60, width: 12, height: 10 } } }] } })
+  expect(run.status, report(run)).toBe('completed')
+  expect(run.requests.map(r => r.kind)).toEqual(['file-author'])
+  expect((await f.host.internalAPI.read(doc.documentId)).model.source).toContain('暮色')
+  expect(await readFile(f.file(to), 'utf8')).toBe(scene)
+  const messages = JSON.stringify(f.requests.at(-1)!.messages)
+  expect(messages).toContain('制作朝霞动画')
+  expect(messages).toContain('移至 (80, 50)，位移 (60, -10)')
+  expect(messages).toContain(bytes.toString('base64'))
+  const text = f.requests.at(-1)!.messages.map(m => m.content).flat().map(p => typeof p === 'object' && p && 'text' in p ? p.text : '').join('')
+  expect(text).toContain('"moveTarget":' + JSON.stringify(moveTarget))
+  expect(text).toContain('"time":1.5')
 })
 
 it('refreshes only measured timing on a later edit after a manual WAV replacement', async () => {

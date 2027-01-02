@@ -244,7 +244,16 @@ export type HtmlPreviewResponse<T extends HtmlPreviewRequest> =
  * Page -> workbench envelope. Separate from Main requests on purpose: this is
  * untrusted page output that only ever produces editor-side UI state.
  */
+export const filmStageSchema = z.object({
+  duration: z.number().positive(), fps: z.number().positive(), width: z.int().positive().max(16384),
+  height: z.int().positive().max(16384), fixedSize: z.boolean().optional(), renderMode: z.string(), assetsReady: z.boolean(),
+})
+export type FilmStage = z.infer<typeof filmStageSchema>
+export type FilmState = FilmStage & { position: number; playing: boolean }
+export type FilmCommand = { action: 'play' | 'pause' } | { action: 'seek'; seconds: number } | { action: 'step'; deltaFrames: number }
 export const htmlPreviewPageMessageSchema = z.discriminatedUnion('event', [
+  z.object({ event: z.literal('film'), protocol: z.literal(1), leaseId: id, loadId: id, seq: revision,
+    state: filmStageSchema.extend({ position: z.number().nonnegative(), playing: z.boolean() }).strict() }).strict(),
   z.object({ event: z.literal('image-file-drag'), protocol: z.literal(1), leaseId: id, loadId: id, seq: revision,
     point: z.object({ x: coordinate, y: coordinate }).strict().nullable(),
     file: z.custom<File>(value => typeof File !== 'undefined' && value instanceof File).nullable().optional() }).strict(),

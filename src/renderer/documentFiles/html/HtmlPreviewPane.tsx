@@ -5,6 +5,7 @@ import { inspectDOMPages } from '../../../shared/html/htmlDOMPages'
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type PointerEvent as ReactPointerEvent, type ClipboardEvent as ReactClipboardEvent } from 'react'
 import { editorShortcut } from '../../../shared/editorShortcuts'
 import { entryStyleChanges } from '../../../shared/html/developmentEntryStyles'
+import { HtmlTimelineBar } from './HtmlTimelineBar'
 import { HtmlMultiSelection } from './HtmlMultiSelection'
 import { hotspotStyleEdits, multiStyleEdits, pictureStyleEdits, svgStyleEdits } from './htmlVisualEdits'
 import { observedTextPatch } from '../../../shared/html/observedText'
@@ -407,7 +408,8 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     finally { setOpeningTouch(false) }
   }
   const canvasBusy = contentEditing || inspecting || !!transform.current
-  const canvas = useDocumentCanvas(phone ? { width: 390, height: 844 } : undefined, hand, canvasBusy)
+  const [stage, setStage] = useState<{ width: number; height: number }>()
+  const canvas = useDocumentCanvas(phone ? { width: 390, height: 844 } : stage, hand, canvasBusy)
   const imageDrop = useHtmlImageDrop({
     frame, broker: controller, analysis, committed, view: canvas, scroll: view,
     enabled: canInspect && !contentEditing && !inspecting && !hand,
@@ -626,7 +628,9 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     clipboardScope.current = {}
     const resume = appliedJsx.current
     appliedJsx.current = null
+    setStage(undefined)
     const instance = new HtmlPreviewController(iframe, lease, {
+      onFilmStage: setStage,
       hasProgramWriter(target) {
         const result = programFor.current(target.report)
         return !!result?.field || !!result?.choices.length && target.resolved.status === 'editable'
@@ -1552,5 +1556,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
           pendingDraft={pendingSourceDraft} beforeSourceEdit={async () => !retainedDrafts.length || await preserveTextDrafts?.() === true} loading={!frameReady} />
       </Suspense>}
     </div>
+    <HtmlTimelineBar key={committed.epoch} broker={frameReady ? controller.current : null} committed={committed}
+      analysis={analysis} documents={documents} disabled={!canInspect} report={setIssue} />
   </div>
 }

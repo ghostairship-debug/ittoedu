@@ -3,6 +3,7 @@ import { lstat } from 'node:fs/promises'
 import path from 'node:path'
 import { documentDigest, documentOperationDigest } from '../../../../core/documents/documentDigest'
 import type { DocumentSnapshot } from '../../../../shared/workbench/document'
+import { videoOptionsSchema } from '../../../../shared/workbench/videoExport'
 import { isHtmlDocument } from '../../../../shared/workbench/htmlDocumentExport'
 import { sourceFileKind } from '../../../../shared/workbench/sourceFileKind'
 import { normalizeWorkspacePath, sameWorkspacePath } from '../../../../shared/workspaceIdentity'
@@ -314,7 +315,11 @@ export class HostDeliveryCoordinator {
             const { observeWork } = await import('../hostObserveService.js')
             const probe = await observeWork({ host: this.host.documents, snapshot, signal, samplePageFrames: this.host.samplePageFrames, times: [0] })
             if (!probe.duration) throw Object.assign(new Error([...probe.errors, '作品未声明有效片长'].join('\n')), { code: 'missing-duration' })
-            video = { ...video, duration: probe.duration }
+            const stage = probe.stage
+            const size = stage && stage.fixedSize !== false && videoOptionsSchema.pick({ width: true, height: true })
+              .safeParse({ width: stage.width, height: stage.height }).data
+            const fps = videoOptionsSchema.shape.fps.safeParse(stage?.fps).data
+            video = { ...(!video?.width && !video?.height && size), ...(fps && { fps }), ...video, duration: probe.duration }
           }
           signal?.throwIfAborted()
           const request = { ...pinned, runId, expectedRevision: revision, destination, format: kind,

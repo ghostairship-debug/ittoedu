@@ -10,7 +10,8 @@ import type { NativeDelegationMessage, NativeRunIdentity } from '../../../../sha
 import type { ExecutionAdvancementMode } from '../../../../shared/workbench/conversations'
 import { directOutputIssue, type ExecutionDocumentBinding, type ExecutionRunRecord, type ExecutionStart } from '../../../../shared/workbench/execution'
 import type { ExecutionEvent } from '../../../../shared/workbench/executionEvents'
-import { recordedPermissionMode, type ApprovalDecision } from '../../../../shared/workbench/executionPermission'
+import { normalizeWorkspacePath } from '../../../../shared/workspaceIdentity'
+import { isInsideRoot, recordedPermissionMode, type ApprovalDecision } from '../../../../shared/workbench/executionPermission'
 import type { UserAnswer } from '../../../../shared/workbench/userQuestion'
 import { modelAcceptsImages, type ModelProvider } from '../../../../shared/workbench/modelProvider'
 import type { NativeExecutionEnginePort, NativeExecutionStartOptions } from '../../delegation/NativeTaskRunner'
@@ -680,6 +681,20 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
     const files = input.fileContext
     const activeFile = files?.references.find(ref => ref.pinned)?.path ?? files?.openFiles.find(file => file.active)?.path
       ?? files?.references[0]?.path ?? (input.documents.length === 1 ? record.documentPaths?.[input.documents[0].documentId] : undefined)
+    // A submitted move card can address an existing author. Only the live
+    // document grant supplies its path and write scope, never the screenshot.
+    if (!turn.direct && turn.userParts && !host.readOnly && !desktop.selectionOnly && input.workspaceRoot) {
+      const moves = input.inputContext?.attachments.flatMap(a => a.region?.moveTarget ? [a.region] : []) ?? []
+      const doc = input.documents.find(d => d.documentId === moves[0]?.documentId)
+      const file = doc && record.documentPaths?.[doc.documentId]
+      if (doc && file && /\.html?$/i.test(file) && isInsideRoot(input.workspaceRoot, file)
+          && doc.writable.some(target => target.kind === 'document')
+          && moves.every(r => !r.originMessage && r.documentId === doc.documentId && r.revision === doc.revision
+            && r.replayView?.epoch === doc.epoch)
+          && await this.authors.has(input.conversationId, normalizeWorkspacePath(file))) {
+        turn.direct = { action: 'edit', to: path.relative(input.workspaceRoot, file), save: false }
+      }
+    }
     const result = await graph.run({ ...turn, activeFile })
     if (result.delivery) log.remaining(result.delivery)
     if (result.unresolved?.length) record.remainingGoal = [...record.remainingGoal ?? [], ...result.unresolved]

@@ -19,6 +19,7 @@ it('delivers a region locator and masked PNG through the same frozen attachment 
     const attachment = inputAttachmentReferenceSchema.parse({
       attachmentId: snapshot.id, representationId: 'original-image', role: 'reference', delivery: 'inline',
       region: { capturedAt: 200, mode: 'rectangle', documentId: 'file-123', revision: 7, file: 'test.html',
+        moveTarget: { x: 25, y: 20, dx: 20, dy: -10 }, time: 2.5,
         viewport: { width: 512, height: 512 }, crop: { x: 5, y: 30, width: 10, height: 12 },
         candidates: [{ kind: 'html', id: 'p:nth-child(4)', from: 12, to: 45 }] },
     })
@@ -31,6 +32,7 @@ it('delivers a region locator and masked PNG through the same frozen attachment 
     const content = JSON.parse(payload.serialized).messages[0].content
     expect(content[0].text).toBe(input.instruction)
     expect(content[1].text).toContain(JSON.stringify(attachment.region))
+    expect(content[1].text).toContain('移至 (25, 20)，位移 (20, -10)')
     expect(content[2].image_url.url).toBe('data:image/png;base64,' + bytes.toString('base64'))
     expect(payload.manifest.explicitAttachments[0].contentIndex).toBe(2)
     const deferred = await compiler.compile({ input: { ...input, attachments: [{ ...attachment, delivery: 'source' }] }, selection, tools: [] })

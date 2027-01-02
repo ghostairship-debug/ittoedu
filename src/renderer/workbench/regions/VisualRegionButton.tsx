@@ -123,6 +123,16 @@ export const VisualRegionButton = forwardRef<VisualRegionHandle, Props>(function
     if (!shortcut || callbacks.disabled || active || loading) return
     const ready = () => holder.current?.isConnected && !holder.current.closest('[hidden], [inert]') &&
       !document.querySelector('dialog[open], .visual-region-dialog, .visual-region-capturing')
+    const reference = (event: Event) => {
+      const { documentId, start, end } = (event as CustomEvent<{ documentId: string; start: number; end?: number }>).detail
+      if (!ready() || !callbacks.onCapture || capability.delivery !== 'image' ||
+          officeFocus.current()?.documentId !== documentId || event.defaultPrevented) return
+      event.preventDefault()
+      const id = crypto.randomUUID()
+      callbacks.onCapture({ id, delivery: 'image', result: import('./TimeReference')
+        .then(({ captureTime }) => captureTime(documentId, start, end, id)) })
+      callbacks.onFinish?.()
+    }
     const key = (event: KeyboardEvent) => {
       if (!event.repeat && !event.isComposing && (event.ctrlKey || event.metaKey) && event.shiftKey &&
           !event.altKey && event.code === 'KeyX' && ready()) {
@@ -137,9 +147,11 @@ export const VisualRegionButton = forwardRef<VisualRegionHandle, Props>(function
       if (active instanceof HTMLIFrameElement && active.matches('.glx-frame') && active.contentWindow === event.source &&
           active.closest('.glx-workspace[data-active="true"]') && !active.closest('[hidden], [inert]')) void open()
     }
+    window.addEventListener('guoling:reference-time', reference)
     window.addEventListener('keydown', key, true)
     window.addEventListener('message', message)
     return () => {
+      window.removeEventListener('guoling:reference-time', reference)
       window.removeEventListener('keydown', key, true)
       window.removeEventListener('message', message)
     }

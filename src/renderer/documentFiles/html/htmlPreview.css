@@ -168,10 +168,28 @@
 .html-preview-pane__more > div > span { padding: 2px 8px 6px; font-size: 12px; line-height: 1.5; }
 .html-preview-pane__more > div > [role=status] { padding-top: 7px; border-top: 1px solid var(--border); }
 
+.html-timeline {
+  flex: none; min-width: 0; background: var(--panel-bg); border-top: 1px solid var(--border);
+  color: var(--text-primary); font-size: 12px; font-variant-numeric: tabular-nums;
+}
+.html-timeline__controls, .html-timeline__tracks > div {
+  display: flex; align-items: center; gap: 5px; padding: 4px 8px; white-space: nowrap; overflow-x: auto;
+}
+.html-timeline button {
+  display: inline-flex; align-items: center; padding: 4px 6px; min-height: 26px; border: 0; border-radius: 5px;
+  color: inherit; font-size: inherit; background: transparent; cursor: pointer;
+}
+.html-timeline button:enabled:hover, .html-timeline button[aria-expanded=true] { background: var(--accent-soft); color: var(--accent); }
+.html-timeline button:disabled { opacity: .45; cursor: default; }
+.html-timeline input[type=range] { flex: 1; min-width: 70px; accent-color: var(--accent); }
+.html-timeline__tracks { border: 0; padding: 0; margin: 0; min-width: 0; max-height: min(22vh, 165px); overflow: auto; }
+.html-timeline__tracks > div { gap: 12px; border-top: 1px solid var(--border); }
+.html-timeline__tracks strong { max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+.html-timeline__tracks input { width: 64px; color: inherit; background: transparent; padding: 3px; border: 1px solid var(--border); border-radius: 4px; }
+.html-timeline__tracks input[type=text] { flex: 1; min-width: 110px; }
+.html-preview-pane__workspace:last-child, .html-timeline { margin-bottom: var(--assistant-clearance, 0px); }
 .html-preview-pane__workspace {
   display: flex; flex: 1 1 0; min-height: 0; min-width: 0;
-  /* Keep both the page and the last structure control above the floating composer. */
-  margin-bottom: var(--assistant-clearance, 0px);
 }
 .html-image-drop, .html-image-drop-guide { position: absolute; z-index: 25; }
 .html-image-drop-guide {

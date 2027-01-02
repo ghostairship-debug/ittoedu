@@ -22,6 +22,7 @@ import { checkPortableResources } from '../htmlImport/preparePortableHtml'
 import { withIsolatedReaderWindow } from '../delivery/GlxReaderCheck'
 import { originalSettings } from './originalPicture'
 import { motionReviewTimes, type ObservationSelection } from './motionReview'
+import { filmStageSchema } from '../../../shared/workbench/htmlPreview'
 import { filmTracks, listenRadius } from './filmListen'
 import { listenVideoAudio, videoAudioSource, writeVideoAudio } from './videoAudio'
 import { reviewClockSteps, runFrameScript, videoClockFrame, videoClockSource, videoFrameCount } from './videoClock'
@@ -47,25 +48,28 @@ const pageKeySource = `window.addEventListener('keydown', event => {
   }
 })`
 
-async function configure(win: BrowserWindow, input: Pick<VideoExportRequest, 'width' | 'height' | 'mode' | 'audio' | 'duration'>, glx: boolean, listen = false) {
-  const { width, height, mode, audio, duration } = input
+async function resizeViewport(win: BrowserWindow, width: number, height: number, mode: VideoExportRequest['mode']) {
   const { workAreaSize, scaleFactor } = screen.getPrimaryDisplay()
-  // Capture the viewport at output pixel density. A 2x display otherwise
-  // asks Chromium to read back four times as many pixels per frame.
   const scale = mode === 'realtime'
     ? Math.min(1 / scaleFactor, (workAreaSize.width - 32) / width, (workAreaSize.height - 96) / height)
     : 1 / scaleFactor
   const rect = { x: 0, y: 0, width: Math.ceil(width * scale), height: Math.ceil(height * scale) }
-  win.removeMenu()
-  win.setResizable(false)
   win.setContentSize(rect.width, rect.height)
   win.center()
+  await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
+    width, height, deviceScaleFactor: 1, mobile: false, scale, dontSetVisibleSize: true,
+  })
+  return rect
+}
+
+async function configure(win: BrowserWindow, input: Pick<VideoExportRequest, 'width' | 'height' | 'mode' | 'audio' | 'duration'>, glx: boolean, listen = false) {
+  const { width, height, mode, audio, duration } = input
+  win.removeMenu()
+  win.setResizable(false)
   const client = win.webContents.debugger
   client.attach('1.3')
   await client.sendCommand('Page.enable')
-  await client.sendCommand('Emulation.setDeviceMetricsOverride', {
-    width, height, deviceScaleFactor: 1, mobile: false, scale, dontSetVisibleSize: true,
-  })
+  const rect = await resizeViewport(win, width, height, mode)
   const source = [mode === 'frames' ? videoClockSource(!glx) : "window[Symbol.for('guoling.export.recording')]=true",
     audio && videoAudioSource(duration, listen),
     glx && mode === 'realtime' && pageKeySource].filter(Boolean).join(';\n')
@@ -168,6 +172,7 @@ export function speechReviewTimes(chosen: number[], lines: [number, number][], d
 type Stage = Pick<VideoExportRequest, 'stageSelector' | 'hideSelector' | 'framing'>
 
 type ObservationOptions = Pick<ObservationSelection, 'region'> & {
+  autoSize?: boolean
   views?: string[]
   selectTimes?: (duration: number) => number[]
   duration?: number; fps?: number; width?: number; height?: number; includeAudio?: boolean
@@ -193,6 +198,17 @@ async function observeRuntime(client: Electron.Debugger, errors: Set<string>) {
   await client.sendCommand('Network.enable')
 }
 
+async function readFilmStage(main: Electron.WebFrameMain, signal: AbortSignal) {
+  const info = await runFrameScript(main, `(async () => {
+    const stage = window[Symbol.for('guoling.playback.stage')]
+    if (!stage?.clockReady) return
+    await stage.waitAssetsReady()
+    const { duration, width, height, fps, renderMode, assetsReady, fixedSize } = stage
+    return { duration, width, height, fps, renderMode, assetsReady, fixedSize }
+  })()`, signal)
+  return filmStageSchema.safeParse(info).data
+}
+
 /** Inspect an ordered selection of instants from an isolated copy of the requested revision. */
 export async function samplePageFrames(host: DocumentHostService, snapshot: DocumentSnapshot, seconds: number[], signal: AbortSignal,
   timing?: Stage & { duration: number; fps?: number; width?: number; height?: number; dialogue?: boolean; motion?: boolean; audio?: boolean },
@@ -203,10 +219,10 @@ export async function samplePageFrames(host: DocumentHostService, snapshot: Docu
   if (!seconds.every(second => Number.isFinite(second) && second >= 0))
     throw new Error('动画核对时间点无效。')
   const page = await captureVideoHtml(host, snapshot, signal)
-  const width = observation?.width ?? timing?.width ?? 1024, height = observation?.height ?? timing?.height ?? 576
+  let width = observation?.width ?? timing?.width ?? 1024, height = observation?.height ?? timing?.height ?? 576
   return withCapturedVideo(page, signal, async (win, load, issues) => {
     const audio = !!(observation?.includeAudio ?? timing?.audio)
-    const rect = await configure(win, { width, height, mode: 'frames', audio,
+    let rect = await configure(win, { width, height, mode: 'frames', audio,
       duration: observation ? Math.max(...seconds) + listenRadius : timing?.duration ?? seconds.at(-1) ?? 0 }, false, audio)
     const errors = new Set<string>()
     if (observation) await observeRuntime(win.webContents.debugger, errors)
@@ -214,10 +230,23 @@ export async function samplePageFrames(host: DocumentHostService, snapshot: Docu
     const warnings = new Set<string>()
     const frames: PageFrame[] = []
     const main = win.webContents.mainFrame
+    const stage = await readFilmStage(main, signal)
+    if (stage && !stage.assetsReady) warnings.add('部分素材未就绪，取帧可能不完整。')
+    const autoSize = observation?.autoSize ?? !(observation?.width || observation?.height || timing?.width || timing?.height)
+    if (stage && autoSize
+        && (stage.width !== width || stage.height !== height)) {
+      const scale = Math.min(1, 1920 / Math.max(stage.width, stage.height))
+      width = Math.max(2, Math.round(stage.width * scale))
+      height = Math.max(2, Math.round(stage.height * scale))
+      rect = await resizeViewport(win, width, height, 'frames')
+    }
+    const region = observation?.region
+    if (region && (region.x + region.width > width || region.y + region.height > height))
+      throw new Error('region 超出实际舞台。')
     let observedDuration: number | undefined
     if (observation) {
-      const duration = views?.length ? undefined
-        : await runFrameScript(main, "window[Symbol.for('guoling.playback.duration')]", signal) ?? observation.duration
+      const duration = stage?.duration ?? (views?.length ? undefined
+        : await runFrameScript(main, "window[Symbol.for('guoling.playback.duration')]", signal) ?? observation.duration)
       if (duration === undefined && seconds.every(t => t === 0)) {
         // An ordinary page (including a failed startup) has a frame zero
         // even without a declared movie duration. Don't invent a film length.
@@ -229,10 +258,16 @@ export async function samplePageFrames(host: DocumentHostService, snapshot: Docu
         if (observation.selectTimes) seconds = observation.selectTimes(duration)
         if (seconds.some(t => t > duration)) throw new Error(`观察时间超出作品片长 ${duration} 秒。`)
         observedDuration = duration
-        timing = { duration, fps: observation.fps, audio }
+        timing = { duration, fps: stage?.fps ?? observation.fps, audio }
       }
       await runFrameScript(main, clock + '.paint()', signal)
-    } else if (timing) await fitStage(win.webContents, timing, warnings, signal)
+    } else {
+      if (stage && !timing) timing = { duration: stage.duration, fps: stage.fps, framing: 'page' }
+      if (timing) {
+        if (stage && timing.fps === undefined) timing = { ...timing, fps: stage.fps }
+        await fitStage(win.webContents, timing, warnings, signal)
+      }
+    }
     const { absolute, direct } = await reviewMode(main, signal)
     const extra = timing?.dialogue && absolute ? speechReviewTimes(seconds, await runFrameScript(main,
       `Array.from(document.querySelectorAll('audio[data-video-track="speech"][data-at]'),
@@ -314,6 +349,7 @@ export async function samplePageFrames(host: DocumentHostService, snapshot: Docu
       }
     }
     return { frames, warnings: [...new Set([...warnings, ...issues])],
+      ...(stage && { stage }),
       ...(observation && { duration: observedDuration, errors: [...errors], tracks, levels }) }
   })
 }
@@ -525,6 +561,7 @@ async function collectAudio(page: CapturedPage, input: VideoExportRequest, pcm: 
   return withCapturedVideo(page, signal, async (win, load, issues) => {
     await configure(win, input, false)
     await load({ encoding: true })
+    await readFilmStage(win.webContents.mainFrame, signal)
     await fitStage(win.webContents, input, warnings, signal)
     const total = videoFrameCount(input.duration, input.fps)
     await advanceSound(win.webContents, total, input.fps, warnings, signal,
@@ -637,7 +674,11 @@ export async function prepareVideo(host: DocumentHostService, snapshot: Document
         const glx = isGlxV2Model(snapshot.model)
         const rect = await configure(win, input, glx)
         await load({ encoding: true })
-        if (htmlFrames) await fitStage(win.webContents, input, warnings, rendering)
+        if (htmlFrames) {
+          const stage = await readFilmStage(win.webContents.mainFrame, rendering)
+          if (stage && !stage.assetsReady) warnings.add('部分素材未就绪，画面可能不完整。')
+          await fitStage(win.webContents, input, warnings, rendering)
+        }
         const sound = await render(win, rect, input, picture, audio, rendering, report, warnings, glx, samples, prefix, pictures, () => {
           if (input.mode === 'realtime') take = { file: picture, silent: true, discard: [audio, movie] }
         })

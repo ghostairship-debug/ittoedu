@@ -605,7 +605,7 @@ export class HostNodeTools {
     let before: string | undefined
     let prepared: Awaited<ReturnType<HostNodeTools['prepareSource']>>
     let notice: string | undefined
-    const operationId = randomUUID()
+    let operationId = randomUUID()
     let committed: DocumentSnapshot
     let modified = true
     if (!current) {
@@ -626,9 +626,7 @@ export class HostNodeTools {
         committed = await docs.open(file)
       }
     } else {
-      const { doc, slots } = this.authorView(name, current)
-      const source = doc.model.source
-      before = source
+      let { doc, slots } = this.authorView(name, current)
       const revision = correction?.revision ?? doc.revision
       const readRevision = (version: number) => {
         const prior = docs.registry.get(doc.documentId).readRevision(version)
@@ -643,9 +641,32 @@ export class HostNodeTools {
         const plan = await planSourceEdit({ filename: name, operationId, version: String(revision),
           source: basis.model.source, base: observed?.text, edit })
         const applied = applySourceEdits(basis.model.source, plan)
-        const merged = revision === doc.revision ? applied : mergeCorrectedPatch(basis.model.source, source, applied)
-        prepared = await this.prepareSource(name, merged.source, signal, slots, changes ? merged.ranges : undefined)
-        next = prepared.next
+        // Always merge the original patch, never a prepared copy containing
+        // generated timings, attachment bytes or a previous human revision.
+        for (let attempt = 0; ; attempt++) {
+          before = doc.model.source
+          const merged = revision === doc.revision ? applied : mergeCorrectedPatch(basis.model.source, before, applied)
+          prepared = await this.prepareSource(name, merged.source, signal, slots, changes ? merged.ranges : undefined)
+          signal.throwIfAborted()
+          const result = await docs.internalAPI.dispatch({ documentId: doc.documentId, epoch: doc.epoch,
+            actor: 'agent', runId: this.runId, operationId, baseRevision: doc.revision,
+            mutation: { type: 'command', command: { type: 'markdown.replace', source: prepared.next } } })
+          if ('message' in result) {
+            if (!changes || result.status !== 'conflict' || result.code !== 'stale-revision' || attempt >= 2)
+              throw new Error(result.message)
+            const latest = await docs.internalAPI.read(doc.documentId)
+            if (latest.documentId !== doc.documentId || latest.epoch !== doc.epoch || latest.revision <= doc.revision)
+              throw new Error(result.message)
+            ;({ doc, slots } = this.authorView(name, latest))
+            operationId = randomUUID()
+            continue
+          }
+          modified = result.status === 'applied'
+          committed = await docs.internalAPI.read(doc.documentId)
+          if (committed.epoch !== doc.epoch || committed.revision !== result.revision)
+            throw new Error('提交后当前稿发生变化，请重读')
+          break
+        }
         notice = applied.advisories.map(a => a.message).join('\n') || undefined
       } catch (error) {
         const e = error instanceof UnmatchedPatchEdit
@@ -654,20 +675,6 @@ export class HostNodeTools {
           epoch: doc.epoch, revision, observed: observed && { ...observed }, changes, error: e })
         this.conflicts.set(name, name + ' ' + errorMessage(e))
         throw e
-      }
-      signal.throwIfAborted()
-      const applied = await docs.internalAPI.dispatch({ documentId: doc.documentId, epoch: doc.epoch,
-        actor: 'agent', runId: this.runId, operationId, baseRevision: doc.revision,
-        mutation: { type: 'command', command: { type: 'markdown.replace', source: next } } })
-      if ('message' in applied) {
-        if (applied.status === 'conflict') this.conflicts.set(name, name + ' ' + applied.message)
-        throw new Error(applied.message)
-      }
-      modified = applied.status === 'applied'
-      committed = await docs.internalAPI.read(doc.documentId)
-      if (committed.revision !== applied.revision) {
-        this.conflicts.set(name, name + ' 提交后当前稿发生变化，请重读')
-        throw new Error(this.conflicts.get(name))
       }
     }
     const { documentId, revision, dirty } = committed
@@ -718,9 +725,9 @@ export class HostNodeTools {
     const views = check.views?.length ? [...new Set(check.views)]
       : !check.times && !duration && plan.mode === 'html' ? ['top', 'mid', 'bottom'] : undefined
     const times = !views && check.times ? [...new Set(check.times)].sort((a, b) => a - b) : undefined
-    const ratio = plan.video?.height && plan.video.width ? plan.video.width / plan.video.height : 16 / 9
-    const width = views ? 1280 : Math.max(2, Math.round(640 * Math.min(1, ratio)))
-    const height = views ? 720 : Math.max(2, Math.round(640 / Math.max(1, ratio)))
+    const ratio = plan.video?.height && plan.video.width ? plan.video.width / plan.video.height : undefined
+    const width = views ? 1280 : ratio && Math.max(2, Math.round(640 * Math.min(1, ratio)))
+    const height = views ? 720 : ratio && Math.max(2, Math.round(640 / Math.max(1, ratio)))
     const { frames, errors } = await observeWork({ host: this.host.documents, snapshot, signal,
       samplePageFrames: this.host.samplePageFrames, width, height, times, views, duration, fps: plan.video?.fps,
       selectTimes: !views && !times ? sampleDraftTimes : undefined })

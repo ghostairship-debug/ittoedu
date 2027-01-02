@@ -250,6 +250,18 @@ function stubExports(host: ThinHost, fail: (kind: string) => string | undefined)
   return kinds
 }
 
+it('uses the registered portrait dimensions and fps when exporting without a video plan', async () => {
+  const f = await fixture()
+  await fs.writeFile(f.file(), source)
+  stubExports(f.host, () => undefined)
+  const send = vi.spyOn(f.host.delivery, 'export')
+  const stage = { width: 720, height: 1280, fps: 24, duration: 7, renderMode: 'canvas', assetsReady: true }
+  f.host.samplePageFrames = async () => ({ stage, frames: [], warnings: [] })
+  const receipt = await new HostDeliveryCoordinator(f.host).deliver('r', { action: 'deliver', to, mp4: 'vertical.mp4' })
+  expect(receipt.status).toBe('completed')
+  expect(send.mock.calls[0][0].options).toMatchObject({ duration: 7, width: 720, height: 1280, fps: 24 })
+})
+
 it('rejects aliased paths before accepting handoff and retries exactly one missing output without chasing the old path', async () => {
   const f = await fixture()
   const main = new HostNodeTools(f.host, 'r', 'main_session')
@@ -874,6 +886,46 @@ it('feeds actual saved script syntax errors back once, then saves the repaired r
   expect(f.nodes).toEqual(['author', 'host_deliver', 'author', 'host_deliver'])
   expect(model.requests[2].messages.at(-1)?.content).toContain('error')
   expect(await fs.readFile(f.file(), 'utf8')).toContain('const x = 7;')
+})
+
+it.each(['separate', 'overlap', 'boundary', 'write', 'limit'])('merges only disjoint patches when a human wins the dispatch race (%s)', async kind => {
+  const f = await fixture()
+  await fs.writeFile(f.file(), source)
+  const doc = await f.host.documents.open(f.file())
+  const tools = new HostNodeTools(f.host, 'author-run', 'author', to)
+  const invoke = (name: string, input: Record<string, unknown>) => tools.brain.execute(
+    { name, input, callId: randomUUID() }, new AbortController().signal)
+  await invoke('read', { from: to })
+  tools.commitReadBaselines()
+  const api = f.host.documents.internalAPI
+  const dispatch = api.dispatch.bind(api)
+  let human = source, attempts = 0
+  vi.spyOn(api, 'dispatch').mockImplementation(async op => {
+    attempts++
+    if (attempts === 1 || kind === 'limit') {
+      human = kind === 'overlap' ? human.replace('原文', '人改') :
+        kind === 'boundary' ? human.replace('<body>', '<body>手改。') : human.replace('<body', '<body data-hand-' + attempts + '="手改"')
+      const result = await dispatch({ documentId: doc.documentId, epoch: doc.epoch, actor: 'human',
+        operationId: randomUUID(), baseRevision: op.baseRevision, mutation: { type: 'command',
+          command: { type: 'markdown.replace', source: human } } })
+      expect(result.status).toBe('applied')
+    }
+    return dispatch(op)
+  })
+  const result = kind === 'write' ? await invoke('write', { to, text: source.replace('原文', '作者') })
+    : await invoke('patch', { to, changes: [{ old: '原文', text: '作者' }] })
+  const current = await api.read(doc.documentId)
+  expect(attempts, result.text).toBe(kind === 'separate' ? 2 : kind === 'limit' ? 3 : 1)
+  if (kind === 'separate') {
+    expect(result.isError, result.text).toBeFalsy()
+    expect(current.model.source).toBe(human.replace('原文', '作者'))
+    expect(current.undoDepth).toBe(2)
+  } else {
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain('未覆盖')
+    expect(current.model.source).toBe(human)
+  }
+  expect(await fs.readFile(f.file(), 'utf8')).toBe(source)
 })
 
 it('preserves edits made during authoring, rejects overlapping hunks atomically and resumes the dirty draft', async () => {

@@ -834,7 +834,7 @@ export function registerIpcHandlers(context: IpcContext): void {
         throw new Error('网页关联文件已变化，请重新选取。')
       const frozen = Object.create(documents, { captureHtmlExport: { value: async () => captured } })
       const result = await samplePageFrames(frozen, snapshot, input.seconds, signal, {
-        ...input.viewport, duration: Math.max(...input.seconds) + 1 / 25, fps: 25, framing: 'page',
+        ...input.viewport, duration: Math.max(...input.seconds) + 1 / (input.fps ?? 25), fps: input.fps ?? 25, framing: 'page',
       })
       const current = documents.registry.get(input.documentId).readIdentity()
       if (current.epoch !== input.epoch || current.revision !== input.revision) throw new Error('网页已变化，请重新选取。')

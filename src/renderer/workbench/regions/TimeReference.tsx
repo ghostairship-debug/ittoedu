@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { X } from 'lucide-react'
 import { base64ToBytes } from '../../../shared/base64'
 import { visualRegionSchema } from '../../../shared/workbench/visualRegion'
-import { timelineSeconds } from '../../ui/VideoExportDialog'
+import { htmlPreviewSource } from '../../documentFiles/html/htmlRegionTargets'
 import { officeFocus } from '../officeFocus'
 import { visibleTab } from './captureRegionFrame'
 import type { RegionCapture } from './RegionPicker'
@@ -22,10 +22,11 @@ async function currentPage(documentId: string) {
   const frame = visibleTab()?.querySelector<HTMLIFrameElement>('.html-preview-pane__body > iframe[title="HTML 预览"]')
   if (frame && (frame.dataset.documentId !== documentId || frame.dataset.epoch !== snapshot.epoch
     || frame.dataset.revision !== String(snapshot.revision))) throw new Error('网页预览已变化，请重新选择。')
-  const viewport = frame?.clientWidth && frame.clientHeight
+  const film = frame && htmlPreviewSource(frame)?.film
+  const viewport = film ? { width: film.width, height: film.height } : frame?.clientWidth && frame.clientHeight
     ? { width: frame.clientWidth, height: frame.clientHeight } : { width: 1024, height: 576 }
   return { documentId, epoch: snapshot.epoch, revision: snapshot.revision, viewport, linkedSourceVersion: frame?.dataset.linkedSourceVersion,
-    file: file.name?.split(/[\\/]/).at(-1)?.slice(0, 256), duration: Number(timelineSeconds(snapshot.model.source)) || undefined }
+    file: file.name?.split(/[\\/]/).at(-1)?.slice(0, 256), duration: film?.duration, fps: film?.fps, position: film?.position ?? 0 }
 }
 
 type Page = Awaited<ReturnType<typeof currentPage>>
@@ -33,7 +34,7 @@ type Page = Awaited<ReturnType<typeof currentPage>>
 async function take(page: Page, requestId: string, start: number, end: number) {
   const { documentId, epoch, revision, viewport, file } = page
   const { frames, warnings, linkedSourceVersion } = await window.desktopAPI.sampleRegionFrames!({
-    documentId, epoch, revision, viewport, requestId, wholeFrame: true, linkedSourceVersion: page.linkedSourceVersion, seconds: start === end ? [start] : [start, end],
+    documentId, epoch, revision, viewport, requestId, wholeFrame: true, fps: page.fps, linkedSourceVersion: page.linkedSourceVersion, seconds: start === end ? [start] : [start, end],
   })
   const [first, ...rest] = frames
   if (!first) throw new Error('未取到复演画面，请重新选择时刻。')
@@ -58,6 +59,10 @@ async function take(page: Page, requestId: string, start: number, end: number) {
   return { bytes: bytes(first.url), region }
 }
 
+export async function captureTime(documentId: string, start: number, end: number | undefined, id: string) {
+  return take(await currentPage(documentId), id, start, end ?? start)
+}
+
 export default function TimeReference({ documentId, anchor, onCapture, onFinish, close, report }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const drag = useRef<{ id: number; at: number; scale: number } | null>(null)
@@ -70,7 +75,11 @@ export default function TimeReference({ documentId, anchor, onCapture, onFinish,
     const el = dialog.current!
     el.showModal()
     void currentPage(documentId).then(source => {
-      if (live) { setPage(source); setEnd(String(Math.min(1, source.duration ?? 1))) }
+      if (live) {
+        setPage(source)
+        setStart(String(source.position))
+        setEnd(String(Math.min(source.position + 1, source.duration ?? 3600)))
+      }
     }).catch(error => { if (live) { close(); report(error instanceof Error ? error.message : '未能读取网页。') } })
     return () => { live = false; el.close() }
   }, [documentId])
@@ -157,7 +166,7 @@ export default function TimeReference({ documentId, anchor, onCapture, onFinish,
         </div>
         {!valid && <small role="alert">请填写 0–{max} 秒内的有效时间，终点不能早于起点。</small>}
       </fieldset>
-      <small>隔离复演，按 25 帧/秒取{range ? '首尾画面' : '最近一帧'}。现场操作和随机结果请用“记录试播”。</small>
+      <small>隔离复演{page?.fps ? `，按 ${page.fps} 帧/秒` : ''}取{range ? '首尾画面' : '最近一帧'}。现场操作和随机结果请用“记录试播”。</small>
     </form>
   </dialog>
 }

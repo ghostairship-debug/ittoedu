@@ -5,7 +5,7 @@ import { parseHtmlStartTag } from '../../../shared/html/htmlSourceScanner'
 import { flattenHtmlSourceNodes, inspectHtmlSource } from '../../../shared/html/htmlSourceStructure'
 import { resolveRelative } from '../../../shared/html/resourcePath'
 import type { RecordingKind } from './HostArtifactDeliveryService'
-import { filmAudioTags } from './filmRead'
+import { filmAudioTags } from '../../../shared/html/filmAudio'
 
 export function* timedAudioSources(html: string, entry: string) {
   const { roots } = inspectHtmlSource(html)
@@ -16,9 +16,9 @@ export function* timedAudioSources(html: string, entry: string) {
     if (!local) return
     folder = path.posix.dirname(local)
   }
-  for (const { from, at, attributes, kind } of filmAudioTags(roots)) {
-    if (at === undefined || !attributes.src) continue
-    const src = resolveRelative(folder, attributes.src)
+  for (const { from, at, attributes, kind, src: url } of filmAudioTags(roots)) {
+    if (at === undefined || !url) continue
+    const src = resolveRelative(folder, url)
     if (src && !src.includes('\0')) yield { from, attributes, kind, src }
   }
 }

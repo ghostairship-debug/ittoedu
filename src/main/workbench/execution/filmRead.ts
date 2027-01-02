@@ -1,3 +1,4 @@
+import { filmAudioTags } from '../../../shared/html/filmAudio'
 import { z } from 'zod'
 import { inspectHtmlSource, type HtmlSourceNode } from '../../../shared/html/htmlSourceStructure'
 import { filmSourceExcerpts } from './filmSourceExcerpts'
@@ -10,27 +11,7 @@ export const filmQuery = z.strictObject({
   tracks: z.array(track).nonempty().optional().describe('可选类别。other 包含未分类的 audio。'),
 })
 
-// Keep the source order and raw spans. Repeated sounds can have interleaved
-// start times, and a script or template can contain unrelated audio markup.
-export function filmAudioTags(roots: HtmlSourceNode[]) {
-  const items: { from: number; to: number; kind: z.infer<typeof track>; at: number | undefined; end?: number
-    attributes: HtmlSourceNode['attributes']; caption: boolean }[] = []
-  function visit(node: HtmlSourceNode) {
-    if (node.name === 'template') return
-    if (node.name === 'audio' && node.address) {
-      const a = node.attributes, value = Number(a['data-at']), length = Number(a['data-duration'])
-      const at = a['data-at']?.trim() && Number.isFinite(value) ? value : undefined
-      const tag = a['data-video-track']
-      items.push({ from: node.address.from, to: node.address.to, at,
-        end: 'loop' in a ? Infinity : at !== undefined && length > 0 && Number.isFinite(length) ? at + length : undefined,
-        kind: tag === 'speech' || tag === 'music' || tag === 'sfx' ? tag : 'other',
-        attributes: a, caption: 'data-content' in a || 'data-translation' in a || 'data-line' in a })
-    }
-    node.children.forEach(visit)
-  }
-  roots.forEach(visit)
-  return items
-}
+export { filmAudioTags } from '../../../shared/html/filmAudio'
 
 /** Literal quotes help locate a passage in the current source and its
  * timed speech element. They never establish a write or render boundary. */

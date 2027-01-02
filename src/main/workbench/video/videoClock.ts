@@ -512,7 +512,7 @@ function installVideoClock(observeAudio: typeof observeNewAudio, awaitScenes: bo
     return { time: now / 1000, pendingMedia }
   }
   Reflect.set(window, key, {
-    timeline,
+    timeline, realTimeout, realClear,
     get offset() { return origin ?? mountedAt },
     get time() { return now / 1000 },
     now: () => now,

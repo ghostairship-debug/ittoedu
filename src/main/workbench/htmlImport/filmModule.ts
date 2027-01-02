@@ -146,15 +146,18 @@ export function bindPlaybackControls(controls: HTMLElement, screen: HTMLElement 
 // Only a call to film opts this document into playback. The serialized
 // module has no load-time side effects, including when it is only imported.
 function film(duration: number, render: (seconds: number, progress: number) => void, bind: typeof bindPlaybackControls,
-  markup: string, style: string) {
+  markup: string, style: string, options: { fps?: number; width?: number; height?: number; renderMode?: string } = {}) {
   if (!Number.isFinite(duration) || duration <= 0) throw new RangeError('film 片长必须为正数。')
   function draw(seconds: number) {
     const t = Math.min(duration, Math.max(0, seconds))
     return render(t, t / duration)
   }
-  const clips = Array.from(document.querySelectorAll<HTMLAudioElement>('audio[data-at]'), audio => {
+  const cues = document.querySelectorAll<HTMLAudioElement>('audio[data-at]')
+  const clips = Array.from(cues, audio => {
     const gain = Number(audio.dataset.volume)
     if (Number.isFinite(gain)) audio.volume = Math.max(0, Math.min(1, gain))
+    if (audio.hasAttribute('muted') || audio.hasAttribute('data-muted') && !/^(false|0)$/i.test(audio.dataset.muted!))
+      audio.muted = true
     return { audio, at: Number(audio.dataset.at), started: false, attempt: 0 }
   }).filter(c => Number.isFinite(c.at) && c.at < duration)
   const clock = Reflect.get(window, Symbol.for('guoling.export.clock'))
@@ -166,9 +169,16 @@ function film(duration: number, render: (seconds: number, progress: number) => v
     for (const clip of clips) recorder.reviewFilm(clip.audio, clip.at, () => start(clip, Math.max(0, clip.at)))
   } : draw)
 
-  let playing = true, position = 0, animation = 0
+  const hosted = Reflect.get(window, Symbol.for('guoling.preview.hostClock'))
+  let playing = !hosted && !clock, position = 0, animation = 0
   let origin: number | undefined
   let ui: ReturnType<typeof bind> | undefined
+
+  const listeners = new Set<() => void>()
+  function publish() {
+    ui?.update()
+    for (const fn of listeners) fn()
+  }
 
   function stop() {
     cancelAnimationFrame(animation)
@@ -196,16 +206,69 @@ function film(duration: number, render: (seconds: number, progress: number) => v
       clip.started = false
       // Pause on autoplay rejection. The next play gesture retries all
       // currently active cues synchronously at the displayed position.
-      if (ui && error.name === 'NotAllowedError' && playing) toggle()
+      if ((ui || hosted) && error.name === 'NotAllowedError' && playing) toggle()
       else if (error.name !== 'AbortError') console.error(error)
     })
   }
+
+  // Export parks page timers. Its deadline must use the native timer too.
+  const pending: Promise<unknown>[] = []
+  const cleanup = new AbortController()
+  function wait(element: Element, event: string) {
+    pending.push(new Promise<void>((resolve, reject) => {
+      element.addEventListener(event, () => resolve(), { once: true, signal: cleanup.signal })
+      element.addEventListener('error', () => reject(), { once: true, signal: cleanup.signal })
+    }))
+  }
+  for (const image of document.images) {
+    if (image.decode) pending.push(image.decode())
+    else if (!image.complete) wait(image, 'load')
+  }
+  if (document.fonts) pending.push(document.fonts.ready)
+  for (const audio of cues) {
+    if (audio.error) { pending.push(Promise.reject(audio.error)); continue }
+    if (audio.readyState || !audio.currentSrc && !audio.src && !audio.querySelector('source')) continue
+    if (audio.preload === 'none') audio.preload = 'metadata'
+    wait(audio, 'loadedmetadata')
+  }
+  const stage = {
+    duration, fps: options.fps && Number.isFinite(options.fps) && options.fps > 0 ? options.fps : 30,
+    width: options.width && Number.isInteger(options.width) && options.width > 0 ? options.width : innerWidth,
+    height: options.height && Number.isInteger(options.height) && options.height > 0 ? options.height : innerHeight,
+    fixedSize: !!(options.width && options.height),
+    renderMode: options.renderMode ?? 'absolute', clockReady: true, assetsReady: false,
+    waitAssetsReady: () => ready,
+  }
+  const ready = new Promise<void>(resolve => {
+    const cancel = clock?.realClear ?? window.clearTimeout
+    const timeout = (clock?.realTimeout ?? window.setTimeout)(resolve, 5000)
+    void Promise.allSettled(pending).then(results => {
+      if (cleanup.signal.aborted) return
+      cancel(timeout)
+      stage.assetsReady = results.every(r => r.status === 'fulfilled')
+      resolve()
+    })
+  }).then(() => {
+    cleanup.abort()
+    if (hosted && !clock && !playing && pending.length) draw(position)
+    publish()
+  })
+  const controller = {
+    seek: jump, position: () => position, playing: () => playing,
+    play() { if (!playing && !clock) toggle() },
+    pause() { if (playing) toggle() },
+    subscribe(fn: () => void) { listeners.add(fn); return () => listeners.delete(fn) },
+  }
+  Reflect.set(window, Symbol.for('guoling.playback.stage'), stage)
+  Reflect.set(window, Symbol.for('guoling.playback.controller'), controller)
+  window.dispatchEvent(new Event('guoling.playback.ready'))
 
   if (clock) {
     // step() is the sole driver during encoding. Direct seeks (player,
     // GIF and observation) only use the draw contract above.
     let cuesScheduled = false
     clock.filmFrame = async (seconds: number) => {
+      position = seconds
       await draw(seconds)
       if (seconds >= duration) clock.filmFrame = undefined
       if (!recorder || recorder.reviewFilm || cuesScheduled) return
@@ -232,23 +295,32 @@ function film(duration: number, render: (seconds: number, progress: number) => v
       for (const clip of clips) start(clip, position)
       animation = requestAnimationFrame(tick)
     }
-    ui?.update()
+    publish()
   }
   function jump(seconds: number) {
+    if (!Number.isFinite(seconds) || clock) return
     stop()
     position = Math.max(0, Math.min(seconds, duration))
-    tick(performance.now())
+    if (playing) tick(performance.now())
+    else {
+      draw(position)
+      publish()
+    }
   }
   function toggle() {
     playing = !playing
     if (playing) jump(position >= duration ? 0 : position)
     else {
       stop()
-      ui?.update()
+      publish()
       ui?.reveal()
     }
   }
 
+  if (hosted) {
+    draw(0)
+    return
+  }
   if (!Reflect.get(window, Symbol.for('guoling.export.recording'))) {
     const host = document.createElement('div')
     host.setAttribute('data-guoling-player', '')
@@ -285,6 +357,6 @@ function film(duration: number, render: (seconds: number, progress: number) => v
 export function filmModule() {
   return `export const film = ((__name, bind, markup, style) => {
     const run = ${film.toString()}
-    return (duration, draw) => run(duration, draw, bind, markup, style)
+    return (duration, draw, options) => run(duration, draw, bind, markup, style, options)
   })(fn => fn, ((__name) => (${bindPlaybackControls.toString()}))(fn => fn), ${JSON.stringify(controlMarkup)}, ${JSON.stringify(controlStyle)})`
 }
