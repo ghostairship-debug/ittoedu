@@ -33,6 +33,7 @@ export class RunAttachments {
   private history?: Promise<ReturnType<typeof index>>
   private readonly current: ReturnType<typeof index>
   private readonly hasMedia: boolean
+  private readonly ownedByCurrent = new Set<string>()
   constructor(private service: AttachmentService, private entries: Entry[], private earlier: () => Promise<Entry[]>) {
     this.current = index(entries)
     this.hasMedia = entries.some(media)
@@ -91,6 +92,11 @@ export class RunAttachments {
     return { data: read.data, images }
   }
 
+  private isCurrentAttachmentName(name: string) {
+    return this.entries.some(e => e.name === name || e.attachmentId === name
+      || materialImageSource(e.attachmentId, e.representationId) === name)
+  }
+
   // Physical bytes live only in the document. The author session remembers
   // the spelling of a URL, never its payload or a second copy of the draft.
   view(source: string, aliases: Record<string, string>) {
@@ -104,7 +110,11 @@ export class RunAttachments {
       const raw = source.slice(start, end)
       const key = mediaKey(raw)
       let text = aliases[key]
-      if (!text || occupied.has(text) || slots.has(text) && slots.get(text) !== raw)
+      const bare = text && (css && text.startsWith('url(') && text.endsWith(')') ? text.slice(4, -1).trim() : text)
+      // Reserve any name carried by a new attachment in this turn so existing
+      // embedded bytes from an earlier turn never shadow this turn's attachment.
+      const shadowed = !!bare && this.isCurrentAttachmentName(bare) && !this.ownedByCurrent.has(key)
+      if (!text || shadowed || occupied.has(text) || slots.has(text) && slots.get(text) !== raw)
         text = css ? 'url(embedded:' + key + ')' : 'embedded:' + key
       slots.set(text, raw)
       edits.push({ from: start, to: end, text })
@@ -123,9 +133,18 @@ export class RunAttachments {
     const loaded = new Map<string, string>()
     for (const { start, end, value, css } of mediaUrlSpans(source)) {
       const raw = source.slice(start, end)
+      const inRange = !ranges || ranges.some(r => start < r.to && end > r.from)
       let text = slots?.get(raw)
+      // Newly edited spans referencing a current-turn attachment bind to the new attachment.
+      if (text && inRange && !value.startsWith('embedded:') && !isPath(value)) {
+        const name = value.startsWith('material:') ? value : resolveRelative('', value)
+        if (name && !isPath(name)) {
+          const entry = name.startsWith('material:') ? await this.resolve(name) : this.current(name)
+          if (entry && media(entry)) text = undefined
+        }
+      }
       if (!text) {
-        if (ranges && !ranges.some(r => start < r.to && end > r.from)) continue
+        if (!inRange) continue
         if (isPath(value)) continue
         const name = value.startsWith('material:') ? value : resolveRelative('', value)
         if (!name || isPath(name)) continue
@@ -139,7 +158,9 @@ export class RunAttachments {
           loaded.set(ref, url)
         }
         text = css ? 'url(' + url + ')' : url
-        if (aliases) aliases[mediaKey(text)] = raw
+        const key = mediaKey(text)
+        if (!name.startsWith('material:') || this.includes(entry)) this.ownedByCurrent.add(key)
+        if (aliases) aliases[key] = raw
       }
       edits.push({ from: start, to: end, text })
     }

@@ -75,6 +75,12 @@ export class TurnJournal {
       role: node, waitReason: node === 'host_deliver' ? 'delivery' : 'model', phase: node === 'host_deliver' ? 'tool' : 'waiting-response' })
   }
 
+  async markUsable(at: number) {
+    if (this.record.firstUsableDraftAt !== undefined && this.record.firstUsableDraftAt <= at) return
+    this.record.firstUsableDraftAt = at
+    await this.save()
+  }
+
   async commit({ documentId, path, revision, untitled, usableAt }: SourceCommit, itemId = randomUUID() as string, tool = this.context.tool) {
     this.hasCommit = true
     if (tool && (tool.call.name === 'write' || tool.call.name === 'patch')) tool.effectTargets = [{ documentId, target: { kind: 'document' } }]
@@ -354,6 +360,8 @@ export class TurnJournal {
       ? { status: 'saved', saved: true, savedRevision: fact && 'dirty' in fact ? fact.savedRevision : revision }
       : { status: 'written', exported: true, format: target.kind,
           exportedRevision: fact && 'format' in fact ? fact.exportedRevision : revision }) }
+    if (target.status === 'delivered' && (target.kind === 'source' || target.kind === 'html-offline'))
+      this.record.firstUsableDraftAt ??= Date.now()
     await this.returned(tool, { kind: 'read', data }, fact ? projection : {
       ...identity, ...(source ? { saveStatus: 'saved', saved: true, savedRevision: revision }
         : { exported: true, exportedRevision: revision, ...(target.kind === 'html-offline' && { offlinePage: 'written' }) }),

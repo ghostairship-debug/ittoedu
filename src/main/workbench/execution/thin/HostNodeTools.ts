@@ -164,18 +164,22 @@ export class HostNodeTools {
   readonly commits = new Map<string, SourceCommit>()
   readonly confirmed = new Map<string, SourceCommit>()
   readonly conflicts = new Map<string, string>()
+  private readonly conflictTurns = new Map<string, number>()
   hasUnknownEffect = false
   observed = false
   observationsLeft = 1
   reviewComplete = false
   samples?: AuthorCheck
-  private readonly rejected = new Map<string, RejectedPatch>()
+  private batchTurn = 0
+  private readonly rejected = new Map<string, RejectedPatch & { turn: number }>()
   // Finalize asset checks after all sibling edits have settled.
   batchChecks?: Map<string, () => Promise<void>>
   private readonly editing = new Map<string, Promise<void>>()
   private readonly pendingFiles = new Map<string, AuthorSession['files'][string]>()
   beginMedia?: TurnJournal['beginMedia']
   private readonly mediaTasks: Promise<void>[] = []
+  private readonly activeMedia = new Set<Promise<unknown>>()
+  private audioProduced = false
   readonly mediaIssues: { target: string; message: string; unknown: boolean; rejected?: boolean }[] = []
   private readonly activeAssets = new Set<string>()
   private readonly inFlightImages = new Map<string, Promise<void>>()
@@ -288,6 +292,10 @@ export class HostNodeTools {
     }
   }
 
+  nextTurn() {
+    this.batchTurn++
+  }
+
   commitReadBaselines() {
     for (const [name, file] of this.pendingFiles) this.files[name] = file
     this.pendingFiles.clear()
@@ -382,7 +390,7 @@ export class HostNodeTools {
       tool('speak', '批量配音，每句给独立 WAV 路径 to、固定角色 role 和语言 language，返回实测秒数。支持多句并发合成。' + speechGuide
         + '不要猜测 voice 名称。通常省略 voice，传固定角色 role 和 language，由宿主自动分配不同声线。仅使用已明确列出的声线时才填 voice。'
         + '仅用户要求离线或未配置在线通道时使用本机 Kokoro，指定 engine:local 并省略 instructions 和 durationSeconds。',
-        speak, async ({ lines }, signal) => {
+        speak, ({ lines }, signal) => this.trackMedia('audio', async () => {
           const inputs = lines.map(({ to, text, ...options }): AudioInput =>
             ({ ...options, engine: options.engine ?? engine, prompt: text, kind: 'speech', format: 'wav' }))
           const ordered: (RecordedClip | undefined)[] = new Array(lines.length)
@@ -421,20 +429,30 @@ export class HostNodeTools {
             }))
           }
           const clips = ordered.filter((c): c is NonNullable<typeof c> => !!c)
+          if (clips.length) this.audioProduced = true
           if (!failures.length) return speechResult(clips)
           const unknownFailures = failures.filter(f => f.error instanceof MediaSubmissionError && f.error.outcome === 'unknown')
           if (unknownFailures.length) return this.mediaFailure('speak', unknownFailures[0]!.error, unknownFailures[0]!.to,
             clips, unknownFailures.map(f => f.to))
           signal.throwIfAborted()
           return this.mediaFailure('speak', failures[0]!.error, failures[0]!.to, clips)
-        }, 'parallel'),
+        }), 'parallel'),
       tool('sound', soundGuide,
         sound, ({ to, wait, ...input }, s) => this.mediaCall('sound', to, input, !!wait, s, async () => {
           const data = await this.audio(to, input, s)
+          this.audioProduced = true
           return { ...result(clipSummary(data)), details: { receipt: { kind: 'read', data } } }
         }), 'parallel'),
       picture,
     ]
+  }
+
+  private trackMedia<T>(kind: 'audio' | 'image', run: () => Promise<T>): Promise<T> {
+    const promise = run()
+    const settled = promise.then(() => { if (kind === 'audio') this.audioProduced = true }, () => {})
+    this.activeMedia.add(settled)
+    void settled.finally(() => this.activeMedia.delete(settled))
+    return promise
   }
 
   private async mediaCall(name: 'sound' | 'image', to: string, input: object, wait: boolean, signal: AbortSignal,
@@ -442,7 +460,7 @@ export class HostNodeTools {
     const jobId = (name === 'image' && this.host.priorImages?.get(mediaKey(this.host.workspaceRoot, name, to))?.jobId) || randomUUID()
     const start = !wait && this.beginMedia
     const target = this.relative(to)
-    const execute = async (accepted?: Promise<unknown>) => {
+    const execute = (accepted?: Promise<unknown>) => this.trackMedia(name === 'sound' ? 'audio' : 'image', async () => {
       try {
         const result = await generate(jobId, accepted)
         const previous = this.mediaIssues.findIndex(issue => issue.rejected && issue.target === target)
@@ -452,7 +470,7 @@ export class HostNodeTools {
         if (signal.aborted && !(error instanceof MediaSubmissionError)) error = new MediaSubmissionError('unknown', errorMessage(error))
         return this.mediaFailure(name, error, to)
       }
-    }
+    })
     if (!start) return execute()
     const requestDigest = documentDigest(name === 'image' ? { ...input, referenceIds: [] } : input)
     const accepted = start({ jobId, path: target, requestDigest, status: 'in_progress' })
@@ -473,22 +491,30 @@ export class HostNodeTools {
   }
 
   private async waitMedia(signal: AbortSignal) {
-    if (!this.mediaTasks.length) return
+    if (!this.mediaTasks.length && !this.activeMedia.size) return
     signal.throwIfAborted()
     const { promise: stopped, reject } = Promise.withResolvers<never>()
     const abort = () => reject(signal.reason)
     signal.addEventListener('abort', abort, { once: true })
-    try { await Promise.race([Promise.all(this.mediaTasks), stopped]) }
+    try {
+      while (this.mediaTasks.length || this.activeMedia.size) {
+        const tasks = [...this.mediaTasks, ...this.activeMedia]
+        await Promise.race([Promise.all(tasks), stopped])
+        if (this.mediaTasks.length === tasks.filter(t => this.mediaTasks.includes(t as Promise<void>)).length && !this.activeMedia.size) break
+      }
+    }
     finally { signal.removeEventListener('abort', abort) }
     signal.throwIfAborted()
   }
 
   async settleMedia(signal: AbortSignal) {
-    if (!this.mediaTasks.length) return
+    const hadMedia = this.mediaTasks.length > 0 || this.activeMedia.size > 0 || this.audioProduced
+    if (!hadMedia) return
     await this.waitMedia(signal)
     this.mediaTasks.length = 0
+    this.audioProduced = false
     if (this.mediaIssues.length) return
-    // HTML can precede the recording, including a write in an earlier model turn.
+    // HTML can precede the recording (sync or async), including a write in an earlier model turn.
     for (const [key, commit] of [...this.confirmed, ...this.commits]) {
       if (!/\.html?$/i.test(commit.path)) continue
       const name = this.relative(commit.path)
@@ -496,9 +522,6 @@ export class HostNodeTools {
       if (!matchesCommit(doc, commit)) throw new Error(name + ' 已变动，未覆盖手改，请核对媒体')
       const source = doc.model.source
       const { source: next, tags } = await this.completeAudio(name, source, signal)
-      const { assets } = sourceChecks(name, next)
-      const missing = await this.missingAssets(assets)
-      if (missing.length) this.mediaIssues.push({ target: name, unknown: false, message: name + ' 缺少素材 ' + missing.join('、') })
       if (source === next) continue
       const operationId = randomUUID()
       signal.throwIfAborted()
@@ -707,6 +730,7 @@ export class HostNodeTools {
         const check = async () => {
           checks.missingAssets = await this.missingAssets(assets)
           if (checks.missingAssets.length) response.content[0] = { type: 'text', text: JSON.stringify({ ...receipt, checks }) }
+          else if (!syntaxErrors.length && details.modified) await this.host.onUsableDraft?.(Date.now())
         }
         if (this.batchChecks) this.batchChecks.set(id, check)
         else {
@@ -722,7 +746,11 @@ export class HostNodeTools {
 
   private async commitEdit(input: Edit, signal: AbortSignal, repair: boolean) {
     signal.throwIfAborted()
-    if (input.done) await this.waitMedia(signal)
+    if (input.done) {
+      // Yield one microtask so sibling parallel media calls in the same batch register first.
+      await Promise.resolve()
+      await this.waitMedia(signal)
+    }
     const name = this.baselineName(this.relative(input.to))
     const untitled = this.isGrantedUntitled(name) ? this.host.untitledDocument : undefined
     const file = untitled
@@ -811,16 +839,23 @@ export class HostNodeTools {
         const e = error instanceof UnmatchedPatchEdit
           ? new PatchMismatch(error, operationId, String(revision), correction?.error.expectedFrame) : error
         if (changes && e instanceof PatchMismatch) this.rejected.set(key, { documentId: doc.documentId,
-          epoch: doc.epoch, revision, observed: observed && { ...observed }, changes, error: e })
+          epoch: doc.epoch, revision, observed: observed && { ...observed }, changes, error: e, turn: this.batchTurn })
         this.conflicts.set(name, name + ' ' + errorMessage(e))
+        this.conflictTurns.set(name, this.batchTurn)
         throw e
       }
     }
     const { documentId, revision, dirty } = committed
-    this.conflicts.delete(name)
+    const conflictTurn = this.conflictTurns.get(name)
+    if (conflictTurn !== this.batchTurn || 'text' in input || correction) {
+      this.conflicts.delete(name)
+      this.conflictTurns.delete(name)
+    }
     const committedAt = Date.now()
     const { syntaxErrors, assets } = sourceChecks(name, committed.model.source)
-    this.rejected.delete(key)
+    const priorRejected = this.rejected.get(key)
+    if (priorRejected && (priorRejected.turn !== this.batchTurn || 'text' in input || correction))
+      this.rejected.delete(key)
     const audioTags = modified && prepared.tags.length
       ? prepared.tags.map(({ from, to }) => prepared.source.slice(from, to)) : undefined
     const receipt = { file: name, revision, dirty, operationId, notice, audioTags }
@@ -852,7 +887,7 @@ export class HostNodeTools {
     if (this.files[name]?.fragments && prepared.ranges && prepared.source === view.model.source) {
       for (const range of prepared.ranges) rememberFragment(this.files[name], view, range.from, range.to)
     }
-    await this.host.onCommit?.({ ...commit, usableAt: syntaxErrors.length ? undefined : committedAt })
+    await this.host.onCommit?.({ ...commit, usableAt: !syntaxErrors.length && !assets.size ? committedAt : undefined })
     return { receipt, details, assets, syntaxErrors }
   }
 

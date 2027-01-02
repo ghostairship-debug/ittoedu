@@ -217,6 +217,21 @@ async function waitWorker(options: ThinExecutionEngineOptions, log: TurnJournal,
   }
 }
 
+function nodeHasRecordedSideEffects(id: string, node: { runId?: string; callId?: string },
+  sources: ReadonlyMap<string, ExecutionRunRecord>) {
+  const owner = node.runId ? sources.get(node.runId) : undefined
+  if (!owner) return true
+  const mutating = new Set(['write', 'patch', 'file.write', 'file.save', 'document.save', 'document.export', 'project.edit', 'speak', 'sound', 'image'])
+  for (const tool of owner.tools) {
+    if (tool.nodeId !== id || tool.callId === node.callId) continue
+    if (tool.state === 'executing' || tool.observationFailure?.outcome === 'unknown'
+      || tool.result?.kind === 'error' && tool.result.code === 'tool-outcome-unknown'
+      || tool.mediaJob || tool.readyImage || tool.readyAudio?.length || tool.effectTargets?.length) return true
+    if (mutating.has(tool.call.name) && tool.result?.kind !== 'error') return true
+  }
+  return false
+}
+
 /** A continuation can observe the original job, never dispatch it a second time. */
 async function reconcileStudioWorkflow(options: ThinExecutionEngineOptions, log: TurnJournal, signal: AbortSignal,
   sources: ReadonlyMap<string, ExecutionRunRecord>) {
@@ -224,6 +239,15 @@ async function reconcileStudioWorkflow(options: ThinExecutionEngineOptions, log:
   for (const id of workflowUnfinished(workflow)) {
     const node = workflow.nodes[id]
     signal.throwIfAborted()
+    // Explicit user continuation can retry a known no-side-effect failure (never external jobs or unknown effects).
+    if (record.taskContinuedFrom && !node.jobId && node.status === 'failed' && node.failureKind !== 'unknown') {
+      const def = workflow.definition.nodes.find(n => n.id === id)
+      const retryable = def?.kind === 'worker' && !def.executor || def?.kind === 'host' && def.hostKind === 'author'
+      if (retryable && !nodeHasRecordedSideEffects(id, node, sources)) {
+        workflow.nodes[id] = { status: 'pending', attempt: (node.attempt ?? 0) + 1 }
+        continue
+      }
+    }
     // log.returned persists the receipt before waitWorker / node settlement.
     if (!node.jobId && node.status === 'running') {
       const original = workflowToolRecord(node, sources)
@@ -256,7 +280,14 @@ export async function runStudioWorkflow(options: ThinExecutionEngineOptions, gra
   host: ThinHost, log: TurnJournal, turn: ThinRun, signal: AbortSignal,
   sources: Map<string, ExecutionRunRecord>) {
   const { record } = log, { runId } = record
-  if (record.workflow) await reconcileStudioWorkflow(options, log, signal, sources)
+  if (record.workflow) {
+    await reconcileStudioWorkflow(options, log, signal, sources)
+    if (!workflowUnfinished(record.workflow).length) {
+      finishWorkflow(log, sources)
+      await log.save()
+      return
+    }
+  }
   const workflow = record.workflow ??= createWorkflow(await definitionFor(options, graph, log, turn, signal), { allowHostNodes: true })
   workflow.status = 'running'
   const { definition } = workflow

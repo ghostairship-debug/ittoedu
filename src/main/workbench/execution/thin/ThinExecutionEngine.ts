@@ -495,8 +495,8 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
           fileAccess: { permission, boundPaths, workspaceRoot: input.workspaceRoot ?? undefined,
             conversationHomeRoot: input.conversationHomeRoot, conversationHome: input.conversationHome } })
         begun = true
-        if (continuation?.sameTask && prior?.workflow && prior.workflow.status !== 'exited'
-          && workflowUnfinished(prior.workflow).length > 0) {
+        if (continuation?.sameTask && prior?.workflow
+          && prior.workflow.status !== 'completed' && prior.workflow.status !== 'exited') {
           record.workflow = structuredClone(prior.workflow)
           gateway.authorizeContinuationReads(runId, await this.options.runs.taskLineage(prior.runId))
         }
@@ -571,19 +571,38 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
               if (!priorAudio.has(key)) priorAudio.set(key, clip)
             }
           }
+          const durableAudioReady = new Set<string>()
           if (root) for (const clip of tool.readyAudio ?? []) {
             const key = mediaKey(root, name, clip.path)
-            if (!priorAudio.has(key)) priorAudio.set(key, { ...clip, runId })
+            if (this.options.media) {
+              const readable = await this.options.media.readResource(runId, clip.resourceId, runId).then(r => r.bytes.byteLength > 0, () => false)
+              if (readable) {
+                durableAudioReady.add(key)
+                if (!priorAudio.has(key)) priorAudio.set(key, { ...clip, runId })
+              }
+            } else if (!priorAudio.has(key)) {
+              priorAudio.set(key, { ...clip, runId })
+            }
           }
+          let durableImageReady = false
           if (root && tool.readyImage) {
             const key = mediaKey(root, name, tool.readyImage.path)
-            if (!priorImages.has(key)) priorImages.set(key, { ...tool.readyImage, runId })
+            const readable = await this.options.runs.readImage(runId, tool.readyImage.resourceId).then(b => b.byteLength > 0, () => false)
+            if (readable) {
+              durableImageReady = true
+              if (!priorImages.has(key)) priorImages.set(key, { ...tool.readyImage, runId })
+            }
           }
           const unknown = tool.mediaJob?.status === 'in_progress' || tool.mediaJob?.status === 'unknown' || tool.state === 'executing' || tool.observationFailure?.outcome === 'unknown'
             || tool.result?.kind === 'error' && tool.result.code === 'tool-outcome-unknown'
           if (unknown && root) {
             const mark = (to: unknown) => {
-              if (typeof to === 'string' && to) priorUnknownMedia.add(mediaKey(root, name, to))
+              if (typeof to !== 'string' || !to) return
+              const key = mediaKey(root, name, to)
+              // Generated-and-readable durable assets only await publication, not unknown provider generation.
+              if (name === 'image' && durableImageReady && priorImages.has(key)) return
+              if (name !== 'image' && (durableAudioReady.has(key) || (priorAudio.has(key) && !('resourceId' in priorAudio.get(key)!)))) return
+              priorUnknownMedia.add(key)
             }
             if (Array.isArray(data?.unknownTargets)) data.unknownTargets.forEach(mark)
             else if (name === 'speak' && isObject(input) && Array.isArray(input.lines)) {
@@ -658,6 +677,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
           return { kind: 'error', code: 'office-selection', message: '仅修改选区，不能用其他写入工具绕过范围限制。' }
       },
       selectionOnly: desktop.selectionOnly, onCommit: commit => log.commit(commit),
+      onUsableDraft: at => log.markUsable(at),
       lockedWorkflow: input.lockedWorkflow,
       untitledDocument,
       readOnly: input.permission === 'read-only',

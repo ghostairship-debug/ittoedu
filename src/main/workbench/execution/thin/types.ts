@@ -130,6 +130,7 @@ export interface ThinHost {
   priorAudio?: Map<string, RecordedClip | (import('../../../../shared/workbench/execution').ReadyAudio & { runId: string })>
   onAudioReady?(clip: import('../../../../shared/workbench/execution').ReadyAudio): Promise<void>
   onCommit?(commit: SourceCommit): Promise<void>
+  onUsableDraft?(at: number): Promise<void>
   priorDeliveries?: (DeliveryOperation & { fact?: TargetReceipt['fact'] })[]
   onDeliveryStart?(operation: DeliveryOperation): Promise<void>
   onDelivery?(target: TargetReceipt): Promise<void>

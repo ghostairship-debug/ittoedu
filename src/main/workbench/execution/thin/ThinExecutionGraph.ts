@@ -17,7 +17,7 @@ import type { AuthorCheck } from './nodeSchemas'
 import type { AuthorStep, DeliveryResult, GuolingAssistant, Handoff, ModelChannel, NodeName, Produce, SourceCommit,
   ThinResult, ThinRun, ThinRuntimeOptions } from './types'
 
-type Issue = { target: string; message: string; unknown: boolean }
+type Issue = { target: string; message: string; unknown: boolean; turn?: number }
 type AuthorState = Pick<GraphState, 'handoff' | 'commits' | 'conflicts' | 'pendingSteer' |
   'unresolved' | 'hasUnknownEffect' | 'repairRounds'> & Partial<Pick<GraphState, 'delivery' | 'authorCheck' | 'observationIssue' | 'reply'>>
 type Transition = { goto: NodeName | typeof END; update: Partial<AuthorState> }
@@ -90,6 +90,7 @@ function result(state: GraphState, pausedAt?: NodeName): ThinResult {
  * resolve a rejected operation. A later confirmed edit can, except for an unknown outcome. */
 function toolOutcomes({ host, journal, onTool = journal?.onTool }: ThinRuntimeOptions, prior: Issue[] = []) {
   let unresolved = [...prior]
+  let turn = 0
   const targets = new Map<string, string>()
   const key = (args: Record<string, unknown>) => {
     const file = args.to ?? (typeof args.name === 'string' ? path.join(String(args.path ?? ''), args.name) : args.path ?? args.from)
@@ -107,18 +108,19 @@ function toolOutcomes({ host, journal, onTool = journal?.onTool }: ThinRuntimeOp
       if (receipt?.kind === 'error' || event.isError) {
         const error = receipt?.kind === 'error' ? receipt : { kind: 'error' as const, code: 'tool-error',
           message: event.result.content.filter((c: { type: string }) => c.type === 'text').map((c: { text: string }) => c.text).join('\n') }
-        if (!sealed) unresolved.push({ target, unknown: error.code === 'tool-outcome-unknown',
+        if (!sealed) unresolved.push({ target, unknown: error.code === 'tool-outcome-unknown', turn,
           message: [target, error.code, error.message].filter(Boolean).join(' ') })
         return onTool?.({ ...event, result: { ...event.result, details: { ...event.result.details, receipt: error } } })
       }
       const status = receipt && serviceToolOutcome(event.toolName, receipt)?.status
       if (target && (event.toolName === 'observe' || event.result.details?.modified || receipt && committedFact(event.toolName, receipt)?.status === 'applied'
         || status === 'draft-applied' || status === 'saved'))
-        unresolved = unresolved.filter(issue => issue.unknown || issue.target !== target)
+        unresolved = unresolved.filter(issue => issue.unknown || issue.target !== target
+          || (event.toolName === 'patch' && issue.turn === turn))
     }
     return onTool?.(event)
   }
-  return { record, get unresolved() { return unresolved },
+  return { record, nextTurn() { turn++ }, get unresolved() { return unresolved },
     missingToolError({ id, name }: { id: string; name: string }) {
       const error = host.missingToolError?.(name)
       if (!error && name === 'patch' && !host.selectionOnly && !host.readOnly)
@@ -284,7 +286,11 @@ export class ThinExecutionGraph {
     signal.addEventListener('abort', abort, { once: true })
     agent.subscribe(event => {
       if (event.type === 'turn_end') tools.commitReadBaselines()
-      if (event.type === 'turn_start') this.active.add(inject)
+      if (event.type === 'turn_start') {
+        tools.nextTurn()
+        outcomes.nextTurn()
+        this.active.add(inject)
+      }
       if (event.type === 'tool_execution_end') {
         const check = tools.batchChecks?.get(event.toolCallId)
         // Preserve commit order when a later patch of the same file fails.
