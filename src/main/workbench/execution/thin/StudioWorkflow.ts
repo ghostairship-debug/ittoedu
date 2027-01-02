@@ -18,7 +18,7 @@ import type { ExecutionRunRecord } from '../../../../shared/workbench/execution'
 import type { ToolResult } from '../../../../shared/workbench/tools'
 import { LangGraphWorkflowHost } from '../LangGraphWorkflowHost'
 import { createWorkflow, resolveWorkflowInput } from '../workflowGraph'
-import { isolatedWorkflowHandoff, settleWorkflowTool, workflowOutputValue, workflowUnfinished } from '../workflowExecution'
+import { isolatedWorkflowHandoff, settleWorkflowTool, workflowOutputValue, workflowToolRecord, workflowUnfinished } from '../workflowExecution'
 import { libraryInputSchema, libraryTool, resolveLibraryWorkflow, resolvePinnedStudioPlan, studioDeliveryReport,
   type Discovery } from '../studioExecution'
 import { prepareWorkflowMaterials, selectedWorkflowItems } from '../workspaceWorkflowMaterials'
@@ -213,18 +213,29 @@ async function waitWorker(options: ThinExecutionEngineOptions, log: TurnJournal,
 }
 
 /** A continuation can observe the original job, never dispatch it a second time. */
-async function reconcileStudioWorkflow(options: ThinExecutionEngineOptions, log: TurnJournal, signal: AbortSignal) {
+async function reconcileStudioWorkflow(options: ThinExecutionEngineOptions, log: TurnJournal, signal: AbortSignal,
+  sources: ReadonlyMap<string, ExecutionRunRecord>) {
   const { record } = log, workflow = record.workflow!
   for (const id of workflowUnfinished(workflow)) {
     const node = workflow.nodes[id]
-    if (!node.jobId) continue
     signal.throwIfAborted()
+    // log.returned persists the receipt before waitWorker / node settlement.
+    if (!node.jobId && node.status === 'running') {
+      const original = workflowToolRecord(node, sources)
+      if (original?.state !== 'returned' || !original.result) continue
+      const data = original.result.kind === 'read' && original.result.data
+      if (['delegate.agent', 'delegate.acp'].includes(original.call.name) && isObject(data) && typeof data.job === 'string')
+        node.jobId = data.job
+      else settleWorkflowTool(node, original, Date.now())
+    }
+    if (!node.jobId) continue
     const query = await log.call(randomUUID(), 'file.read', { source: 'jobs', job: node.jobId }, true)
     const result = await options.gateway.execute(record.runId, query.callId, query.call)
     await log.returned(query, result)
     if (result.kind !== 'read' || !isObject(result.data) || result.data.terminal !== true) continue
     node.resultCallId = query.callId
     node.resultRunId = record.runId
+    if (isObject(result.data.snapshot) && typeof result.data.snapshot.childRunId === 'string') node.childRunId = result.data.snapshot.childRunId
     settleWorkflowTool(node, query, Date.now())
   }
 }
@@ -239,25 +250,19 @@ export async function runStudioWorkflow(options: ThinExecutionEngineOptions, gra
   host: ThinHost, log: TurnJournal, turn: ThinRun, signal: AbortSignal,
   sources: Map<string, ExecutionRunRecord>) {
   const { record } = log, { runId } = record
-  if (record.workflow) {
-    await reconcileStudioWorkflow(options, log, signal)
-    const { workflow } = record
-    if (!workflowUnfinished(workflow).some(id => workflow.nodes[id].status === 'pending'))
-      return finishWorkflow(log, sources)
-    workflow.status = 'running'
-  }
+  if (record.workflow) await reconcileStudioWorkflow(options, log, signal, sources)
   const workflow = record.workflow ??= createWorkflow(await definitionFor(options, graph, log, turn, signal), { allowHostNodes: true })
+  workflow.status = 'running'
   const { definition } = workflow
   // Native child runs own their checkpoint thread. Don't inherit the parent LangGraph node's config.
   const outsideGraph = AsyncLocalStorage.snapshot()
   const mixed = definition.nodes.some(node => node.kind === 'worker' && node.executor)
-  const threadId = 'studio:' + runId
-  workflow.runtime = { kind: 'langgraph', ownerRunId: runId, threadId }
+  const runtime = workflow.runtime ??= { kind: 'langgraph', ownerRunId: runId, threadId: 'studio:' + runId }
   workflow.reviewedInput = { runId, steeringCount: record.steering?.length ?? 0 }
   const resolveOutput = (id: string) => workflowOutputValue(workflow, id, sources)
   await log.save()
   const outcome = await new LangGraphWorkflowHost(options.runs).run({
-    workflow, signal, threadId, allowHostNodes: true, checkpointOwnerRunId: runId, resolveOutput, durability: 'sync',
+    workflow, signal, threadId: runtime.threadId, allowHostNodes: true, checkpointOwnerRunId: runtime.ownerRunId, resolveOutput, durability: 'sync',
     skipNode: async (node, reason) => {
       workflow.nodes[node.id] = { status: 'skipped', reason, finishedAt: Date.now() }
       await log.save()

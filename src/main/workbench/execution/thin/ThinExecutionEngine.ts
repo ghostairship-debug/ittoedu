@@ -24,7 +24,7 @@ import { desktopDelivery } from '../../desktopDelivery'
 import { reboundSavedDocumentBinding, type ReboundDocumentIdentity } from '../savedDocumentBinding'
 import { collectPageFiles, pageImageReader } from '../directHtml'
 import { contextSourceIndex } from '../ExecutionContextProjection'
-import { isolatedWorkflowHandoff, workflowNeedsReview } from '../workflowExecution'
+import { isolatedWorkflowHandoff, workflowNeedsReview, workflowUnfinished } from '../workflowExecution'
 import { trustedRunDocumentIds, delegationJobProducer } from '../executionOutcome'
 import type { ExecutionEventStore } from '../ExecutionEventStore'
 import type { ExecutionRunStore } from '../ExecutionRunStore'
@@ -494,8 +494,8 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
           fileAccess: { permission, boundPaths, workspaceRoot: input.workspaceRoot ?? undefined,
             conversationHomeRoot: input.conversationHomeRoot, conversationHome: input.conversationHome } })
         begun = true
-        if (continuation?.sameTask && prior?.workflow?.definition.nodes.some(node => node.kind === 'worker'
-          && node.executor && prior.workflow!.nodes[node.id].callId)) {
+        if (continuation?.sameTask && prior?.workflow && prior.workflow.status !== 'exited'
+          && workflowUnfinished(prior.workflow).length > 0) {
           record.workflow = structuredClone(prior.workflow)
           gateway.authorizeContinuationReads(runId, await this.options.runs.taskLineage(prior.runId))
         }

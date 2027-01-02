@@ -40,7 +40,7 @@ async function fixture(nodes: WorkflowNode[], runId?: string) {
     run: () => new LangGraphWorkflowHost(store).run(options) }
 }
 
-it('uses independent child graphs so a fast worker reaches its check before its slow sibling finishes', async () => {
+it('lets a fast worker reach its check before its slow sibling finishes', async () => {
   const h = await fixture([hostTool('fast'), hostTool('fastCheck', ['fast']), hostTool('slow'), hostTool('slowCheck', ['slow']), hostTool('join', ['fastCheck', 'slowCheck'])])
   const both = gate(), slow = gate(), timeline: string[] = []
   let workers = 0
@@ -99,6 +99,93 @@ it.each([true, false])('advances the fork independently of D (intermediate E: %s
     expect(end.E).toBeLessThan(end.D)
   }
   expect(start.F).toBeGreaterThanOrEqual(Math.max(fastEnd, end.D))
+})
+
+const crossing = () => [hostTool('D', ['A', 'B']), hostTool('C', ['A']), hostTool('B'), hostTool('A')]
+
+it('finishes C before releasing B and joins A+B with only two slots across multiple layers', async () => {
+  const h = await fixture([hostTool('F', ['C', 'E']), hostTool('E', ['C', 'D']), ...crossing(), hostTool('Z')])
+  h.options.maxConcurrency = 2
+  const bStarted = gate(), cDone = gate(), timeline: string[] = []
+  const finish = h.options.executeNode
+  let active = 0, peak = 0
+  h.options.executeNode = async (node, signal) => {
+    peak = Math.max(peak, ++active)
+    timeline.push(node.id + '+')
+    if (node.id === 'A') await bStarted.promise
+    if (node.id === 'B') { bStarted.release(); await cDone.promise }
+    await finish(node, signal)
+    timeline.push(node.id + '-')
+    active--
+    if (node.id === 'C') cDone.release()
+  }
+  expect(await h.run()).toEqual({ status: 'completed' })
+  expect(peak).toBe(2)
+  expect(h.saved.sort()).toEqual(['A', 'B', 'C', 'D', 'E', 'F', 'Z'])
+  expect(timeline.indexOf('C-')).toBeLessThan(timeline.indexOf('B-'))
+  for (const node of h.workflow.definition.nodes) for (const id of node.needs ?? [])
+    expect(timeline.indexOf(node.id + '+')).toBeGreaterThan(timeline.indexOf(id + '-'))
+})
+
+it('cold-resumes a crossing after the original B receipt without replaying either save or caching D', async () => {
+  const h = await fixture(crossing().map(node => node.id === 'A' || node.id === 'C'
+    ? { ...node, kind: 'tool' as const, call: { name: 'file.save', input: { id: node.id } } } : node))
+  const events: string[] = [], finish = h.options.executeNode
+  h.options.onStreamEvent = e => { events.push(e.nodeId + ':' + e.phase) }
+  h.options.executeNode = async (node, signal) => {
+    if (node.id !== 'B') return finish(node, signal)
+    h.calls.push(node.id)
+    h.workflow.nodes.B = { status: 'running', runId: h.record.runId, callId: 'B:original' }
+    await h.save()
+  }
+  expect(await h.run()).toMatchObject({ status: 'paused', reason: expect.stringContaining('Node B awaits') })
+  expect(events).toEqual(['A:start', 'B:start', 'A:finish', 'C:start', 'C:finish', 'B:interrupt'])
+  const cold = new ExecutionRunStore(h.store.directory)
+  const record = (await cold.read(h.record.runId))!, workflow = record.workflow!
+  const { threadId } = h.options, config = { configurable: { thread_id: threadId } }
+  const head = await new RunStoreCheckpointSaver(cold, record.runId, threadId, 1).getTuple(config)
+  expect(head?.pendingWrites?.map(([, channel]) => channel)).toEqual(['__interrupt__'])
+  expect(workflow.nodes.D.status).toBe('pending')
+  const tampered = structuredClone(workflow)
+  tampered.definition.nodes.find(n => n.id === 'D')!.needs = ['A']
+  await expect(new LangGraphWorkflowHost(cold).run({ ...h.options, workflow: tampered }))
+    .rejects.toThrow('Workflow topology changed without a new revision')
+  workflow.nodes.B.status = 'succeeded'
+  record.version++
+  await cold.save(record)
+  const restart = new ExecutionRunStore(h.store.directory), restored = (await restart.read(record.runId))!
+  events.length = 0
+  expect(await new LangGraphWorkflowHost(restart).run({ ...h.options, workflow: restored.workflow!,
+    executeNode: async node => {
+      h.calls.push(node.id)
+      restored.workflow!.nodes[node.id].status = 'succeeded'
+      restored.version++
+      await restart.save(restored)
+    },
+  })).toEqual({ status: 'completed' })
+  expect(h.calls).toEqual(['A', 'B', 'C', 'D'])
+  expect(events).toEqual(['D:start', 'D:finish'])
+})
+
+it('cancels after a fast completion while B is active and leaves queued and dependent nodes untouched', async () => {
+  const h = await fixture([...crossing(), hostTool('E', ['C']), hostTool('Z')])
+  h.options.maxConcurrency = 2
+  const aborted = gate(), finish = h.options.executeNode
+  const started: string[] = []
+  h.options.executeNode = async (node, signal) => {
+    started.push(node.id)
+    if (node.id === 'B') {
+      signal.addEventListener('abort', aborted.release, { once: true })
+      await aborted.promise
+      return
+    }
+    await finish(node, signal)
+    if (node.id === 'Z') h.controller.abort()
+  }
+  expect((await h.run()).status).toBe('paused')
+  expect(started).toEqual(['A', 'B', 'Z'])
+  const cold = await new ExecutionRunStore(h.store.directory).read(h.record.runId)
+  for (const id of ['C', 'D', 'E']) expect(cold!.workflow!.nodes[id].status).toBe('pending')
 })
 
 it('keeps conditions and skipped output references on the original receipt resolver', async () => {
@@ -219,13 +306,14 @@ it('resumes a nested asymmetric diamond in a new process with the original B rec
   expect(await h.run()).toMatchObject({ status: 'paused', reason: expect.stringContaining('Node B awaits') })
   expect(events.filter(e => e.phase === 'interrupt').map(e => e.nodeId)).toEqual(['B'])
   const namespace = events.find(e => e.phase === 'start' && e.nodeId === 'B')!.namespace
-  expect(namespace.length).toBeGreaterThanOrEqual(2)
+  expect(namespace).toEqual([])
+  expect(events.filter(e => e.phase === 'interrupt')).toMatchObject([{ nodeId: 'B', namespace }])
   const saved = ['A', 'C', 'D', 'G', 'J', 'X']
   expect(h.saved.sort()).toEqual(saved)
   for (const id of ['E', 'K', 'F']) expect(h.workflow.nodes[id].status).toBe('pending')
 
   // A cold read with a different declaration order must reach exactly the
-  // pending native task. The already finished siblings must not even start.
+  // pending operation. The already finished siblings must not even start.
   const store = new ExecutionRunStore(path.join(h.directory, 'runs'))
   const record = (await store.read(h.record.runId))!, workflow = record.workflow!
   workflow.definition.nodes.reverse()

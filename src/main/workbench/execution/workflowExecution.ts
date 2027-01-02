@@ -225,7 +225,7 @@ export function workflowOutputSource(node: WorkflowNodeState): string | undefine
   return undefined
 }
 
-function workflowToolRecord(node: WorkflowNodeState, sources: ReadonlyMap<string, ExecutionRunRecord>) {
+export function workflowToolRecord(node: WorkflowNodeState, sources: ReadonlyMap<string, ExecutionRunRecord>) {
   const runId = node.resultRunId ?? node.runId, callId = node.resultCallId ?? node.callId
   return runId && callId ? sources.get(runId)?.tools.find(value => value.callId === callId) : undefined
 }

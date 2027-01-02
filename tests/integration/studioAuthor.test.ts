@@ -4,10 +4,18 @@ import { readFile } from 'node:fs/promises'
 import { expect, it, vi } from 'vitest'
 import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
 import { HostDeliveryCoordinator } from '../../src/main/workbench/execution/thin/HostDeliveryCoordinator'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
+import { TurnJournal } from '../../src/main/workbench/execution/thin/TurnJournal'
+import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
+import { RunStoreCheckpointSaver } from '../../src/main/workbench/execution/RunStoreCheckpointSaver'
+import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
+import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
+import type { ToolResult } from '../../src/shared/workbench/tools'
 import { WorkflowLibraryStore } from '../../src/main/workbench/WorkflowLibraryStore'
 import { libraryPlan } from '../../src/shared/workbench/workflowComposition'
 import { compileStudioPlan, freezeStudioSubmission, studioDeliverySelection, studioInstruction, type StudioPlan } from '../../src/shared/workbench/studioPlan'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
+import { langGraphHostRecord } from '../fixtures/langGraphHostFixture20261110'
 import { diagramPng } from '../fixtures/r19LessonMaterials'
 
 const goal = '制作课堂投票'
@@ -17,6 +25,92 @@ const quick = async (root: string) => (await new WorkflowLibraryStore(root).list
 function freeze(plan: StudioPlan) {
   return freezeStudioSubmission(plan, studioInstruction(plan)).workflow!
 }
+
+async function coldResume(f: Awaited<ReturnType<typeof creationWorkspace>>, previous: ExecutionRunRecord) {
+  const runs = new ExecutionRunStore(f.runs.directory)
+  const engine = new ThinExecutionEngine({ documents: f.host, gateway: f.host.tools, runs, events: f.events, provider: f.provider })
+  try {
+    const next = await engine.resume(previous.runId, { ...previous.input, workflow: undefined, instruction: '继续' })
+    return await engine.wait(next.runId)
+  } finally { await engine.shutdown() }
+}
+
+it('cold-resumes a native Studio workflow on the original thread and never repeats an unacknowledged write', async () => {
+  const f = await creationWorkspace(() => '原稿内容')
+  const save = (id: string, needs: string[]) => ({ id, needs, kind: 'tool' as const,
+    call: { name: 'file.write', input: { mode: 'create', path: id + '.txt', content: { $ref: { node: 'author', path: ['data', 'text'] } } } } })
+  const returned = TurnJournal.prototype.returned
+  let receipt: ToolResult | undefined
+  const cut = vi.spyOn(TurnJournal.prototype, 'returned').mockImplementation(async function (this: TurnJournal, tool, result) {
+    if (tool.call.name !== 'file.write') return returned.call(this, tool, result)
+    receipt = result
+    throw new Error('lost write acknowledgement')
+  })
+  const first = await f.send(goal, [], [], [], [], undefined, { name: '原稿交付', schemaVersion: 2, nodes: [
+    { id: 'author', kind: 'worker', task: goal, singlePass: true, delegation: { delivery: 'text' } },
+    save('first', ['author']), save('last', ['first']),
+  ] }, { tools: 'unsupported' }).finally(() => cut.mockRestore())
+  expect(first.workflow?.nodes, JSON.stringify(first.failure)).toMatchObject({
+    author: { status: 'succeeded' }, first: { status: 'running' }, last: { status: 'pending' },
+  })
+  expect(await readFile(join(f.workspaceRoot, 'first.txt'), 'utf8')).toBe('原稿内容')
+  const runtime = first.workflow!.runtime!
+  const head = () => new RunStoreCheckpointSaver(new ExecutionRunStore(f.runs.directory), first.runId, runtime.threadId, 1)
+    .getTuple({ configurable: { thread_id: runtime.threadId } })
+  expect((await head())?.pendingWrites?.some(([, key]) => key === '__interrupt__')).toBe(true)
+  const waiting = await coldResume(f, first)
+  expect(waiting.status, JSON.stringify(waiting.failure)).toBe('partial')
+  expect(waiting.workflow?.runtime).toEqual(runtime)
+  expect(waiting.tools).toEqual([])
+  expect(waiting.workflow?.nodes.last.status).toBe('pending')
+
+  // The original owner receives the missing receipt after the first restart.
+  const store = new ExecutionRunStore(f.runs.directory), original = (await store.read(first.runId))!
+  const write = original.tools.find(t => t.callId === original.workflow!.nodes.first.callId)!
+  Object.assign(write, { state: 'returned', result: receipt })
+  delete write.observationFailure
+  original.version++
+  await store.save(original)
+  const done = await coldResume(f, waiting)
+  expect(done.status, JSON.stringify([done.failure, done.remainingGoal])).toBe('completed')
+  expect(done.workflow?.runtime).toEqual(runtime)
+  expect(done.workflow?.nodes.first).toMatchObject({ status: 'succeeded', callId: write.callId, runId: first.runId })
+  expect(done.tools.map(t => t.call.name)).toEqual(['file.write'])
+  expect(await readFile(join(f.workspaceRoot, 'last.txt'), 'utf8')).toBe('原稿内容')
+  expect(f.requests).toHaveLength(1)
+  expect((await head())?.pendingWrites).toEqual([])
+  expect(await store.readWorkflowCheckpoints(done.runId, 'studio:' + done.runId)).toBeNull()
+  expect((await coldResume(f, done)).workflow).toBeUndefined()
+})
+
+it('reconciles all terminal jobs on the task lineage before dispatching their join', async () => {
+  const f = await creationWorkspace(() => { throw new Error('unexpected replay') })
+  const jobs = new DelegationJobService({ directory: join(f.workspaceRoot, '..', 'jobs'), copyRootBase: join(f.workspaceRoot, '..', 'copies') })
+  const original = langGraphHostRecord(f.workspaceRoot, [
+    { id: 'a', kind: 'worker', task: 'a' }, { id: 'b', kind: 'worker', task: 'b' },
+    { id: 'join', kind: 'tool', needs: ['a', 'b'], call: { name: 'file.write', input: {
+      mode: 'create', path: 'join.txt', content: { $ref: { node: 'a', path: ['data', 'status'] } },
+    } } },
+  ])
+  original.status = 'partial'
+  original.workflow!.status = 'paused'
+  for (const id of ['a', 'b']) {
+    const jobId = 'delegate-' + id, runId = original.runId
+    await jobs.startSnapshot({ runId, jobId, taskId: jobId, sources: [
+      { name: 'draft.txt', source: 'draft.txt', version: '1', mimeType: 'text/plain', bytes: Buffer.from(id) },
+    ] })
+    expect((await jobs.wait(runId, jobId, 5000)).status).toBe('ready')
+    original.workflow!.nodes[id] = { runId, callId: id, jobId, status: id === 'a' ? 'running' : 'failed' }
+  }
+  await f.runs.save(original)
+  const done = await coldResume(f, original)
+  expect(done.status, JSON.stringify([done.failure, done.remainingGoal, done.tools])).toBe('completed')
+  expect(done.tools.map(t => t.call.name)).toEqual(['file.read', 'file.read', 'file.write'])
+  for (const id of ['a', 'b']) expect(done.workflow?.nodes[id]).toMatchObject({
+    callId: id, runId: original.runId, resultRunId: done.runId, status: 'succeeded',
+  })
+  expect(await readFile(join(f.workspaceRoot, 'join.txt'), 'utf8')).toBe('ready')
+})
 
 it.each(['supported', 'unsupported'] as const)('delivers direct HTML with no provider tool declaration (%s)', async tools => {
   const f = await creationWorkspace(() => html)

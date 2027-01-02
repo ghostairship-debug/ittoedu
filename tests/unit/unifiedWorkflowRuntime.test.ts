@@ -271,7 +271,7 @@ it('lets a fast branch check before a slow failure, preserving its receipt while
   expect(workflow.nodes.join.status).toBe('pending')
 })
 
-it('keeps a fork to END in one child and settles a replaced failure only through its new check', async () => {
+it('settles a replaced failure only through its new check and emits only dispatched nodes', async () => {
   const { options, store, events } = await fixture()
   const workflow = createWorkflow({ schemaVersion: 2, name: 'repair', nodes: [
     hostTool('source'), hostTool('failed', ['source']), hostTool('repair', ['source']),
@@ -291,11 +291,9 @@ it('keeps a fork to END in one child and settles a replaced failure only through
   expect(result).toEqual({ status: 'completed' })
   expect(calls.sort()).toEqual(['independent', 'peer', 'repair'])
   expect(workflow.nodes.failed).toMatchObject({ status: 'failed', callId: 'failed:0', error: 'original' })
-  const namespace = (id: string) => events.find(e => e.nodeId === id && e.phase === 'start')!.namespace
-  expect(namespace('independent')).toEqual([])
-  expect(namespace('source')).toHaveLength(1)
-  expect(namespace('repair')).toEqual(namespace('source'))
-  expect(namespace('peer')).toEqual(namespace('source'))
+  for (const phase of ['start', 'finish'])
+    expect(events.filter(e => e.phase === phase).map(e => e.nodeId).sort()).toEqual(['independent', 'peer', 'repair'])
+  expect(events.every(e => e.namespace.length === 0)).toBe(true)
 })
 
 it('persists executing/returned before graph flush and reconciles the same operation on repeated cold resumes', async () => {

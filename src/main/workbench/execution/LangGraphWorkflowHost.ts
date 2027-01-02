@@ -31,6 +31,7 @@ interface RuntimeOptions {
 export interface LangGraphWorkflowRun extends RuntimeOptions {
   workflow: WorkflowState
   allowHostNodes?: boolean
+  maxConcurrency?: number
   /** Pending nodes admit a stable operation identity. For a running node the
    * owner must only reconcile that identity with its original durable receipt. */
   executeNode: (node: WorkflowNode, signal: AbortSignal) => Promise<void>
@@ -52,7 +53,7 @@ function interruptions(snapshot: StateSnapshot): Array<{ id?: string; value?: un
 }
 function paused(reason: string): LangGraphWorkflowResult { return { status: 'paused', reason } }
 function resumeCommand(pending: ReturnType<typeof interruptions>, answer: string | boolean) {
-  return new Command({ resume: pending.every(value => value.id)
+  return new Command<unknown, never, never>({ resume: pending.every(value => value.id)
     ? Object.fromEntries(pending.map(value => [value.id!, answer])) : answer })
 }
 
@@ -132,80 +133,42 @@ async function withRuntime(store: ExecutionRunStore, options: RuntimeOptions, re
 
 // Business status and outputs live exclusively in the original run. The graph
 // needs only a small input channel and its native scheduling checkpoints.
-const Dag = Annotation.Root({ revision: Annotation<number>({ reducer: (_, next) => next }) })
-const dag = () => new StateGraph<typeof Dag.spec, typeof Dag.State, typeof Dag.Update, string>(Dag)
-
-// A collapsed unit keeps its entry ID at this level. Only compilation uses
-// these edges; business nodes still receive their original WorkflowNode.
-type Unit = { id: string; name: string; needs: string[] } & ({ node: WorkflowNode } | { children: Unit[] })
+const Dag = Annotation.Root({ dagRevision: Annotation<number>() })
 const byId = (a: { id: string }, b: { id: string }) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0
 
-function nextRegion(units: Unit[]) {
-  const outgoing = new Map(units.map(unit => [unit.id, [] as Unit[]]))
-  for (const unit of units) for (const id of unit.needs) outgoing.get(id)!.push(unit)
-
-  // Take a maximal chain in one pass to avoid one namespace per link.
-  for (const head of units) {
-    if (head.needs.length === 1 && outgoing.get(head.needs[0])!.length === 1) continue
-    const chain = [head]
-    while (chain.length < units.length - 1) {
-      const next = outgoing.get(chain.at(-1)!.id)!
-      if (next.length !== 1 || next[0].needs.length !== 1) break
-      chain.push(next[0])
-    }
-    if (chain.length > 1) return { members: chain, linear: true }
+// Only ready nodes occupy slots. Completing one releases its own outgoing
+// edges immediately, even while unrelated work is still in flight.
+async function dispatchDag(nodes: WorkflowNode[], workflow: WorkflowState, slots: number,
+  execute: (node: WorkflowNode) => Promise<string | undefined>): Promise<Pause | undefined> {
+  const ready: WorkflowNode[] = [], waiting = new Map<string, number>()
+  const outgoing = new Map(nodes.map(node => [node.id, [] as WorkflowNode[]]))
+  const settled = (id: string) => workflowNodeComplete(workflow, id)
+  for (const node of nodes) {
+    if (settled(node.id) || Object.hasOwn(workflow.replacements ?? {}, node.id)) continue
+    const needs = node.needs?.filter(id => !settled(id)) ?? []
+    if (!needs.length) ready.push(node)
+    else waiting.set(node.id, needs.length)
+    for (const id of needs) outgoing.get(id)!.push(node)
   }
-
-  let smallest: Unit[] | undefined, shared: Unit[] | undefined
-  for (const entry of units) {
-    // Grow the single-entry prefix in stable topological order. Never admit
-    // a successor with an outside input. END counts as a distinct exit.
-    const members: Unit[] = [], inside = new Set<string>(), frontier = new Set<Unit>()
-    let reachesEnd = false, current: Unit | undefined = entry
-    while (current) {
-      members.push(current)
-      inside.add(current.id)
-      frontier.delete(current)
-      const children = outgoing.get(current.id)!
-      if (!children.length) reachesEnd = true
-      for (const child of children) frontier.add(child)
-      current = units.find(unit => frontier.has(unit) && unit.needs.every(id => inside.has(id)))
-
-      // With one admissible exit t, every path from s passes through t.
-      // The prefix plus t is exactly descendants(s) intersect ancestors(t).
-      if (!reachesEnd && frontier.size === 1 && current && members.length + 1 < units.length) {
-        if (!smallest || members.length + 1 < smallest.length) smallest = [...members, current]
-        break
+  const pauses = new Map<string, string>()
+  async function dispatch(): Promise<void> {
+    const batch = ready.splice(0, slots)
+    slots -= batch.length
+    await Promise.all(batch.map(async node => {
+      const reason = await execute(node)
+      slots++
+      if (reason !== undefined) pauses.set(node.id, reason)
+      else for (const child of outgoing.get(node.id)!) {
+        const left = waiting.get(child.id)! - 1
+        waiting.set(child.id, left)
+        if (!left) ready.push(child)
       }
-    }
-    // The maximal prefix stops at a shared join with outside inputs, or
-    // consists entirely of paths to END. A mix would delay unrelated work.
-    if (!current && members.length > 1 && members.length < units.length
-      && frontier.size + Number(reachesEnd) === 1 && (!shared || members.length > shared.length)) shared = members
+      if (ready.length) await dispatch()
+    }))
   }
-  const members = smallest ?? shared
-  return members && { members, linear: false }
-}
-
-function contract(units: Unit[]): Unit[] {
-  while (units.length > 2) {
-    const region = nextRegion(units)
-    if (!region) break
-    const [entry, ...rest] = region.members
-    const inside = new Set(region.members.map(unit => unit.id))
-    const children = [{ ...entry, needs: [] }, ...rest]
-    const name = 'region_' + key(JSON.stringify(children.map(unit => [unit.name, unit.needs])))
-    const merged: Unit = { id: entry.id, name, needs: entry.needs,
-      children: region.linear ? children : contract(children.sort(byId)) }
-    // Multiple internal terminals supplying one outside join become one
-    // source. The native child completes only after all its terminals finish.
-    units = units.filter(unit => !inside.has(unit.id) || unit === entry).map(unit => {
-      if (unit === entry) return merged
-      if (!unit.needs.some(id => inside.has(id))) return unit
-      return { ...unit, needs: [...new Set(unit.needs.map(id => inside.has(id) ? entry.id : id))].sort() }
-    })
-  }
-  return units
+  await dispatch()
+  const first = nodes.find(node => pauses.has(node.id))
+  return first && { nodeId: first.id, reason: pauses.get(first.id)! }
 }
 
 export class LangGraphWorkflowHost {
@@ -221,71 +184,50 @@ export class LangGraphWorkflowHost {
     const ordered = { ...definition, nodes: nodes.map(node => node.needs ? { ...node, needs: [...node.needs].sort() } : node) }
     const digest = key(JSON.stringify(replacements ? { definition: ordered,
       replacements: Object.fromEntries(Object.keys(replacements).sort().map(id => [id, replacements[id]])) } : ordered))
-    return withRuntime(this.store, options, revision, digest, definition.nodes.length * 2 + 16, async ({ saver, config, admit, drain }) => {
+    const limit = options.maxConcurrency ?? nodes.length
+    if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('Invalid workflow concurrency limit')
+    return withRuntime(this.store, options, revision, digest, 16, async ({ saver, config, admit, drain }) => {
       const guard = () => {
         config.signal.throwIfAborted()
         if (workflow.revision !== revision) throw new Error('Workflow revision changed during execution')
       }
       const settled = (id: string) => workflowNodeComplete(workflow, id)
-      const execute = (node: WorkflowNode) => async (_state: typeof Dag.State, context: LangGraphRunnableConfig) => {
-        guard()
-        const nodeId = node.id
-        emit(context, { nodeId, phase: 'start' })
-        if (!Object.hasOwn(replacements ?? {}, nodeId) && !settled(nodeId)) {
-          const current = workflow.nodes[nodeId]
-          const missing = node.needs?.find(id => !settled(id))
-          let reason: string | undefined
-          if (current.status === 'failed' || current.status === 'skipped') reason = current.error ?? `Node ${nodeId} failed`
-          else if (missing) reason = `Dependency ${missing} has no settled receipt`
-          else {
-            try {
-              const skip = current.status === 'pending' && workflowNodeSkipReason(node, workflow, options.resolveOutput)
-              if (skip) await admit(() => options.skipNode(node, skip))
-              else await admit(() => options.executeNode(node, config.signal))
-            } catch (cause) {
-              guard()
-              reason = message(cause)
-            }
+      const graph = new StateGraph(Dag).addNode('dispatch', async (_state, context) => {
+        const hold = await dispatchDag(nodes, workflow, limit, async node => {
+          guard()
+          const nodeId = node.id, current = workflow.nodes[nodeId]
+          if (current.status === 'failed' || current.status === 'skipped') return current.error ?? `Node ${nodeId} failed`
+          emit(context, { nodeId, phase: 'start' })
+          try {
+            const skip = current.status === 'pending' && workflowNodeSkipReason(node, workflow, options.resolveOutput)
+            if (skip) await admit(() => options.skipNode(node, skip))
+            else await admit(() => options.executeNode(node, config.signal))
+          } catch (cause) {
+            guard()
+            return message(cause)
           }
           guard()
-          if (settled(nodeId) && node.kind === 'tool' && ['file.save', 'project.save', 'artifact.save', 'document.export',
-            'workflow.review-gate'].includes(node.call.name)) await saver.flush()
-          if (reason !== undefined || !settled(nodeId)) {
+          if (!settled(nodeId)) {
             const after = workflow.nodes[nodeId]
-            reason ??= after.error ?? after.reason ?? `Node ${nodeId} awaits its original receipt; it was not replayed`
-            // A resumed node restarts above, reconciling the receipt once. Consume
-            // earlier answers without re-admitting work while it is still unknown.
-            do { interrupt({ nodeId, reason }) } while (!settled(nodeId))
+            return after.error ?? after.reason ?? `Node ${nodeId} awaits its original receipt; it was not replayed`
           }
-        }
-        emit(context, { nodeId, phase: 'finish' })
-        return { revision }
-      }
+          if (node.kind === 'tool' && ['file.save', 'project.save', 'artifact.save', 'document.export',
+            'workflow.review-gate'].includes(node.call.name)) await saver.flush()
+          emit(context, { nodeId, phase: 'finish' })
+        })
+        guard()
+        // Only the parent interrupts. Consume prior resume answers without
+        // dispatching the same operation again if its receipt is still missing.
+        if (hold) for (;;) interrupt(hold)
+        return { dagRevision: revision }
+      }).addEdge(START, 'dispatch').addEdge('dispatch', END).compile({ checkpointer: saver })
 
-      function build(units: Unit[]): ReturnType<typeof dag> {
-        const graph = dag()
-        const names = new Map(units.map(unit => [unit.id, unit.name]))
-        for (const unit of units) {
-          if ('node' in unit) graph.addNode(unit.name, execute(unit.node))
-          else graph.addNode(unit.name, build(unit.children).compile())
-        }
-        // Static edges are the sole scheduling source, including when the
-        // same node feeds both a fork and a multi-source AND barrier.
-        const sources = new Set(units.flatMap(unit => unit.needs))
-        for (const unit of units) {
-          const needs = unit.needs.map(id => names.get(id)!)
-          if (!needs.length) graph.addEdge(START, unit.name)
-          else graph.addEdge(needs.length === 1 ? needs[0] : needs, unit.name)
-          if (!sources.has(unit.id)) graph.addEdge(unit.name, END)
-        }
-        return graph
-      }
-      const units = contract(nodes.map(node => ({ id: node.id, name: 'node_' + key(node.id),
-        needs: [...(node.needs ?? [])].sort(), node })))
-      const graph = build(units).compile({ checkpointer: saver })
       const previous = await saver.getTuple(config)
-      const pending = previous ? interruptions(await graph.getState(config, { subgraphs: true })) : []
-      const input = pending.length ? resumeCommand(pending, true) : previous ? null : { revision }
+      // Old checkpoints target generated region/node names. After the same
+      // definition check, start a fresh dispatch from the original receipts.
+      const resume = previous?.checkpoint.channel_values.dagRevision === revision
+      const pending = resume ? interruptions(await graph.getState(config)) : []
+      const input = pending.length ? resumeCommand(pending, true) : resume ? null : { dagRevision: revision }
       const hold = await drain(await graph.stream(input, config))
       if (hold) return paused(hold.reason)
       return definition.nodes.every(node => settled(node.id)) ? { status: 'completed' }

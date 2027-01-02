@@ -289,7 +289,8 @@ export class DesktopInput {
     if (typeof directOutput === 'object') return { ...base, direct: directOutput }
     this.singlePass = singlePass !== undefined || !!input.studioProposal
     const card = input.fileContext?.officeCard
-    const ordinary = !this.singlePass && !directOutput && !card && !input.workflow && !input.pendingStudioPlan
+    const workflow = record.workflow?.definition ?? input.workflow
+    const ordinary = !this.singlePass && !directOutput && !card && !workflow && !input.pendingStudioPlan
       && !input.orchestration && !input.contentOutput
     const board = ordinary && input.permission !== 'read-only' && input.fileContext?.storyboard
     this.log.storyboard = !!board
@@ -297,7 +298,7 @@ export class DesktopInput {
     const context = card ? '' : await this.selection()
     if (card) this.selectionOnly = true
     else await this.selectionTools()
-    if (!directOutput && !this.singlePass && !input.workflow && !input.pendingStudioPlan && input.orchestration !== 'workflow'
+    if (!directOutput && !this.singlePass && !workflow && !input.pendingStudioPlan && input.orchestration !== 'workflow'
       && !this.options.gateway.isFrozenReviewRun(runId)) await this.researchTool()
     if ((card || input.fileContext?.references.length || record.delegatedBy && !this.selectionOnly)
       && !this.options.gateway.isFrozenReviewRun(runId))
@@ -314,8 +315,8 @@ export class DesktopInput {
       formatExecutionFileContext(input.fileContext)]
       .filter(Boolean).join('\n')
     // Compile explicit references for the consuming node, never the canvas transcript.
-    const frozen = !!(input.workflow || input.pendingStudioPlan)
-    const consumers = input.workflow?.nodes.filter(n => n.kind === 'host' && n.hostKind === 'author'
+    const frozen = !!(workflow || input.pendingStudioPlan)
+    const consumers = workflow?.nodes.filter(n => n.kind === 'host' && n.hostKind === 'author'
       || n.kind === 'worker' && n.singlePass && !n.materialHandoff)
     const references = !!inputContext?.attachments.length && !!consumers?.length
     const mediaCount = inputContext?.attachments.filter(ref => ref.delivery === 'inline' && ref.representationId === 'original-file').length
