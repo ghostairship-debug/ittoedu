@@ -18,6 +18,7 @@ type Baseline = Partial<AuthorFile> & { fragments?: ObservedFragment[] }
 export interface AuthorSession {
   messages: AgentMessage[]
   files: Record<string, Baseline>
+  mediaAliases?: Record<string, string>
 }
 
 /** References are available for the live request. A later edit keeps the

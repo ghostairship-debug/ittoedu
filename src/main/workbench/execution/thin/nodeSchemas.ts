@@ -23,7 +23,7 @@ const produce = z.strictObject({ ...destinations, action: z.enum(['create', 'edi
   save: z.boolean().optional().describe('默认 true 保存本次修改的原稿。用户明确要求先别保存或仅改草稿时设为 false。'),
   needReply: z.boolean().optional(), instruction: name.optional() })
 const deliver = z.strictObject({ ...destinations, save: z.boolean().optional() })
-const rangeRead = { from: name.optional(), directory: name.optional(), start: z.int().nonnegative().optional(),
+const rangeRead = { from: name.optional(), cursor: name.optional(), directory: name.optional(), start: z.int().nonnegative().optional(),
   end: z.int().nonnegative().optional(), find: name.optional() }
 const read = z.strictObject({ ...rangeRead, audio: filmQuery.shape.audio.optional(), tracks: filmQuery.shape.tracks })
 const changes = z.array(z.strictObject({ old: name, text: z.string() })).min(1)

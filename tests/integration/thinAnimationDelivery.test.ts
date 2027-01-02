@@ -177,6 +177,26 @@ it('resumes the author after a stream failure and reuses the confirmed local tak
   expect(await readFile(f.file(to), 'utf8')).toContain('data-duration="1"')
 })
 
+it('recovers the ready voice from the original run after a target collision without resubmitting', async () => {
+  const f = await studio([create(), speak(), new Error('中断'), create(), speak(), write(spoken)])
+  const read = f.media.readResource
+  const access = vi.fn(async (run: string, id: string, owner?: string) => {
+    if (access.mock.calls.length === 1) await writeFile(f.file('line.wav'), 'user')
+    return read(run, id, owner)
+  })
+  f.media.readResource = access
+  const first = await f.send('配音')
+  const tool = first.tools.find(t => t.call.name === 'speak')!
+  expect(tool).toMatchObject({ result: { kind: 'error' }, readyAudio: [{ path: 'line.wav', resourceId: 'voice-1' }] })
+  expect(await readFile(f.file('line.wav'), 'utf8')).toBe('user')
+  await rm(f.file('line.wav'))
+  const next = await f.resume(first)
+  expect(next.status, report(next)).toBe('completed')
+  expect(access).toHaveBeenLastCalledWith(next.runId, 'voice-1', first.runId)
+  expect(f.synth).toHaveBeenCalledOnce()
+  expect(await readFile(f.file(to), 'utf8')).toContain('data-duration="1"')
+})
+
 it('sends only the rejected line of a partially published Sound batch on retry', async () => {
   const batch = () => call('speak', { lines: [
     { to: 'line.wav', text: '早上好', engine: 'codex' }, { to: 'end.wav', text: '再见', engine: 'codex' },

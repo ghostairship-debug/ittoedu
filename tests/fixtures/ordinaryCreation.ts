@@ -59,12 +59,13 @@ export async function creationWorkspace(
   htmlActions?: HostToolServices['htmlActions'],
   delivery = false,
   samplePageFrames?: ThinExecutionEngineOptions['samplePageFrames'],
+  extractor?: import('../../src/shared/workbench/attachments').AttachmentExtractor,
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'general-creation-'))
   const workspaceRoot = join(dir, 'workspace')
   await mkdir(workspaceRoot)
   const host = new DocumentHostService(join(dir, 'documents')), files = new AgentFileService(host)
-  const materials = new AttachmentService({ directory: join(dir, 'attachments') })
+  const materials = new AttachmentService({ directory: join(dir, 'attachments'), extractor })
   const attachmentIds = new Set<string>()
   let engine: ThinExecutionEngine
   onTestFinished(async () => {
@@ -150,13 +151,13 @@ export async function creationWorkspace(
   engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, materials, events, samplePageFrames, initialCompiler: new PayloadCompiler({ attachments: materials, serializePayload: serializeModelPayload }) })
   let runId: string
   async function send(instruction: string, pinned?: string[], documents: ExecutionStart['documents'] = [],
-    attachments: InputAttachmentReference[] = [], context: InputContext['context'] = [], contextWindow?: number) {
+    attachments: InputAttachmentReference[] = [], context: InputContext['context'] = [], contextWindow?: number, workflow?: ExecutionStart['workflow']) {
     for (const a of attachments) attachmentIds.add(a.attachmentId)
     const model = structuredClone(selection)
     if (contextWindow !== undefined) model.contextWindow = contextWindow
     if (attachments.some(a => a.region)) model.connection.capabilities.vision = 'supported'
     const start = await engine.start({ conversationId: 'chat', taskId: 'create', instruction, selection: model,
-      workspaceId: 'local', workspaceRoot, permission: 'workspace', documents,
+      workspaceId: 'local', workspaceRoot, permission: 'workspace', documents, workflow,
       ...(pinned && { fileContext: { openFiles: [], references: pinned.map(path => ({ path, scope: 'file' as const, pinned: true })) } }),
       selectionSource: { role: 'conversation', reason: 'fixture' },
       inputContext: { id: 'new', capturedAt: 1, instruction, context, attachments } },

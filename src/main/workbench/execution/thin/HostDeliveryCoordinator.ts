@@ -103,11 +103,14 @@ export class HostDeliveryCoordinator {
     const written = fact.status === 'written' && fact.exportedRevision === fact.currentRevision
     const sameSession = fact.documentId === doc.documentId && fact.epoch === doc.epoch
     const binding = doc.binding.kind === 'file' ? doc.binding : undefined
-    const stale = sameSession ? fact.currentRevision !== doc.revision : doc.dirty
+    let stale = sameSession ? fact.currentRevision !== doc.revision : doc.dirty
     // Export fileVersion describes the output. Only the recorded input can identify a reopened source.
     if (prior.source) {
       if (!sameWorkspacePath(prior.source.path, binding?.path)) return
-      if (!stale && prior.source.digest !== documentOperationDigest(doc.model)) return
+      if (!stale && prior.source.digest !== documentOperationDigest(doc.model)) {
+        if (!prior.companion) return
+        stale = true
+      }
     } else if (saved) {
       if (!sameWorkspacePath(fact.path ?? destination, binding?.path)) return
       if (!stale && (fact.fileVersion ? fact.fileVersion !== binding?.version : !sameSession)) return
@@ -258,7 +261,7 @@ export class HostDeliveryCoordinator {
       // may have been the only successful export, even though MP4 comes first.
       const queue = []
       let inherited: ReturnType<typeof movieSettings>
-      let mismatch = false
+      let mismatch: string | undefined
       for (const [kind, dest] of goals) {
         if (kind === 'source' || !dest) continue
         signal?.throwIfAborted()
@@ -276,20 +279,23 @@ export class HostDeliveryCoordinator {
           const paired = this.host.priorDeliveries?.find(op => op.kind === other && sameWorkspacePath(op.companion, destination))
           if (paired) {
             const prior = await this.recover(other, paired.destination, snapshot)
-            if (prior?.operationId === paired.operationId) settings = movieSettings(prior)
+            settings = prior?.operationId === paired.operationId ? movieSettings(prior) : undefined
+            if (!settings) mismatch = prior?.error ?? '无法确认原配对成品的版本和规格'
           }
         }
+        if (companion && receipt?.status === 'failed') mismatch = receipt.error ?? '无法确认原配对成品的版本和规格'
         if (settings) {
           const requested = inherited ?? video
           const keys = Object.keys({ ...settings, ...requested }) as (keyof typeof settings)[]
-          mismatch ||= keys.some(key => (inherited || requested?.[key] !== undefined) && requested?.[key] !== settings[key])
+          if (keys.some(key => (inherited || requested?.[key] !== undefined) && requested?.[key] !== settings[key]))
+            mismatch = '上次成片与本次交付规格不一致'
           inherited = settings
         }
       }
       if (inherited) video = inherited
       for (const { kind, destination, receipt, keep, companion } of queue) {
         if (mismatch && kind !== 'html-offline' && receipt?.status !== 'failed') {
-          await record(failure(kind, destination, '上次成片与本次交付规格不一致，已保留原成品，请另选目标或沿用原规格'))
+          await record(failure(kind, destination, mismatch + '，已保留原成品，请沿用原版本与规格或另选目标重新交付一对'))
           continue
         }
         if (keep) { if (receipt) targets.push(receipt); continue }

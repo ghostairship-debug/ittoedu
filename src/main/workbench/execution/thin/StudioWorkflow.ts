@@ -75,6 +75,11 @@ async function definitionFor(options: ThinExecutionEngineOptions, graph: ThinExe
 type Worker = Extract<WorkflowNode, { kind: 'worker' }>
 type Candidate = { name: string; text: string }
 
+function workerAttachments(host: ThinHost, node: WorkflowNode) {
+  const sources = node.kind === 'worker' && isObject(node.delegation) && node.delegation.sources
+  return host.attachments?.forSources(Array.isArray(sources) ? sources : [])
+}
+
 // Office candidates are sealed artifacts. Never write a worker's prose into
 // an Office file or infer completion from a successful job submission.
 async function officeCandidate(node: Worker, file: string, brief: unknown, graph: ThinExecutionGraph,
@@ -119,7 +124,7 @@ async function produce(node: Worker, brief: unknown, graph: ThinExecutionGraph, 
   const tools: HostNodeTools['tools'] = []
   const drafts = new Map<string, string>()
   if (!direct && (file || Array.isArray(delegation?.sources) && delegation.sources.length)) {
-    const reader = new HostNodeTools(host, runId, 'worker', file, undefined, { drafts })
+    const reader = new HostNodeTools({ ...host, attachments: workerAttachments(host, node) }, runId, 'worker', file, undefined, { drafts })
     tools.push(...reader.tools)
   }
   if (file && !direct) {
@@ -229,13 +234,13 @@ export async function runStudioWorkflow(options: ThinExecutionEngineOptions, gra
       workflow.nodes[node.id] = { status: 'skipped', reason, finishedAt: Date.now() }
       await log.save()
     },
-    executeNode: async (node, local) => {
+    executeNode: (node, local) => log.scope(node.kind === 'worker' ? 'worker' : 'host_deliver', node.id, async () => {
       const state = workflow.nodes[node.id]
       if (state.status !== 'pending') throw new Error('原操作尚无回执，未重放')
       const product = plannedWorkflowProduct(definition, node)
       const id = randomUUID()
       Object.assign(state, { status: 'running', startedAt: Date.now(), runId, callId: id })
-      await log.enter(node.kind === 'worker' ? 'author' : 'host_deliver')
+      await log.enter()
       // A mixed graph freezes upstream files in the same job store used by the external workers.
       const delegated = node.kind === 'worker' && (node.executor || mixed && isObject(node.delegation) && node.delegation.outputs)
       const call = node.kind === 'tool' ? node.call : delegated && node.kind === 'worker'
@@ -275,9 +280,12 @@ export async function runStudioWorkflow(options: ThinExecutionEngineOptions, gra
           const destination = projectPath(host.workspaceRoot, product.file)
           await host.authorize(destination, 'write', runId)
           if (candidate) {
+            const producer = definition.nodes.find(n => n.id === node.needs![0])!
+            const attachments = workerAttachments(host, producer)
             const data = await host.documents.artifactDeliveries.deliver({ runId, operationId: id, destination,
               sourceKind: 'workflow', sourceId: node.needs![0], workspaceRoot: host.workspaceRoot,
-              bytes: Buffer.from(candidate.text), prepareParent: true, permission: recordedPermissionMode(record.input.permission),
+              bytes: Buffer.from(attachments && /\.html?$/i.test(candidate.name)
+                ? await attachments.bind(candidate.text, local) : candidate.text), prepareParent: true, permission: recordedPermissionMode(record.input.permission),
               approvedTargetPath: destination, assertActive: () => local.throwIfAborted() })
             receipt = data.status === 'written' ? { kind: 'read', data }
               : { kind: 'error', code: data.status, message: data.message ?? data.status, data }
@@ -294,7 +302,7 @@ export async function runStudioWorkflow(options: ThinExecutionEngineOptions, gra
       const final = delegated ? await waitWorker(options, log, node.id, receipt, local) : undefined
       settleWorkflowTool(state, final ?? task, Date.now())
       await log.save()
-    },
+    }),
   })
   finishWorkflow(log, sources, outcome.status === 'completed' ? undefined : outcome.reason ?? '工作流未完成')
 }

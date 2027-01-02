@@ -162,7 +162,14 @@ export interface FrozenReviewRunIdentity extends FrozenReviewIdentity {
   limits: { requests: number; actions: number; tools: number }
   budgetExhausted?: boolean
 }
+export const executionNodeRoles = ['main_session', 'author', 'visual_review', 'final_reply', 'worker', 'open_agent', 'host_deliver'] as const
+export type ExecutionNodeRole = typeof executionNodeRoles[number]
+
 export interface ExecutionToolRecord {
+  role?: ExecutionNodeRole
+  nodeId?: string
+  waitReason?: string
+  readyAudio?: ReadyAudio[]
   /** Host applications share canonical receipts without inventing provider tool calls. */
   origin?: 'host'
   /** Host receipt: this old call was cancelled at a safe boundary before dispatch. */
@@ -204,7 +211,48 @@ export interface ExecutionToolRecord {
   /** Host capture/vision delivery failure after an observation receipt was returned. */
   observationFailure?: { message: string; outcome?: ModelFailure['outcome'] }
 }
+/** Union of completed model intervals. Media and machine expenses are supplied
+ * separately in the caller's accounting currency and never converted to AU. */
+export function executionMetrics(requests: readonly ExecutionModelRecord[], costs: { mediaCost?: number; localCost?: number } = {}) {
+  let elapsedMs = 0, end = 0, au = 0, missingUsage = 0
+  const byRole: Partial<Record<ExecutionNodeRole | 'unknown', number>> = {}
+  const intervals: [number, number][] = []
+  for (const request of requests) {
+    const { timing, usage } = request
+    if (timing?.completedAt !== undefined) intervals.push([timing.preparationStartedAt, timing.completedAt])
+    const input = usage?.inputTokens ?? request.inputTokens, output = usage?.outputTokens ?? request.outputTokens
+    if (input === undefined || output === undefined) { missingUsage++; continue }
+    const cached = usage?.cachedInputTokens ?? 0
+    const units = Math.max(0, input - cached) + 0.05 * cached + 5 * output
+    const role = request.role ?? 'unknown'
+    byRole[role] = (byRole[role] ?? 0) + units
+    au += units
+  }
+  for (const [start, stop] of intervals.sort((a, b) => a[0] - b[0])) {
+    elapsedMs += Math.max(0, stop - Math.max(start, end))
+    end = Math.max(end, stop)
+  }
+  return { elapsedMs, au, byRole, missingUsage, ...costs }
+}
+
+export interface ReadyAudio {
+  path: string
+  requestDigest: string
+  resourceId: string
+  kind: 'speech' | 'music' | 'sfx'
+  model?: string
+  voice?: string
+  speed?: number
+  cue?: string
+  durationSeconds?: number
+  speechSpans?: readonly (readonly [number, number])[]
+  clippedAtEnd?: boolean
+  collapsedTake?: boolean
+}
 export interface ExecutionModelRecord {
+  role?: ExecutionNodeRole
+  nodeId?: string
+  waitReason?: string
   requestId: string
   /** Auxiliary requests are metered alongside conversation requests and have no chat message. */
   kind?: 'visual-analysis' | 'context-summary' | 'file-author' | 'page-repair' | 'component-creation' | 'game-author'
@@ -323,6 +371,7 @@ export interface ExecutionRunRecord {
   documentBindings?: Record<string, ExecutionDocumentBinding>
   /** Host-created current-run mechanical assembly. Not an author project or user destination. */
   assemblyRoot?: string
+  firstUsableDraftAt?: number
   requests: ExecutionModelRecord[]
   tools: ExecutionToolRecord[]
   /** Durable user adjustments; the original provider, grant and input remain frozen. */

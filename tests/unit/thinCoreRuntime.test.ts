@@ -1,4 +1,10 @@
 // @vitest-environment node
+import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
+import { RunAttachments } from '../../src/main/workbench/execution/thin/RunAttachments'
+import { diagramPng } from '../fixtures/r19LessonMaterials'
+import { TurnJournal } from '../../src/main/workbench/execution/thin/TurnJournal'
+import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
+import { executionMetrics, type ExecutionRunRecord } from '../../src/shared/workbench/execution'
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -1332,4 +1338,125 @@ it('runs independent image calls and online speak lines concurrently while waiti
   expect(sp.isError).toBeUndefined()
   expect(maxSpeak).toBeGreaterThanOrEqual(3)
   expect(JSON.parse((sp.content[0] as { text: string }).text).map((c: { path: string }) => c.path)).toEqual(['l1.wav', 'l2.wav', 'l3.wav', 'l4.wav'])
+})
+
+it.each([true, false])('finishes only after delivering a pending observe image (observe=%s)', async observe => {
+  const patch = call('patch', { to, changes: [{ old: '原文', text: '新稿' }], done: true })
+  const model = script([call('produce', { ...create, action: 'edit', workflow: 'create_refine' })],
+    observe ? [patch, call('observe', { times: [1] })] : [patch], '已收到画面')
+  const f = await fixture(model)
+  await fs.writeFile(f.file(), source)
+  const sample = vi.fn(async () => ({ warnings: [], frames: [{ seconds: 1, width: 4, height: 3, url: dataUrl, pixelHash: 'frame' }] }))
+  f.host.samplePageFrames = sample
+  expect((await f.graph().run(start())).status).toBe('completed')
+  expect(sample).toHaveBeenCalledTimes(observe ? 1 : 0)
+  expect(model.requests).toHaveLength(observe ? 3 : 2)
+  if (observe) expect(JSON.stringify(model.requests[2]?.messages)).toContain(png)
+})
+
+it('keeps overlapping workers, repeated provider IDs and sibling commits on their own calls', async () => {
+  const f = await fixture()
+  const events = new ExecutionEventStore({ directory: path.join(f.root, 'events') })
+  const record: ExecutionRunRecord = { schemaVersion: 1, version: 0, createdAt: 1, updatedAt: 1, status: 'running',
+    input: { conversationId: 'chat', taskId: 'task', instruction: '并发', documents: [], selection: oauth },
+    runId: 'run', messages: [], initialMessageCount: 0, tools: [], requests: [] }
+  const log = new TurnJournal(record, events, async () => {})
+  const seen = new Set<string>()
+  let release!: () => void
+  const all = new Promise<void>(resolve => { release = resolve })
+  f.options.journal = log
+  f.options.model.provider = log.provider({ async *stream({ requestId, sessionAffinity }) {
+    const worker = sessionAffinity!.key
+    const initial = !seen.has(worker)
+    seen.add(worker)
+    const toolCalls = initial ? ['a', 'b'].map(id => ({ id, name: 'write', argumentsText: '{}' })) : []
+    yield { type: 'response.completed', requestId, sequence: 1, responseId: requestId, nativeResponse: {},
+      toolCalls, finishReason: initial ? 'tool_calls' : 'stop', assistant: { role: 'assistant', content: initial ? null : worker },
+      usage: { inputTokens: worker === 'left' ? 20 : 40, cachedInputTokens: 10, outputTokens: 1, raw: {} } }
+  } })
+  const graph = f.graph()
+  let waiting = 0
+  const run = (worker: string) => graph.worker(worker, 'test', 'worker', [{
+    name: 'write', label: 'write', description: 'write', parameters: { type: 'object', properties: {} },
+    executionMode: 'parallel', async execute(id) {
+      if (++waiting === 4) release()
+      await all
+      const documentId = worker + id
+      await log.commit({ path: '', documentId, revision: 1, usableAt: id === 'a' ? 20 : 10 })
+      return { content: [{ type: 'text', text: documentId }], details: {} }
+    },
+  }], new AbortController().signal)
+  expect(await Promise.all([run('left'), run('right')])).toEqual(['left', 'right'])
+  expect(record.tools).toHaveLength(4)
+  const { events: rows } = await events.readPage({ conversationId: 'chat' })
+  for (const t of record.tools) {
+    const request = record.requests.find(r => r.requestId === t.requestId)!
+    expect(request).toMatchObject({ role: 'worker', nodeId: t.nodeId, finishReason: 'tool_calls' })
+    const documentId = t.nodeId! + t.providerCallId
+    expect(t.effectTargets).toEqual([{ documentId, target: { kind: 'document' } }])
+    expect(rows.find(e => e.type === 'document.commit' && e.data.documentId === documentId)?.data)
+      .toMatchObject({ callId: t.callId, requestId: t.requestId, role: 'worker', nodeId: t.nodeId })
+    expect(rows.find(e => e.type === 'usage' && e.data.requestId === t.requestId)?.data)
+      .toMatchObject({ nodeId: t.nodeId, usage: { inputTokens: t.nodeId === 'left' ? 20 : 40 } })
+  }
+  expect(record.firstUsableDraftAt).toBe(10)
+  expect(executionMetrics(record.requests).au).toBe(102)
+})
+
+it('counts the union of overlapping requests and meters every role without pricing unknown usage', () => {
+  const roles = ['author', 'worker', 'visual_review', 'final_reply', 'main_session'] as const
+  const ranges = [[20, 40], [5, 30], [15, 20], [70, 80], [0, 10]]
+  const requests = roles.map((role, i) => ({ role, requestId: role, state: 'completed' as const,
+    usage: { inputTokens: 100, cachedInputTokens: 20, outputTokens: 2, raw: {} },
+    timing: { preparationStartedAt: ranges[i]![0]!, preparationFinishedAt: ranges[i]![0]!, completedAt: ranges[i]![1]! } }))
+  expect(executionMetrics([...requests, { requestId: 'old', state: 'failed' }], { localCost: 2, mediaCost: 3 }))
+    .toEqual({ au: 455, elapsedMs: 50, missingUsage: 1, localCost: 2, mediaCost: 3,
+      byRole: { author: 91, worker: 91, visual_review: 91, final_reply: 91, main_session: 91 } })
+})
+
+it('binds a tool before the first save settles and removes a failed start', async () => {
+  const f = await fixture()
+  const events = new ExecutionEventStore({ directory: path.join(f.root, 'events') })
+  const record: ExecutionRunRecord = { schemaVersion: 1, version: 0, createdAt: 1, updatedAt: 1, status: 'running',
+    input: { conversationId: 'chat', taskId: 'task', instruction: '登记', documents: [], selection: oauth },
+    runId: 'run', messages: [], initialMessageCount: 0, tools: [], requests: [] }
+  let release!: () => void
+  const slow = new Promise<void>(resolve => { release = resolve })
+  const save = vi.fn(async () => {}).mockReturnValueOnce(slow)
+  const log = new TurnJournal(record, events, save)
+  await log.scope('author', 'write', async () => {
+    const start = (toolCallId: string) => log.onTool({ type: 'tool_execution_start', toolCallId, toolName: 'write', args: {} })
+    const pending = start('early')
+    expect(log.bindTool('early', () => log.currentTool)).toBe(record.tools[0])
+    release()
+    await pending
+    save.mockRejectedValueOnce(new Error('disk'))
+    await expect(start('failed')).rejects.toThrow('disk')
+    expect(() => log.bindTool('failed', () => {})).toThrow('未登记')
+    expect(log.bindTool('early', () => log.currentTool.requestId)).toBe('req')
+    await log.onTool({ type: 'tool_execution_end', toolCallId: 'early', toolName: 'write', isError: false,
+      result: { content: [], details: {} } })
+    expect(() => log.bindTool('early', () => {})).toThrow('未登记')
+  }, 'req')
+})
+
+it('binds bare attachment names only and preserves explicit paths through a source round trip', async () => {
+  const f = await fixture()
+  const service = new AttachmentService({ directory: path.join(f.root, 'materials') })
+  const { id, name, mediaType, representations } = await service.receiveBytes({
+    name: 'photo.png', bytes: diagramPng(), source: { kind: 'drop' },
+  })
+  const files = new RunAttachments(service, [{ attachmentId: id, representationId: representations[0]!.id, name, mediaType }], async () => [])
+  const paths = ['./photo.png', '../photo.png', '/photo.png', 'folder/../photo.png']
+  const explicit = paths.map(src => '<img src="' + src + '">').join('')
+  const source = '<img src="photo.png">' + explicit
+  expect((await files.resolve('photo.png'))?.attachmentId).toBe(id)
+  for (const src of paths) expect(await files.resolve(src)).toBeUndefined()
+  const aliases = {}
+  const saved = await files.bind(source, new AbortController().signal, { aliases })
+  expect(saved).toBe('<img src="data:image/png;base64,' + Buffer.from(diagramPng()).toString('base64') + '">' + explicit)
+  expect(files.view(saved, aliases).source).toBe(source)
+  const fresh = files.view(saved, {})
+  expect(fresh.source).not.toContain(';base64,')
+  expect(await files.bind(fresh.source, new AbortController().signal, fresh)).toBe(saved)
 })

@@ -142,10 +142,17 @@ export function directHtmlFileGuide(files: Awaited<ReturnType<typeof directHtmlF
 
 /** Share the ordinary chat resolver's names with the model. The attachment
  * body (often a full calculation series and its reader) stays on the host. */
+export function attachmentNames<T extends { name: string }>(assets: readonly T[]) {
+  const names = new Map<string, T | null>()
+  for (const asset of assets) {
+    const name = win32.basename(asset.name)
+    names.set(name, names.has(name) ? null : asset)
+  }
+  return names
+}
+
 function chatAssets(assets: Awaited<ReturnType<typeof selectedAssets>>) {
-  const names = new Map<string, typeof assets[number] | null>()
-  for (const asset of assets) names.set(asset.name, names.has(asset.name) ? null : asset)
-  return [...names.values()].filter(asset => asset !== null)
+  return [...attachmentNames(assets).values()].filter(asset => asset !== null)
 }
 
 export async function linkedWebPages(attachments: InputContext['attachments'], materials?: AttachmentService) {
@@ -225,13 +232,12 @@ export async function collectPageFiles(source: string, attachments: InputContext
   const names: NamedReferences = new Map()
   const assets = await selectedAssets(attachments, materials, fromChat, fromChat ? names : undefined)
   const files = new Map<string, InputAttachmentReference>()
-  if (fromChat) {
-    for (const { name, reference } of chatAssets(assets)) {
-      if (!names.get(name)) continue
-      files.set(name, reference)
-      files.set('assets/' + name, reference)
-    }
-  } else for (const file of assets) files.set(file.path, file.reference)
+  for (const { name, reference } of chatAssets(assets)) {
+    if (fromChat && !names.get(name)) continue
+    files.set(name, reference)
+    if (fromChat) files.set('assets/' + name, reference)
+  }
+  if (!fromChat) for (const file of assets) files.set(file.path, file.reference)
   // Derive a drawing data file lazily from the same frozen selection. Do not
   // append a second attachment, read an unused card or guess between copies.
   const dataFiles = new Map<string, InputAttachmentReference | null>()

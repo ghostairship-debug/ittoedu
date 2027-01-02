@@ -68,7 +68,7 @@ it.each([false, true])('distinguishes transport reads, empty tool names, reasoni
   expect(events.at(-1)).toMatchObject({ type: 'response.completed', toolCalls: [{ name: 'inspect', argumentsText: '{}' }] })
   expect(snapshots.at(-1)).toEqual({
     startedAt: 100, credentialReadyAt: 130, fetchStartedAt: 130, headersReceivedAt: 200,
-    firstBodyReadAt: 200, firstNormalizedEventAt: 200, firstSseFrameAt: 280,
+    firstBodyReadAt: 200, lastBodyReadAt: 200, firstNormalizedEventAt: 200, firstSseFrameAt: 280,
     firstToolNameAt: 350, firstReasoningAt: 420, firstContentAt: 900, terminalEventAt: 900,
   })
   expect(snapshots[0]).toEqual({ startedAt: 100 })
@@ -100,6 +100,7 @@ it('persists provider observations and consumer persistence time separately from
   const runs = new ExecutionRunStore(path.join(directory, 'runs'))
   const events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
   let clock = 100
+  vi.spyOn(Date, 'now').mockImplementation(() => clock)
   const append = events.append.bind(events)
   vi.spyOn(events, 'append').mockImplementation(async event => {
     if (event.type === 'run.state' && event.data.phase === 'generating') clock += 55

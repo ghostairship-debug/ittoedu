@@ -138,6 +138,9 @@ it('keeps original bytes for the referenced frozen images without claiming other
   expect(result.resources.assets).toEqual({ 'assets/小狗-2.png': Uint8Array.from(red), 'assets/小狗-3.png': Uint8Array.from(blue) })
   expect(read).toHaveBeenCalledTimes(2)
   expect(result.missing).toEqual(['assets/未选.png', '../other.png'])
+  const original = await prepareDirectHtml('<img src="小狗-2.png"><img src="小狗.png">', attachments, materials)
+  expect(original.resources.assets).toEqual({ '小狗-2.png': Uint8Array.from(red) })
+  expect(original.missing).toEqual(['小狗.png'])
 })
 
 it('resolves a dynamic directory only among selected images in that directory', async () => {

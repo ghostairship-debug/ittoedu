@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { executionNodeRoles } from './execution'
 import { userAnswerSchema, userQuestionViewSchema } from './userQuestion'
 import { approvalDecisionSchema, approvalViewSchema } from './executionPermission'
 import { delegationPublishedFileSchema, executionDelegationChildViewSchema } from './delegation'
@@ -12,6 +13,8 @@ export const executionDetailKeys = ['input', 'output', 'diff', 'error'] as const
 const eventData = {
   text: z.string().optional(), status: z.string().min(1).optional(), label: z.string().optional(),
   phase: z.enum(['waiting-response', 'generating', 'tool', 'retry', 'user', 'context', 'ended']).optional(),
+  role: z.enum(executionNodeRoles).optional(),
+  nodeId: id.optional(), callId: id.optional(), waitReason: id.optional(), firstUsableDraftAt: count.optional(),
   requestId: id.optional(), lastReceivedAt: z.number().finite().nonnegative().optional(),
   receivedSource: z.enum(['data', 'heartbeat']).optional(), remainingGoal: z.array(z.string()).optional(),
   input: z.string().optional(), output: z.string().optional(), diff: z.string().optional(), error: z.string().optional(),

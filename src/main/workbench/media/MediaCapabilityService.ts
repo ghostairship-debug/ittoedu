@@ -402,14 +402,14 @@ export class MediaCapabilityService {
 
   endRun(runId: string): void { this.runs.delete(runId) }
 
-  /** Resolve only this run's durable result; insertion/save retain their existing owners. */
-  async readResource(runId: string, resourceId: string): Promise<HostMediaInput> {
+  /** The active run owns cancellation. A resumed publication uses the original journal's owner. */
+  async readResource(runId: string, resourceId: string, ownerRunId = runId): Promise<HostMediaInput> {
     const run = this.requireRun(runId)
     if (run.stopped) throw new Error('任务已停止')
     const kind = kinds.find(kind => resourceId.startsWith(kind + '_'))
     const adapter = kind ? this.adapters.get(kind) : undefined
     if (!adapter?.readResource) throw new Error('媒体资源不存在或类型不受支持')
-    const resource = await adapter.readResource(runId, resourceId)
+    const resource = await adapter.readResource(ownerRunId, resourceId)
     if (run.stopped) throw new Error('任务已停止')
     return resource
   }

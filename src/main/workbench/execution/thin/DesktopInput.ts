@@ -22,7 +22,7 @@ import { textDeliveryBody } from '../executionOutcome'
 import { imageContent, piModel, piUsage } from './GuolingStreamBridge'
 import type { ThinExecutionEngineOptions } from './ThinExecutionEngine'
 import type { ThinRun, ThinRuntimeOptions } from './types'
-import { tool, result } from './HostNodeTools'
+import { tool, result, sourceChecks } from './HostNodeTools'
 import type { TurnJournal } from './TurnJournal'
 import { installOfficeTools } from './DesktopOfficeTools'
 import { ReferenceMediaInput } from './ReferenceMediaInput'
@@ -70,14 +70,14 @@ export class DesktopInput {
     const summary = options.external ? '将本地原图发送给在线改图服务' : options.native ? '运行本机 Python'
       : options.name === 'text.replace' ? '修改正文' : '写入文件或当前稿'
     this.approvals.set(id, choice)
-    await this.log.event('run-state', 'run.state', { phase: 'user', status: 'waiting', label: '等待你批准修改' })
+    await this.log.event('run-state', 'run.state', { phase: 'user', status: 'waiting', waitReason: 'approval', label: '等待你批准修改' })
     await this.log.event(id, 'tool', { status: 'approval', toolName: options.name ?? 'write', label: '等待审批',
       approval: { reason: outside ? 'outside-workspace' : 'ask', summary,
         documents: [options.external ? file! : path.basename(file ?? target)], preview: options.preview?.slice(0, 4000),
         ...(options.native && { kind: 'local-command', singleUse: true }) } })
     const decision = await choice.promise
     this.signal.throwIfAborted()
-    await this.log.enter(this.log.node)
+    await this.log.enter()
     if (decision === 'deny') throw new ToolError('user-denied', '用户拒绝了本次修改')
     if (!options.native && !outside && decision === 'allow-all') this.allowAll = true
   }
@@ -112,11 +112,10 @@ export class DesktopInput {
     card.resolve(answer)
   }
 
-  private async ask(raw: unknown, callId: string, compareText = false) {
+  private async ask(raw: unknown, id: string, compareText = false) {
     const question = userQuestionInputSchema.parse(raw), view = userQuestionView(question)
     if (compareText) view.compareText = true
-    const { runId, tools, input } = this.log.record
-    const id = tools.findLast(t => t.providerCallId === callId)!.callId
+    const { runId, input } = this.log.record
     const handles = question.currentDraft?.map(d => d.target) ?? []
     if (handles.length) view.currentDraft = await Promise.all(handles.map(async target => {
       const { documentId, epoch, revision, target: scope } = await this.options.gateway.prepareQuestionDraft(runId, target)
@@ -124,7 +123,7 @@ export class DesktopInput {
     }))
     const next = pending<UserAnswer>(this.signal)
     this.question = { id, view, handles, resolve: next.resolve }
-    await this.log.event('run-state', 'run.state', { status: 'waiting', phase: 'user', label: '等待你的选择' })
+    await this.log.event('run-state', 'run.state', { status: 'waiting', phase: 'user', waitReason: 'user', label: '等待你的选择' })
     await this.log.event(id, 'tool', { status: 'waiting', toolName: 'ask_user', question: view, text: view.text })
     let autoSelected = false
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -148,7 +147,7 @@ export class DesktopInput {
     try { answer = await next.promise }
     finally { if (timer) clearTimeout(timer) }
     this.signal.throwIfAborted()
-    await this.log.enter(this.log.node)
+    await this.log.enter()
     const modeled = answerForModel(view, answer)
     return autoSelected ? { ...modeled, autoSelected: true } : modeled
   }
@@ -176,10 +175,10 @@ export class DesktopInput {
       const name = doc.binding.kind === 'file' ? doc.binding.path : doc.binding.suggestedName
       const scoped = !!this.log.record.delegatedBy && !!ref.selection?.length || doc.binding.kind !== 'file' || !ref.writable.some(t => t.kind === 'document') || doc.model.resources.glx
       const writable = scoped ? await Promise.all(ref.writable.map(async scope => {
-        // text.replace needs a source range. A blank untitled draft has just one insertion point.
+        // Bind the whole-source grant to the observed revision, including an empty insertion range.
         const target = scope.kind === 'document' && !ref.selection?.length && doc.binding.kind === 'untitled'
-          && isSourceDocumentModel(doc.model) && !doc.model.resources.glx && doc.model.source === ''
-          ? { kind: 'markdown-range' as const, from: 0, to: 0 } : scope
+          && isSourceDocumentModel(doc.model) && !doc.model.resources.glx
+          ? { kind: 'markdown-range' as const, from: 0, to: doc.model.source.length } : scope
         return { kind: target.kind, target: await gateway.issueTarget(runId, ref.documentId, target, { observed: doc }) }
       })) : undefined
       const selection = await Promise.all((ref.selection ?? []).map(async scope => {
@@ -211,7 +210,7 @@ export class DesktopInput {
         this.tools.push({ name, label: manual.label, description, parameters, executionMode: 'sequential',
           execute: async (id, args) => {
             const data = { ...args as object, ...(output && this.handle && { target: this.handle }) }
-            const call = this.log.record.tools.findLast(t => t.providerCallId === id)!
+            const call = this.log.currentTool
             let receipt, dispatched = false
             try {
               if (name !== 'inspect' && name !== 'read') {
@@ -240,7 +239,15 @@ export class DesktopInput {
             }
             if (receipt.kind === 'document-operation' && 'revision' in receipt.result) {
               this.handle = receipt.currentText?.writableTarget ?? this.handle
-              await this.log.commit({ ...receipt.result, path: this.log.record.documentPaths?.[receipt.result.documentId] ?? '' })
+              const { documentId, revision } = receipt.result
+              const file = this.log.record.documentPaths?.[documentId]
+              let usableAt
+              if (!file && this.log.record.firstUsableDraftAt === undefined) {
+                const doc = this.options.documents.registry.get(documentId).readRevision(revision)
+                if (doc?.binding.kind === 'untitled' && isSourceDocumentModel(doc.model)
+                  && !sourceChecks(doc.binding.suggestedName, doc.model.source).syntaxErrors.length) usableAt = Date.now()
+              }
+              await this.log.commit({ documentId, revision, path: file ?? '', usableAt })
             }
             return { content: [{ type: 'text', text: JSON.stringify(receipt) }], details: { receipt }, isError: receipt.kind === 'error',
               terminate: !!output && receipt.kind === 'document-operation' && 'revision' in receipt.result
@@ -267,7 +274,7 @@ export class DesktopInput {
       const name = parsed.query !== undefined ? 'web.search' : 'web.open'
       if (name === 'web.search' ? !search : !open) throw new Error('本轮未授权该资料操作')
       const call = { name, input: webReadSchemas[name].parse(parsed) }
-      const entry = this.log.record.tools.findLast(t => t.providerCallId === id && t.state === 'executing')!
+      const entry = this.log.currentTool
       entry.call = call
       const receipt = await gateway.execute(runId, entry.callId, call)
       return { ...result(receipt.kind === 'read' ? receipt.data : receipt), details: { receipt }, isError: receipt.kind === 'error' }
@@ -299,7 +306,7 @@ export class DesktopInput {
     const question = userQuestionToolDefinition
     this.tools.push({ name: question.name, description: question.description, label: '询问用户',
       parameters: question.inputSchema, executionMode: 'sequential', execute: async (id, args) => ({
-        content: [{ type: 'text', text: JSON.stringify(await this.ask(args, id)) }], details: {},
+        content: [{ type: 'text', text: JSON.stringify(await this.ask(args, this.log.currentTool.callId)) }], details: {},
       }) })
     const boardContext = board ? storyboardChatContext(board, input.instruction) : ''
     const instruction = singlePass ?? (this.singlePass ? boardContext : '') + input.instruction
@@ -394,7 +401,7 @@ export class DesktopInput {
         const result = await gateway.execute(runId, tool.callId, call)
         await this.log.returned(tool, result)
         if (result.kind === 'document-operation' && 'revision' in result.result)
-          return this.log.commit({ ...result.result, path: record.documentPaths?.[result.result.documentId] ?? '' })
+          return this.log.commit({ ...result.result, path: record.documentPaths?.[result.result.documentId] ?? '' }, undefined, tool)
         if (result.kind !== 'error' || result.code !== 'target-conflict') {
           record.remainingGoal = [result.kind === 'error' ? result.message : '改写未应用']
           return
@@ -424,11 +431,10 @@ export class DesktopInput {
     }
   }
 
-  async direct(provider: ModelProvider, codex: NonNullable<ThinRuntimeOptions['codex']>) {
+  async direct(provider: ModelProvider, codex: NonNullable<ThinRuntimeOptions['codex']>, requestId: string) {
     const { record } = this.log
     const { runId, input } = record
-    const requestId = randomUUID()
-    await this.log.enter('host_deliver')
+    await this.log.enter()
     const cli = input.brainExecutor
     if (cli?.kind === 'codex-cli') {
       const response = await codex.runTurn({ mode: 'controlled', cwd: input.workspaceRoot ?? undefined, sessionAffinityKey: runId,
@@ -439,7 +445,7 @@ export class DesktopInput {
     }
     for await (const event of provider.stream({ selection: input.selection, requestId, messages: [...record.messages] },
       { signal: this.signal })) {
-      if (event.type === 'response.failed') throw new Error(event.failure.message)
+      if (event.type === 'response.failed') throw Object.assign(new Error(event.failure.message), { failure: event.failure })
       if (event.type !== 'response.completed') continue
       if (event.toolCalls.length || event.finishReason !== 'stop') throw new Error('没有收到完整正文，未应用')
       return this.acceptDirect(textDeliveryBody(event.assistant))
@@ -456,7 +462,7 @@ export class DesktopInput {
       const page = await prepareDirectHtml(text, input.inputContext?.attachments ?? [], this.options.materials, pageImageReader(input))
       await this.authorize('未命名.html')
       const doc = await this.options.documents.createHtmlDraft(page.source, page.resources, runId, () => !this.signal.aborted)
-      await this.log.commit({ ...doc, path: '' }, HTML_DRAFT_COMMIT_ITEM_ID)
+      await this.log.commit({ ...doc, path: '', usableAt: page.syntaxErrors?.length ? undefined : Date.now() }, HTML_DRAFT_COMMIT_ITEM_ID)
       if (page.missing.length) record.remainingGoal = page.missing
       record.htmlDraftNotice = [page.pageReceipt, ...page.syntaxErrors ?? []].filter(Boolean).join('\n')
     } else if (input.directOutput === 'text' && this.handle && !hasTextAlternatives(text, this.original)) {

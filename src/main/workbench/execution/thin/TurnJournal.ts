@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { currentExport, exportFact, saveFact, savedFilePath } from '../../../../core/tools/modelToolResult'
 import { markPayloadSent, type PayloadCompiler } from '../../../../core/execution/PayloadCompiler'
@@ -11,12 +12,45 @@ import type { ExecutionEventStore } from '../ExecutionEventStore'
 import type { BrainExecutor } from '../executors/types'
 import type { NodeName, SourceCommit, ThinRuntimeOptions, DeliveryOperation, DeliveryResult, TargetReceipt } from './types'
 
-const labels: Record<NodeName, string> = { main_session: '主会话', author: '作者', host_deliver: '保存与交付',
+type Scope = {
+  role: NodeName
+  nodeId: string
+  requests: Map<string, string>
+  calls: Map<string, ExecutionToolRecord>
+  requestId?: string
+  tool?: ExecutionToolRecord
+}
+
+const labels: Record<NodeName, string> = { worker: '工作节点', main_session: '主会话', author: '作者', host_deliver: '保存与交付',
   visual_review: '核查渲染画面', final_reply: '整理交付回执', open_agent: '开放任务' }
 
 /** One projection of provider, Pi, CLI and delivery facts into the existing desktop journal. */
 export class TurnJournal {
-  node: NodeName = 'main_session'
+  private readonly local = new AsyncLocalStorage<Scope>()
+
+  scope<T>(role: NodeName, nodeId: string, run: () => T, requestId?: string): T {
+    return this.local.run({ role, nodeId, requestId, calls: new Map(), requests: new Map() }, run)
+  }
+
+  private get context() {
+    const scope = this.local.getStore()
+    if (!scope) throw new Error('缺少执行节点上下文')
+    return scope
+  }
+
+  get currentTool() {
+    const tool = this.context.tool
+    if (!tool) throw new Error('缺少工具调用上下文')
+    return tool
+  }
+
+  bindTool<T>(id: string, execute: () => T): T {
+    const scope = this.context
+    const tool = scope.calls.get(id)
+    if (!tool) throw new Error('未登记的工具调用 ' + id)
+    return this.local.run({ ...scope, tool, requestId: tool.requestId }, execute)
+  }
+
   hasCommit = false
   storyboard = false
   constructor(readonly record: ExecutionRunRecord, private events: ExecutionEventStore,
@@ -25,6 +59,8 @@ export class TurnJournal {
   private entry(itemId: string, type: ExecutionEventInput['type'], data: ExecutionEventInput['data'],
     update: ExecutionEventInput['update'] = 'snapshot') {
     const { runId, input: { conversationId, taskId } } = this.record
+    const scope = this.local.getStore()
+    if (scope) data = { role: scope.role, nodeId: scope.nodeId, requestId: scope.requestId, callId: scope.tool?.callId, ...data }
     const eventId = type === 'document.commit' ? runId + ':' + itemId : randomUUID()
     return { eventId, time: Date.now(), source: 'builtin',
       runId, conversationId, taskId, type, itemId, update, data } satisfies ExecutionEventInput
@@ -34,28 +70,28 @@ export class TurnJournal {
     return this.events.append(this.entry(...args))
   }
 
-  enter(node: NodeName) {
-    this.node = node
-    if (node !== 'main_session' && node !== 'host_deliver') this.storyboard = false
+  enter(node = this.context.role) {
     return this.event('run-state', 'run.state', { status: 'running', label: labels[node],
-      phase: node === 'host_deliver' ? 'tool' : 'waiting-response' })
+      role: node, waitReason: node === 'host_deliver' ? 'delivery' : 'model', phase: node === 'host_deliver' ? 'tool' : 'waiting-response' })
   }
 
-  async commit({ documentId, path, revision, untitled }: SourceCommit, itemId = randomUUID() as string) {
+  async commit({ documentId, path, revision, untitled, usableAt }: SourceCommit, itemId = randomUUID() as string, tool = this.context.tool) {
     this.hasCommit = true
-    const tool = this.record.tools.findLast(t => t.state === 'executing' && (t.call.name === 'write' || t.call.name === 'patch'))
-    if (tool) tool.effectTargets = [{ documentId, target: { kind: 'document' } }]
+    if (tool && (tool.call.name === 'write' || tool.call.name === 'patch')) tool.effectTargets = [{ documentId, target: { kind: 'document' } }]
+    if (usableAt !== undefined) this.record.firstUsableDraftAt = Math.min(this.record.firstUsableDraftAt ?? usableAt, usableAt)
     if (path && !untitled) (this.record.documentPaths ??= {})[documentId] = path
     await this.save()
-    await this.event(itemId, 'document.commit', { documentId, revision, status: 'applied', applicationStatus: 'applied',
-      documentName: path || '网页草稿' })
+    await this.event(itemId, 'document.commit', { documentId, revision, callId: tool?.callId, status: 'applied', applicationStatus: 'applied',
+      firstUsableDraftAt: this.record.firstUsableDraftAt, documentName: path || '网页草稿' })
   }
 
-  private async begin(requestId: string, selection: ModelSelection) {
-    if (this.storyboard) delete this.record.storyboardSuggestionIndex
+  private async begin(requestId: string, selection: ModelSelection, preparationStartedAt = Date.now()) {
+    if (this.storyboard && this.context.role === 'main_session') delete this.record.storyboardSuggestionIndex
     const { connection, model } = selection
-    const request: ExecutionModelRecord = { requestId, state: 'sending',
-      ...((this.node === 'author' || this.node === 'visual_review') && { kind: 'file-author' }),
+    const { role, nodeId } = this.context
+    const request: ExecutionModelRecord = { requestId, role, nodeId, state: 'sending', waitReason: 'model',
+      timing: { preparationStartedAt, preparationFinishedAt: Date.now() },
+      ...((role === 'author' || role === 'visual_review' || role === 'worker') && { kind: 'file-author' }),
       selection: { connectionId: connection.id, connectionRevision: connection.revision,
         model, provider: connection.provider, billingKind: connection.billing.kind } }
     this.record.requests.push(request)
@@ -65,7 +101,7 @@ export class TurnJournal {
 
   private delta(id: string, type: 'text' | 'reasoning', text: string) {
     // A storyboard reply can be a JSON edit. Display the completed text or its preview notice once.
-    if (this.storyboard && type === 'text') return
+    if (this.storyboard && this.context.role === 'main_session' && type === 'text') return
     this.events.enqueue(this.entry(id + ':' + type + '.delta', type, { requestId: id, text }, 'append'))
   }
 
@@ -81,33 +117,51 @@ export class TurnJournal {
 
   private async finish(request: ExecutionModelRecord, assistant?: ModelAssistantMessage, usage?: ModelUsage) {
     const { requestId } = request
+    request.timing!.completedAt ??= Date.now()
     if (assistant) {
       request.assistantMessageIndex = this.record.messages.push(assistant) - 1
       request.state = 'completed'
       if (assistant.content) {
-        const proposal = this.storyboard && !request.kind && request.finishReason === 'stop'
+        const proposal = this.storyboard && request.role === 'main_session' && request.finishReason === 'stop'
           && !assistant.tool_calls?.length && isStoryboardSuggestion(assistant.content)
         if (proposal) this.record.storyboardSuggestionIndex = request.assistantMessageIndex
         await this.event(requestId + ':text.delta', 'text', { requestId, text: proposal ? storyboardMessage : assistant.content })
       }
     } else request.state = 'failed'
     if (usage && request.usage !== usage) this.usage(request, usage)
-    await this.save()
   }
 
   provider(upstream: ModelProvider, compiler?: PayloadCompiler): ModelProvider {
     const log = this
     return { async *stream(input, options) {
-      const initial = !log.record.requests.length && log.record.initialPayload
+      const start = Date.now()
+      const scope = log.context
+      const initial = scope.role === 'main_session' && !log.record.requests.length && log.record.initialPayload
       if (compiler && initial) {
         const manifest = { ...initial, userMessageIndex: input.messages.findLastIndex(m => m.role === 'user') }
         log.record.initialPayload = compiler.finalize({ ...input, tools: input.tools ?? [], manifest,
           serialized: serializeModelPayload(input) }).manifest
       }
-      const request = await log.begin(input.requestId, input.selection)
+      const request = await log.begin(input.requestId, input.selection, start)
+      const timing = request.timing!
+      const consumption = timing.consumption = { events: 0, totalMs: 0, maxMs: 0 }
+      timing.adapterEnteredAt = Date.now()
       let usage: ModelUsage | undefined
       try {
-        for await (const event of upstream.stream(input, options)) {
+        for await (const event of upstream.stream(input, { ...options, onTiming: snapshot => {
+          timing.provider = { ...snapshot }
+          options?.onTiming?.(snapshot)
+        } })) {
+          const received = Date.now()
+          if (request.firstEventWaitMs === undefined) {
+            request.firstEventWaitMs = received - start
+            await log.event('run-state', 'run.state', { phase: 'generating', status: 'running', requestId: request.requestId })
+          }
+          if (event.type === 'text.delta' && event.text && !event.nonDelivery
+            || event.type === 'tool.delta' && event.argumentsDelta
+            || event.type === 'response.completed' && (event.assistant.content || event.toolCalls.some(call => call.argumentsText)))
+            request.firstContentWaitMs ??= received - start
+          if (event.type === 'response.completed' || event.type === 'response.failed') timing.completedAt = received
           options?.signal?.throwIfAborted()
           if (initial && log.record.initialPayload?.delivery.status === 'prepared'
             && (event.type === 'response.started' || event.type === 'response.completed')) {
@@ -122,6 +176,7 @@ export class TurnJournal {
           if (event.type === 'text.delta' || event.type === 'reasoning.delta')
             log.delta(input.requestId, event.type === 'text.delta' ? 'text' : 'reasoning', event.text)
           if (event.type === 'response.completed') {
+            for (const call of event.toolCalls) scope.requests.set(call.id, request.requestId)
             request.finishReason = event.finishReason
             request.finishDetails = event.finishDetails
             await log.finish(request, event.finishReason === 'content_filter' ? undefined : event.assistant, usage)
@@ -129,53 +184,78 @@ export class TurnJournal {
             request.failure = event.failure
             await log.finish(request, undefined, usage)
           }
+          const elapsed = Date.now() - received
+          consumption.events++
+          consumption.totalMs += elapsed
+          consumption.maxMs = Math.max(consumption.maxMs, elapsed)
+          if (request.state !== 'sending') await log.save()
           yield event
         }
       } finally {
-        if (request.state === 'sending') await log.finish(request, undefined, usage)
+        if (request.state === 'sending') {
+          await log.finish(request, undefined, usage)
+          await log.save()
+        }
       }
     } }
   }
 
   codex(executor: BrainExecutor): NonNullable<ThinRuntimeOptions['codex']> {
     return { runTurn: async (input, notify) => {
-      const request = await this.begin(randomUUID(), this.record.input.selection)
+      const request = await this.begin(this.context.requestId ?? randomUUID(), this.record.input.selection)
       try {
-        const result = await executor.runTurn(input, event => {
+        const { requestId, timing } = request
+        const scope = { ...this.context, requestId }
+        const tools = input.toolExecutor
+        const note = (content: boolean) => {
+          const elapsed = Date.now() - timing!.preparationStartedAt
+          request.firstEventWaitMs ??= elapsed
+          if (content) request.firstContentWaitMs ??= elapsed
+        }
+        timing!.adapterEnteredAt = Date.now()
+        const result = await executor.runTurn({ ...input, toolExecutor: tools && { ...tools,
+          execute: (call, signal) => this.local.run(scope, () => tools.execute(call, signal)) } }, event => this.local.run(scope, () => {
+          note(event.type === 'text-delta' && !!event.text)
           notify?.(event)
           if (event.type === 'text-delta' || event.type === 'reasoning-delta') {
             this.delta(request.requestId, event.type === 'text-delta' ? 'text' : 'reasoning', event.text)
-          } else if (event.type === 'usage') {
-            try { this.usage(request, event.usage) }
-            catch (error) {
-              request.failure = { outcome: 'unknown', kind: 'transport', code: 'usage-event-failed',
-                message: error instanceof Error ? error.message : String(error) }
-            }
-          }
-        })
+          } else if (event.type === 'usage') this.usage(request, event.usage)
+        }))
+        note(!!result.text)
         request.finishReason = result.outcome === 'completed' ? 'stop' : result.outcome
         await this.finish(request, result.outcome === 'completed' ? { role: 'assistant', content: result.text } : undefined, result.usage)
         return result
       } finally {
         if (request.state === 'sending') await this.finish(request)
+        await this.save()
       }
     } }
   }
 
   private startTool(id: string, name: string, input: unknown, host: boolean) {
-    const { tools, requests } = this.record
+    const { tools } = this.record
+    const { role, nodeId, requests, requestId: bound } = this.context
+    const requestId = host ? bound ?? this.record.runId : bound ?? requests.get(id)
+    if (!requestId) throw new Error('未绑定模型请求的工具调用 ' + id)
     const tool: ExecutionToolRecord = { callId: host ? id : randomUUID(), providerCallId: id,
-      requestId: requests.at(-1)?.requestId ?? this.record.runId, state: 'executing', startedAt: Date.now(),
+      requestId, role, nodeId, waitReason: name, state: 'executing', startedAt: Date.now(),
       call: { name, input }, ...(host && { origin: 'host' }) }
+    if (!host) this.context.calls.set(id, tool)
     tools.push(tool)
     return tool
   }
 
   async call(id: string, name: string, input: unknown, host = false) {
     const tool = this.startTool(id, name, input, host)
-    await this.save()
-    await this.event(tool.callId, 'tool', { toolName: name, origin: tool.origin, status: 'running', input: JSON.stringify(input) })
-    return tool
+    try {
+      await this.save()
+      await this.event(tool.callId, 'tool', { requestId: tool.requestId, callId: tool.callId, waitReason: tool.waitReason,
+        toolName: name, origin: tool.origin, status: 'running', input: JSON.stringify(input) })
+      return tool
+    } catch (error) {
+      if (!host) this.releaseCall(id, tool)
+      throw error
+    }
   }
 
   async returned(tool: ExecutionToolRecord, result: ToolResult, projection?: ExecutionEventInput['data']) {
@@ -190,9 +270,16 @@ export class TurnJournal {
       : exported?.path && currentExport(exported) ? { operationId: tool.providerCallId, exported: true as const, exportedRevision: exported.exportedRevision,
         documentId: exported.documentId, revision: exported.exportedRevision, targetLabel: exported.path, destination: exported.path,
         ...(exported.format === 'html-offline' && { offlinePage: 'written' as const }) } : {}
-    await this.event(tool.callId, 'tool', { toolName: name, origin: tool.origin, ...publication, ...projection,
+    await this.event(tool.callId, 'tool', { requestId: tool.requestId, callId: tool.callId, waitReason: tool.waitReason, toolName: name, origin: tool.origin, ...publication, ...projection,
       ...(tool.notInvokedReason ? { status: 'not-started' } : result.kind === 'error' ? { status: 'failed', error: result.message } : { status: 'completed' }),
       output: JSON.stringify(result) }, projection ? 'snapshot' : 'append')
+  }
+
+  private releaseCall(id: string, tool: ExecutionToolRecord) {
+    const { calls, requests } = this.context
+    if (calls.get(id) !== tool) return
+    calls.delete(id)
+    requests.delete(id)
   }
 
   readonly onTool: NonNullable<ThinRuntimeOptions['onTool']> = async event => {
@@ -200,8 +287,9 @@ export class TurnJournal {
       await this.call(event.toolCallId, event.toolName, event.args)
       return
     }
-    const tool = this.record.tools.findLast(t => t.providerCallId === event.toolCallId && t.state === 'executing')
-    if (!tool) return
+    const tool = this.context.calls.get(event.toolCallId)
+    if (!tool) throw new Error('工具回执缺少调用 ' + event.toolCallId)
+    this.releaseCall(event.toolCallId, tool)
     const text = event.result.content?.filter((c: { type: string }) => c.type === 'text')
       .map((c: { text: string }) => c.text).join('\n') ?? ''
     let data: unknown = text

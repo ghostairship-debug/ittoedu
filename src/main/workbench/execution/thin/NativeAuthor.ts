@@ -111,7 +111,7 @@ export async function prepareNativeAuthor(options: ThinExecutionEngineOptions, d
     const { $schema, ...parameters } = z.toJSONSchema(schema, { io: 'input', target: 'draft-7' })
     tools.push({ name, label: name, description, parameters, executionMode: 'sequential',
       async execute(id, args) {
-        const call = journal.findLast(t => t.providerCallId === id && t.state === 'executing')!
+        const call = log.currentTool
         const writing = name !== 'file.read'
         if (writing) await desktop.authorize(documentId, { name, callId: call.callId })
         signal.throwIfAborted()

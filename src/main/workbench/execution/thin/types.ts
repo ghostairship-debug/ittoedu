@@ -25,7 +25,7 @@ export interface ModelChannel {
   selection: ModelSelection
   onEvent?(event: ModelEvent): void
 }
-export type NodeName = 'main_session' | 'author' | 'visual_review' | 'host_deliver' | 'final_reply' | 'open_agent'
+export type NodeName = import('../../../../shared/workbench/execution').ExecutionNodeRole
 export interface DeliveryPlan {
   action?: 'create' | 'edit' | 'deliver'
   to: string
@@ -76,6 +76,7 @@ export interface SourceCommit {
   revision: number
   untitled?: boolean
   unchanged?: boolean
+  usableAt?: number
   savedVersion?: string
   operationId?: string
 }
@@ -100,6 +101,7 @@ export interface RecordedClip extends SpeechTiming {
   requestDigest: string
 }
 export interface ThinHost {
+  attachments?: import('./RunAttachments').RunAttachments
   nativeAuthor?(plan: Produce, kind: 'glx' | 'office'): Promise<NativeAuthor>
   /** Frozen, authorized project directory. The desktop owner retains per-file approvals. */
   workspaceRoot: string
@@ -115,7 +117,8 @@ export interface ThinHost {
   readOnly?: boolean
   canObserve?: boolean
   priorUnknownMedia?: Set<string>
-  priorAudio?: Map<string, RecordedClip>
+  priorAudio?: Map<string, RecordedClip | (import('../../../../shared/workbench/execution').ReadyAudio & { runId: string })>
+  onAudioReady?(clip: import('../../../../shared/workbench/execution').ReadyAudio): Promise<void>
   onCommit?(commit: SourceCommit): Promise<void>
   priorDeliveries?: (DeliveryOperation & { fact?: TargetReceipt['fact'] })[]
   onDeliveryStart?(operation: DeliveryOperation): Promise<void>
@@ -138,6 +141,7 @@ export interface ThinRuntimeOptions {
   controlled?: ThinRun['controlled']
   allowOpenAgent?: boolean
   onBrainEvent?: BrainEventWriter
+  journal?: Pick<import('./TurnJournal').TurnJournal, 'scope' | 'bindTool' | 'onTool'>
   onTool?(event: Extract<import('@earendil-works/pi-agent-core').AgentEvent,
     { type: 'tool_execution_start' | 'tool_execution_end' }>): Promise<void>
   onNode?(node: NodeName): void

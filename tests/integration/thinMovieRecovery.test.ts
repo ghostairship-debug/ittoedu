@@ -93,3 +93,23 @@ it('recovers the paired settings from the run journal when only the failed playe
   expect(unrelated.tools.find(t => t.call.name === 'document.export')?.result)
     .toMatchObject({ data: { video: { width: 1920, height: 1080, fps: 30, audio: true } } })
 })
+
+it.each(['mp4', 'playback-html'] as const)('blocks a stale %s when resuming one or both outputs', async retained => {
+  const { root, documents, delivery, rendered } = await fixture()
+  const starts: DeliveryOperation[] = []
+  const host: ThinHost = { workspaceRoot: root, documents, delivery, authorize: async () => {},
+    onDeliveryStart: async op => { starts.push(op) } }
+  const coordinator = new HostDeliveryCoordinator(host)
+  const single = retained === 'mp4' ? { mp4 } : { playback }
+  const other = retained === 'mp4' ? { playback } : { mp4 }
+  const first = await coordinator.deliver('first', { to, ...single, video })
+  expect(first.status).toBe('completed')
+  host.priorDeliveries = [{ ...starts[0]!, companion: join(root, retained === 'mp4' ? playback : mp4) }]
+  await writeFile(join(root, to), '<!doctype html><main>新版</main>')
+  for (const goals of [other, { mp4, playback }]) {
+    const result = await coordinator.deliver('retry', { to, ...goals, video, save: false })
+    expect(result.status).toBe('partial')
+    expect(result.targets.find(t => t.kind !== 'source' && t.kind !== retained)?.error).toContain('保留原成品')
+  }
+  expect(rendered).toEqual([retained])
+})

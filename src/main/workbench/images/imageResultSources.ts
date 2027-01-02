@@ -277,18 +277,22 @@ function authoredOffsets(raw: string, encoding: 'html' | 'module') {
   }
 }
 
+export function mediaUrlSpans(source: string) {
+  return imageResultSpans(source, 'html', undefined, undefined, false, undefined, false, true)
+}
+
 /** Use the same URL positions to inline resources and to diagnose unresolved references. */
 export function imageResultSpans(source: string, kind: 'html' | 'css' | 'module',
   range?: { from: number; to: number }, invalid?: (value: string) => void, strict = false,
-  scriptScope?: MaterialScriptScope, classicFile = false) {
+  scriptScope?: MaterialScriptScope, classicFile = false, allMedia = false) {
   // A CSS escape or cooked JS literal can contain an otherwise invisible scheme.
-  if (!mayHaveResult(source, kind)) return []
+  if (!allMedia && !mayHaveResult(source, kind)) return []
   if (strict && kind === 'html') scriptScope ??= materialScriptGlobals(source)
   const spans: { start: number; end: number; value: string; resource: string; css?: boolean; script?: boolean }[] = []
   let malformed: string | undefined
   const add = (value: string, start: number, end: number, css = false) => {
     if (range && (start < range.from || end > range.to)) return
-    const resource = imageResultReference(value)
+    const resource = allMedia ? value.trim() : imageResultReference(value)
     if (resource) spans.push({ start, end, value: value.trim(), resource, css })
     else if (invalid && /^(?:cw-result|workspace-image):/i.test(value.trim())) malformed ??= value
   }
@@ -299,7 +303,7 @@ export function imageResultSpans(source: string, kind: 'html' | 'css' | 'module'
     }
   }
   const script = (text: string, offset: number, classic = false) => {
-    if (!mayHaveResult(text, 'module')) return
+    if (!allMedia && !mayHaveResult(text, 'module')) return
     let root: AnyNode
     try { root = parse(text, { ecmaVersion: 'latest', sourceType: classic ? 'script' : 'module' }) }
     catch { return } // Leave syntax diagnostics to the ordinary source importer.
@@ -342,7 +346,7 @@ export function imageResultSpans(source: string, kind: 'html' | 'css' | 'module'
       }
       const value = staticString(node)
       if (value != null) {
-        if (sink !== 'text' && mayHaveResult(value, 'css')) candidates.push({ node, value })
+        if (sink !== 'text' && (allMedia ? sink === 'image' || value.includes('url(') || value.startsWith('material:') : mayHaveResult(value, 'css'))) candidates.push({ node, value })
         return
       }
       for (const child of Object.values(node)) {
@@ -390,7 +394,7 @@ export function imageResultSpans(source: string, kind: 'html' | 'css' | 'module'
       if (attr.name === 'style') style(attr.decodedValue ?? source.slice(start, end), start, source.slice(start, end))
       else if (attr.name === 'srcset' && (token.name === 'img' || token.name === 'source')) {
         mapSrcsetUrls(source.slice(start, end), (url, from, to) => { add(decodeHtmlEntities(url), start + from, start + to); return undefined })
-      } else if ((token.name === 'img' || imageInput) && attr.name === 'src' || token.name === 'video' && attr.name === 'poster'
+      } else if ((token.name === 'img' || imageInput || allMedia && ['audio', 'video', 'source'].includes(token.name!)) && attr.name === 'src' || token.name === 'video' && attr.name === 'poster'
         || token.name === 'image' && ['href', 'xlink:href'].includes(attr.name)) add(attr.decodedValue ?? source.slice(start, end), start, end)
       }
     }

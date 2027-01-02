@@ -67,7 +67,7 @@ export async function installOfficeTools(options: ThinExecutionEngineOptions,
     if (mounted.some(tool => tool.name === name)) return
     mounted.push({ name, label: name, description, parameters: inputSchema, executionMode: 'sequential',
       async execute(id) {
-        const tool = journal.findLast(t => t.providerCallId === id && t.state === 'executing')!
+        const tool = log.currentTool
         let receipt: ToolResult, pictures: ModelJsonObject[] = []
         try {
           signal.throwIfAborted()

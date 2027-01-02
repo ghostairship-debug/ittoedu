@@ -13,6 +13,7 @@ import { htmlBaseHref, readHtmlSourceDocument } from '../../../../shared/html/ht
 import { resolveHtmlBase, resolveRelative } from '../../../../shared/html/resourcePath'
 import { normalizeWorkspacePath } from '../../../../shared/workspaceIdentity'
 import { fileCapabilities } from '../../../../shared/workbench/sourceFileKind'
+import type { ReadyAudio } from '../../../../shared/workbench/execution'
 import type { DocumentSnapshot } from '../../../../shared/workbench/document'
 import type { ModelJsonObject } from '../../../../shared/workbench/modelProvider'
 import { localSoundCues, localSoundNotation } from '../../../../shared/workbench/localSoundCues'
@@ -71,7 +72,7 @@ export function tool<T>(name: string, description: string, schema: z.ZodType<T>,
     } }
 }
 
-function sourceChecks(name: string, source: string) {
+export function sourceChecks(name: string, source: string) {
   const syntaxErrors: string[] = []
   const assets = new Set<string>()
   function checkScript(code: string, sourceType: 'script' | 'module', label: string): void {
@@ -145,6 +146,7 @@ export class HostNodeTools {
   private readonly activeAssets = new Set<string>()
   private readonly inFlightImages = new Set<Promise<unknown>>()
   private readonly files: AuthorSession['files']
+  private readonly mediaAliases: Record<string, string>
   private readonly draftOnly: boolean
   private readonly priorDrafts = new Map<string, SourceCommit>()
 
@@ -157,6 +159,7 @@ export class HostNodeTools {
     } = {},
     private readonly recordings: SoloAudio[] = [], private readonly generatedImages = new Set<string>()) {
     this.files = session?.files ?? {}
+    this.mediaAliases = session ? session.mediaAliases ??= {} : {}
     for (const commit of options.priorCommits ?? []) if (commit.untitled) this.priorDrafts.set(normalizeWorkspacePath(commit.path), commit)
     this.draftOnly = node === 'author' && options.save === false
     const simple = options.mode === 'html' && !options.mp4
@@ -260,7 +263,8 @@ export class HostNodeTools {
 
   private referenceHint() {
     const index = this.host.documents.agentFiles?.referenceIndex
-    return index ? '随附创作参考只读，按需从 ' + JSON.stringify(index) + ' 开始读（from，start=0）。' : ''
+    return (this.host.attachments ? '附件用 from 填 attachmentId 或原名，长材料用 cursor 续读。同名工程文件用 ./ 路径。媒体随稿内嵌，局改沿用读到的短引用。' : '')
+      + (index ? '随附创作参考只读，按需从 ' + JSON.stringify(index) + ' 开始读（from，start=0）。' : '')
   }
 
   private mainTools(allowOpenAgent: boolean) {
@@ -399,10 +403,17 @@ export class HostNodeTools {
     return [...Object.keys(this.files), ...this.pendingFiles.keys()].find(name => normalizeWorkspacePath(name) === key) ?? file
   }
 
+  // Read, diff, patch and fragment offsets all use this same view of a revision.
+  private authorView(name: string, doc: DocumentSnapshot) {
+    const view = /\.html?$/i.test(name) && this.host.attachments
+      ? this.host.attachments.view(doc.model.source, this.mediaAliases) : undefined
+    return { doc: view ? { ...doc, model: { ...doc.model, source: view.source } } : doc, slots: view?.slots }
+  }
+
   async snapshot(name: string, signal?: AbortSignal) {
     const key = normalizeWorkspacePath(projectPath(this.host.workspaceRoot, name))
     const doc = await readSource(this.host, this.runId, name, signal, this.priorDrafts.get(key))
-    return doc && authorFile(doc.model.source, doc.revision)
+    return doc && authorFile(this.authorView(name, doc).doc.model.source, doc.revision)
   }
 
   private async current(name = this.target, signal?: AbortSignal) {
@@ -433,7 +444,8 @@ export class HostNodeTools {
     }
     const kind = fileCapabilities(name).sourceKind
     if (!kind || kind === 'glx-v2') return facts.join('\n')
-    const doc = await readSource(this.host, this.runId, name, signal)
+    const current = await readSource(this.host, this.runId, name, signal)
+    const doc = current && this.authorView(name, current).doc
     facts.push('目标文件 ' + JSON.stringify(name) + (doc
       ? ` 已有（${doc.model.source.length} 字符，修订号 ${doc.revision}）` : ' 新建（尚未存在）'))
     if (!continuing && doc && doc.model.source.length <= 32_768) {
@@ -447,6 +459,12 @@ export class HostNodeTools {
     if (p.directory) return result((await this.directory(p.directory)).map(e => e.name + (e.isDirectory() ? '/' : '')))
     const name = p.from ?? this.target
     if (!name) throw new Error('请提供 from 文件路径')
+    const attachments = this.host.attachments
+    const entry = p.from && await attachments?.resolve(p.from)
+    if (entry && attachments) {
+      const { data, images } = await attachments.read(entry, p, signal)
+      return result(data, images)
+    }
     const requested = path.resolve(this.host.workspaceRoot, name)
     const image = /\.(?:png|jpe?g|webp|gif)$/i.test(requested)
     const reference = await this.host.documents.agentFiles?.readHostReference(this.runId, requested, image ? 'image' : 'source', signal)
@@ -460,7 +478,7 @@ export class HostNodeTools {
       return result({ file, width: preview.width, height: preview.height },
         [{ type: 'image', mimeType: preview.mimeType, data: Buffer.from(preview.bytes).toString('base64') }])
     }
-    const doc = !reference && draft === undefined ? await this.current(file, signal) : undefined
+    const doc = !reference && draft === undefined ? this.authorView(file, await this.current(file, signal)).doc : undefined
     const source = reference?.source ?? draft ?? doc!.model.source
     const facts = { file, revision: doc?.revision, length: source.length, dirty: reference?.dirty ?? doc?.dirty ?? true }
     const expose = (start: number, end: number) => {
@@ -492,8 +510,9 @@ export class HostNodeTools {
     return result({ ...facts, start, text: source.slice(start, end) })
   }
 
-  private async completeAudio(name: string, source: string, signal: AbortSignal) {
+  private async prepareSource(name: string, source: string, signal: AbortSignal, slots?: Map<string, string>, ranges?: { from: number; to: number }[]) {
     if (!/\.html?$/i.test(name)) return source
+    if (this.host.attachments) source = await this.host.attachments.bind(source, signal, { aliases: this.mediaAliases, slots, ranges })
     const recordings = [...this.recordings]
     // A later edit can refer to an already published clip without invoking speak
     // again. Only host-timed WAVs and confirmed takes belong to this pass.
@@ -527,18 +546,18 @@ export class HostNodeTools {
     const { file } = await authorizedFile(this.host, this.runId, name, 'write')
     const docs = this.host.documents
     const key = normalizeWorkspacePath(file)
-    const doc = await readSource(this.host, this.runId, file, signal, this.commits.get(key) ?? this.priorDrafts.get(key))
+    const current = await readSource(this.host, this.runId, file, signal, this.commits.get(key) ?? this.priorDrafts.get(key))
     const previous = this.files[name]?.text
     let next = 'text' in input ? input.text : ''
-    let acknowledged: string | undefined
-    let ranges: { from: number; to: number }[] = []
+    let before: string | undefined
+    let patch: ReturnType<typeof applySourceEdits> | undefined
     let notice: string | undefined
     const operationId = randomUUID()
     let committed: DocumentSnapshot
     let modified = true
-    if (!doc) {
+    if (!current) {
       if (changes) throw new Error('未找到待改文件 ' + name)
-      next = await this.completeAudio(name, next, signal)
+      next = await this.prepareSource(name, next, signal)
       const active = () => signal.throwIfAborted()
       if (this.draftOnly) {
         const kind = /\.html?$/i.test(name) ? 'html' : fileCapabilities(name).sourceKind === 'markdown' ? 'markdown' : 'text'
@@ -552,22 +571,22 @@ export class HostNodeTools {
         if (created.status !== 'success') throw new Error('创建失败 ' + JSON.stringify(created.items))
         committed = await docs.open(file)
       }
-      acknowledged = next
     } else {
+      const { doc, slots } = this.authorView(name, current)
       const source = doc.model.source
+      before = source
       try {
         const plan = await planSourceEdit({ filename: name, operationId, version: String(doc.revision),
           source, base: previous, edit: changes
-            ? observedPatch(this.files[name], doc, changes, revision => docs.registry.get(doc.documentId).readRevision(revision)?.model.source)
+            ? observedPatch(this.files[name], doc, changes, revision => {
+              const prior = docs.registry.get(doc.documentId).readRevision(revision)
+              return prior && this.authorView(name, prior).doc.model.source
+            })
             : { content: next } })
         const applied = applySourceEdits(source, plan)
-        next = await this.completeAudio(name, applied.source, signal)
-        if (changes && next === applied.source) ranges = applied.ranges
+        next = await this.prepareSource(name, applied.source, signal, slots, changes ? applied.ranges : undefined)
+        if (changes) patch = applied
         notice = applied.advisories.map(a => a.message).join('\n') || undefined
-        if (previous !== undefined) {
-          try { acknowledged = advanceAuthorSource(previous, source, next) }
-          catch { /* A local patch may succeed without a recoverable whole-file base. */ }
-        }
       } catch (e) {
         this.conflicts.set(name, name + ' ' + errorMessage(e))
         throw e
@@ -589,6 +608,7 @@ export class HostNodeTools {
     }
     const { documentId, revision, dirty } = committed
     this.conflicts.delete(name)
+    const committedAt = Date.now()
     const { syntaxErrors, assets } = sourceChecks(name, committed.model.source)
     const references = [...assets]
     const present = await Promise.all(references.map(asset =>
@@ -607,15 +627,22 @@ export class HostNodeTools {
     }
     this.confirmed.delete(key)
     this.commits.set(key, commit)
+    const view = this.authorView(name, committed).doc
+    let acknowledged: string | undefined
+    if (before === undefined) acknowledged = view.model.source
+    else if (previous !== undefined) {
+      try { acknowledged = advanceAuthorSource(previous, before, view.model.source) }
+      catch { /* A local patch may succeed without a recoverable whole-file base. */ }
+    }
     if (acknowledged !== undefined) {
       const fragments = this.files[name]?.fragments
       this.files[name] = authorFile(acknowledged, revision)
-      if (fragments && acknowledged !== next) this.files[name].fragments = fragments
+      if (fragments && acknowledged !== view.model.source) this.files[name].fragments = fragments
     }
-    if (this.files[name]?.fragments) {
-      for (const range of ranges) rememberFragment(this.files[name], committed, range.from, range.to)
+    if (this.files[name]?.fragments && patch && patch.source === view.model.source) {
+      for (const range of patch.ranges) rememberFragment(this.files[name], view, range.from, range.to)
     }
-    await this.host.onCommit?.(commit)
+    await this.host.onCommit?.({ ...commit, usableAt: syntaxErrors.length ? undefined : committedAt })
     return { ...result(receipt), details }
   }
 
@@ -709,8 +736,14 @@ export class HostNodeTools {
     const clip = this.host.priorAudio?.get(key)
     if (!clip || this.host.priorUnknownMedia?.has(key)) return
     signal.throwIfAborted()
+    if (documentDigest(input) !== clip.requestDigest) throw new Error('录音或请求已变化，未重录，请核对 ' + to)
+    if ('resourceId' in clip) {
+      const { file, release } = await this.reserveAudio(to, input.kind === 'speech' ? 'speak' : 'sound', signal)
+      try { return await this.publishAudio(file, input, clip, clip.runId, signal) }
+      finally { release() }
+    }
     const { file } = await authorizedFile(this.host, this.runId, to, 'read')
-    if (documentDigest(input) !== clip.requestDigest || !(await currentRecording({ path: file, version: clip.version }))?.original)
+    if (!(await currentRecording({ path: file, version: clip.version }))?.original)
       throw new Error('录音或请求已变化，未重录，请核对 ' + to)
     return clip
   }
@@ -725,31 +758,41 @@ export class HostNodeTools {
   }
 
   private async finishAudio(file: string, input: AudioInput, start: MediaStartResult | Promise<MediaStartResult>, signal: AbortSignal): Promise<RecordedClip> {
-    const media = this.host.media!
     try {
       const started = await start
       if (started.status === 'unknown') throw new MediaSubmissionError('unknown', started.reason)
       if (started.status !== 'started') throw new Error(started.status + ' ' + started.reason)
       const { job } = started, resource = job.resources?.[0]
       if (job.status !== 'ready' || !resource) throw new MediaSubmissionError('unknown', job.jobId + ' ' + job.status + '，请查询原请求')
-      const { bytes } = await media.readResource(this.runId, resource.resourceId)
-      const written = await this.publish(file, 'media', resource.resourceId, bytes, signal, {
-        relativePath: this.relative(file), soundKind: input.kind, role: input.role,
-        model: job.configuredModel, speed: job.speed, voice: job.voice, cue: job.cue, durationSeconds: resource.durationSeconds,
-      })
-      const durationSeconds = written.durationSeconds ?? resource.durationSeconds
-      if (durationSeconds === undefined) throw new Error('录音已写入但未取得时长 ' + written.path)
-      const name = this.relative(written.path)
-      this.recordings.push({ kind: input.kind,
-        result: { kind: 'read', data: { status: written.status, relativePath: name, durationSeconds } } })
-      const { speechSpans, clippedAtEnd, collapsedTake } = resource
-      return { path: name, durationSeconds, role: input.role, voice: job.voice, model: job.configuredModel,
-        version: written.version, requestDigest: documentDigest(input), kind: input.kind, speechSpans, clippedAtEnd,
-        ...(collapsedTake ? { collapsedTake } : {}) }
+      const { resourceId, durationSeconds, speechSpans, clippedAtEnd, collapsedTake } = resource
+      const ready: ReadyAudio = { path: this.relative(file), kind: input.kind, requestDigest: documentDigest(input),
+        resourceId, durationSeconds, speechSpans, clippedAtEnd, collapsedTake,
+        voice: job.voice, speed: job.speed, cue: job.cue, model: job.configuredModel }
+      await this.host.onAudioReady?.(ready)
+      const key = mediaKey(this.host.workspaceRoot, input.kind === 'speech' ? 'speak' : 'sound', file)
+      const recordings = this.host.priorAudio ??= new Map()
+      recordings.set(key, { ...ready, runId: this.runId })
+      return await this.publishAudio(file, input, ready, this.runId, signal)
     } catch (error) {
       if (signal.aborted && !(error instanceof MediaSubmissionError)) throw new MediaSubmissionError('unknown', errorMessage(error))
       throw error
     }
+  }
+
+  private async publishAudio(file: string, input: AudioInput, ready: ReadyAudio, owner: string, signal: AbortSignal) {
+    const { resourceId, kind, voice, model, speed, cue, requestDigest, speechSpans, clippedAtEnd, collapsedTake } = ready
+    const { bytes } = await this.host.media!.readResource(this.runId, resourceId, owner)
+    const written = await this.publish(file, 'media', resourceId, bytes, signal, {
+      relativePath: ready.path, soundKind: kind, role: input.role, model, speed, voice, cue, durationSeconds: ready.durationSeconds,
+    })
+    const durationSeconds = written.durationSeconds ?? ready.durationSeconds
+    if (durationSeconds === undefined) throw new Error('录音已写入但未取得时长 ' + written.path)
+    const path = this.relative(written.path)
+    this.recordings.push({ kind, result: { kind: 'read', data: { status: written.status, relativePath: path, durationSeconds } } })
+    const clip = { path, durationSeconds, role: input.role, voice, model, version: written.version,
+      requestDigest, kind, speechSpans, clippedAtEnd, ...(collapsedTake ? { collapsedTake } : {}) }
+    this.host.priorAudio!.set(mediaKey(this.host.workspaceRoot, kind === 'speech' ? 'speak' : 'sound', file), clip)
+    return clip
   }
 
   private async image(p: z.infer<typeof image>, signal: AbortSignal) {
@@ -764,6 +807,13 @@ export class HostNodeTools {
         const transcode = channel.selection.connection?.protocol === 'chatgpt-responses' && format !== 'png'
         const references = []
         for (const name of p.references ?? []) {
+          const entry = await this.host.attachments?.resolve(name)
+          if (entry) {
+            const { bytes, snapshot } = await this.host.attachments!.original(entry)
+            await this.host.authorizeImageReference?.(snapshot.name)
+            references.push({ ...mediaFileInput({ name: snapshot.name, bytes }), referenceId: snapshot.digest })
+            continue
+          }
           const { file } = await authorizedFile(this.host, this.runId, name, 'read')
           if (!this.generatedImages.has(file)) {
             if (this.host.authorizeImageReference) await this.host.authorizeImageReference(file)

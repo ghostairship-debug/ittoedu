@@ -32,6 +32,7 @@ import { errorMessage, isObject, type BrainExecutorKind, type BrainExecutor } fr
 import { mediaKey } from './HostNodeTools'
 import { AuthorSessionStore } from './AuthorSessionStore'
 import { ThinExecutionGraph } from './ThinExecutionGraph'
+import { RunAttachments } from './RunAttachments'
 import { runStudioWorkflow } from './StudioWorkflow'
 import { prepareNativeAuthor } from './NativeAuthor'
 import { DesktopInput } from './DesktopInput'
@@ -74,6 +75,7 @@ type Active = {
   log: TurnJournal
   input: DesktopInput
   graph?: ThinExecutionGraph
+  replying?: boolean
   preparing: boolean
   browser?: { wait: Promise<void>; release(): void }
   notes: string[]
@@ -133,7 +135,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
   runtimeCounts(runId?: string) {
     const runs = [...this.active.values()].filter(run => !runId || run.record.runId === runId)
     return { activeRuns: runs.length, preparingRecords: runs.filter(r => r.preparing).length, displayBuffers: 0,
-      browserPauses: runs.filter(r => r.browser).length, streamingCalls: runs.filter(r => r.record.requests.at(-1)?.state === 'sending').length,
+      browserPauses: runs.filter(r => r.browser).length, streamingCalls: runs.reduce((count, r) => count + r.record.requests.filter(request => request.state === 'sending').length, 0),
       contextMessages: runs.reduce((sum, r) => sum + r.record.messages.length, 0),
       questions: runs.filter(r => r.input.question).length, approvals: runs.reduce((sum, r) => sum + r.input.approvals.size, 0),
       recoveryIssues: this.recoveryIssues.size, savedDocumentBindings: this.savedBindings.size }
@@ -141,7 +143,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
 
   pageReply(runId: string, input: ExecutionStart): PageReply | undefined {
     const run = this.active.get(runId)
-    if (run?.log.node !== 'final_reply' || run.signal.aborted || input.conversationId !== run.record.input.conversationId
+    if (!run?.replying || run.signal.aborted || input.conversationId !== run.record.input.conversationId
       || input.workspaceRoot !== run.record.input.workspaceRoot || input.documents.length !== 1 || input.directOutput
       || input.contentOutput || input.orchestration || !run.record.documentPaths?.[input.documents[0].documentId]) return
     return { snapshot: structuredClone(run.record), settled: run.completion.then(() => structuredClone(run.record)) }
@@ -512,12 +514,13 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
         if (!published) { failed(error); return }
         if (signal.aborted) record.status = 'stopped'
         else {
-          if (log.node === 'author' && log.hasCommit) {
+          if (log.hasCommit) {
             record.status = 'partial'
             record.remainingGoal = [errorMessage(error)]
           } else {
             record.status = 'failed'
-            record.failure = record.requests.at(-1)?.failure ?? { code: 'execution-failed', message: errorMessage(error) }
+            record.failure = (error as { failure?: ExecutionRunRecord['failure'] })?.failure
+              ?? { code: 'execution-failed', message: errorMessage(error) }
           }
         }
         ready()
@@ -544,7 +547,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
   private async priorEffects(parent: string) {
     const operations: NonNullable<ThinHost['priorDeliveries']> = []
     const priorUnknownMedia = new Set<string>()
-    const priorAudio = new Map<string, RecordedClip>()
+    const priorAudio: NonNullable<ThinHost['priorAudio']> = new Map()
     // Older summaries did not bind the request or the published file version.
     const confirmedClip = (clip: unknown): clip is RecordedClip => isObject(clip) && typeof clip.path === 'string'
       && typeof clip.durationSeconds === 'number' && typeof clip.version === 'string' && typeof clip.requestDigest === 'string'
@@ -564,6 +567,10 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
               const key = mediaKey(root, name, clip.path)
               if (!priorAudio.has(key)) priorAudio.set(key, clip)
             }
+          }
+          if (root) for (const clip of tool.readyAudio ?? []) {
+            const key = mediaKey(root, name, clip.path)
+            if (!priorAudio.has(key)) priorAudio.set(key, { ...clip, runId })
           }
           const unknown = tool.state === 'executing' || tool.observationFailure?.outcome === 'unknown'
             || tool.result?.kind === 'error' && tool.result.code === 'tool-outcome-unknown'
@@ -613,10 +620,17 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
     const codex = log.codex(this.codex)
     const workflow = !!record.workflow || !!input.workflow || !!input.pendingStudioPlan || input.orchestration === 'workflow'
     if (!workflow && (input.directOutput === 'text' || input.directOutput === 'html' || desktop.singlePass)) {
-      await desktop.direct(provider, codex)
+      const requestId = randomUUID()
+      await log.scope('main_session', 'direct', () => desktop.direct(provider, codex, requestId), requestId)
       return
     }
     const host: ThinHost = {
+      attachments: this.options.materials ? new RunAttachments(this.options.materials,
+        record.initialPayload?.explicitAttachments ?? await RunAttachments.indexInputs(this.options.materials,
+          messageAttachments(input.inputContext?.attachments ?? [])), async () => {
+          const sources = await this.historyMaterials(input, await this.continuationLineage(record))
+          return sources.flatMap(s => s === record ? [] : s.initialPayload?.explicitAttachments ?? [])
+        }) : undefined,
       workspaceRoot: input.workspaceRoot ?? '', documents: this.options.documents,
       delivery: this.delivery, media: this.options.media, samplePageFrames: this.options.samplePageFrames,
       nativeAuthor: (plan, kind) => prepareNativeAuthor(this.options, desktop, log, plan, kind, signal, host),
@@ -631,6 +645,10 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
       readOnly: input.permission === 'read-only',
       canObserve: !!turn.controlled || modelAcceptsImages(input.selection.connection.capabilities.vision),
       ...(record.taskContinuedFrom && await this.priorEffects(record.taskContinuedFrom)),
+      onAudioReady: async clip => {
+        (log.currentTool.readyAudio ??= []).push(clip)
+        await log.save()
+      },
       onDeliveryStart: operation => log.beginDelivery(operation),
       onDelivery: target => log.delivered(target),
       authorizeImageReference: file => desktop.authorize(file, { name: 'image', external: true }),
@@ -642,12 +660,15 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
     }
     const graph = active.graph = new ThinExecutionGraph({
       host, store: this.options.runs, authors: this.authors, model: { provider, selection: input.selection },
-      codex, controlled: turn.controlled, onTool: log.onTool,
+      codex, controlled: turn.controlled, journal: log,
       allowOpenAgent: input.brainExecutor?.openAgentExecutor === 'codex-cli' && input.permission === 'full',
       onNode: async node => {
         await active.browser?.wait
         await log.enter(node)
-        if (node === 'final_reply') this.options.onPageReply?.(input.conversationId)
+        if (node === 'final_reply') {
+          active.replying = true
+          this.options.onPageReply?.(input.conversationId)
+        }
       },
     })
     if (active.notes.length) {
@@ -655,7 +676,8 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
       turn[field] = [turn[field], ...active.notes].filter(Boolean).join('\n')
     }
     if (workflow) {
-      await runStudioWorkflow(this.options, graph, host, log, turn, signal, await this.workflowSources(record))
+      const sources = await this.workflowSources(record)
+      await log.scope('main_session', 'studio', () => runStudioWorkflow(this.options, graph, host, log, turn, signal, sources))
       return
     }
     const files = input.fileContext
@@ -733,7 +755,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
       const wait = new Promise<void>(resolve => { release = resolve })
       run.browser = { wait, release }
     } else if (!paused) { run.browser?.release(); delete run.browser }
-    await run.log.event('run-state', 'run.state', { status: paused ? 'waiting' : 'running', phase: paused ? 'user' : 'generating' })
+    await run.log.event('run-state', 'run.state', { status: paused ? 'waiting' : 'running', phase: paused ? 'user' : 'generating', waitReason: paused ? 'browser' : undefined })
   }
   async answer(input: { runId: string; callId: string; answer: UserAnswer; currentDraft?: Array<{ documentId: string; epoch: string; revision: number }> }) {
     const run = this.active.get(input.runId)
