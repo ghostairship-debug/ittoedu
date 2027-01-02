@@ -37,7 +37,7 @@ export function forgetEditedOrigins(before: Board, after: Board): Board {
   for (const n of after.plan.nodes) {
     const prev = old.get(n.id)
     if (prev && (before.plan.brief !== after.plan.brief || n.task !== prev.task || n.kind !== prev.kind ||
-      n.context !== prev.context || n.singlePass !== prev.singlePass || n.needs.join() !== prev.needs.join())) changed.add(n.id)
+      n.context !== prev.context || n.author !== prev.author || n.singlePass !== prev.singlePass || n.needs.join() !== prev.needs.join())) changed.add(n.id)
   }
   if (!changed.size) return after
   const levels = studioLevels(after.plan.nodes)

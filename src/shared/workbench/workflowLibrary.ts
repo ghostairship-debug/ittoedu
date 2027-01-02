@@ -12,16 +12,18 @@ const port = z.object({
 
 /** A library definition never contains a run's delivery key, granted paths or document handles. */
 export const workflowLibraryDraftSchema = z.object({
+  summary: z.string().optional(), whenToUse: z.string().optional(), observation: z.string().optional(),
+  input: z.string().optional(), output: z.string().optional(), forkedFrom: id.optional(),
   plan: studioBoardPlanSchema, inputs: z.array(port), outputs: z.array(id),
   aliases: z.array(z.string()), enabled: z.boolean(), favorite: z.boolean(), replaceBrief: z.boolean().optional(),
 }).strict()
 export type WorkflowLibraryInput = z.infer<typeof port>
 export type WorkflowLibraryDraft = z.infer<typeof workflowLibraryDraftSchema>
-export type WorkflowLibraryItem = WorkflowLibraryDraft & z.infer<typeof version> & { updatedAt: number }
+export type WorkflowLibraryItem = WorkflowLibraryDraft & z.infer<typeof version> & { updatedAt: number; builtin?: true }
 export type WorkflowLibraryVersion = z.infer<typeof previous>
 
 export const workflowLibraryRequestSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('list') }).strict(),
+  z.object({ action: z.literal('list'), includeBuiltins: z.boolean().optional() }).strict(),
   z.object({ action: z.literal('save'), draft: workflowLibraryDraftSchema, previous: previous.optional() }).strict(),
   z.object({ action: z.literal('remove'), previous }).strict(),
 ])

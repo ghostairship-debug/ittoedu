@@ -29,8 +29,9 @@ export function libraryDraft(plan: StudioPlan, selected?: string[]): WorkflowLib
   const internal = new Set(nodes.flatMap(n => n.needs))
   const external = new Set(plan.nodes.filter(n => !chosen.has(n.id)).flatMap(n => n.needs))
   return {
+    ...(!selected && plan.libraryRef?.id.startsWith('builtin:') && { forkedFrom: plan.libraryRef.id }),
     aliases: [], enabled: false, favorite: false, replaceBrief: true, inputs: [...inputs.values()],
-    outputs: nodes.filter(n => delivery.has(n.id) || external.has(n.id) || !internal.has(n.id)).map(n => n.id),
+    outputs: nodes.filter(n => external.has(n.id) || !internal.has(n.id)).map(n => n.id),
     plan: {
       name: nodes.length === 1 && nodes.length !== plan.nodes.length ? nodes[0].label : plan.name, brief: plan.brief,
       nodes: nodes.map(({ origin, ...n }) => ({ ...n, needs: n.needs.filter(id => chosen.has(id)),
@@ -40,8 +41,8 @@ export function libraryDraft(plan: StudioPlan, selected?: string[]): WorkflowLib
 }
 
 function instantiate(item: WorkflowLibraryItem, bindings: Map<string, StudioNode>, brief: string,
-  nodes = item.plan.nodes, prior?: Map<string, StudioNode>, replacement = brief, intermediate = false) {
-  const ids = new Map(nodes.map(n => [n.id, fresh()]))
+  nodes = item.plan.nodes, prior?: Map<string, StudioNode>, replacement = brief, intermediate = false, standalone = false) {
+  const ids = new Map(nodes.map(n => [n.id, standalone ? n.id : fresh()]))
   return nodes.map(node => {
     const needs = node.needs.map(id => ids.get(id) ?? prior!.get(id)!.id)
     const connections = item.inputs.flatMap(input => {
@@ -61,16 +62,25 @@ function instantiate(item: WorkflowLibraryItem, bindings: Map<string, StudioNode
   })
 }
 
-/** Only "new from library" passes null. A node without task text is still the author's node. */
+/** A named unfinished node belongs to the author even when it has no task yet. */
 export function insertLibraryItem(plan: StudioPlan | null, item: WorkflowLibraryItem, bindings: Record<string, string>, brief?: string): StudioPlan {
+  // Older empty canvases carried a single unnamed placeholder.
+  if (plan && !plan.name && !plan.brief && plan.nodes.length === 1 &&
+    !plan.nodes[0].label && !plan.nodes[0].task && !plan.nodes[0].context && !plan.nodes[0].needs.length) plan = null
   const source = new Map(plan?.nodes.map(n => [n.id, n]))
   const inputs = new Map(Object.entries(bindings).map(([id, sourceId]) => [id, source.get(sourceId)!]))
   const context = brief ?? (item.replaceBrief ? '' : item.plan.brief)
-  const nodes = instantiate(item, inputs, plan ? context : '', item.plan.nodes, undefined, context)
-  const merged = !plan ? { name: item.plan.name, brief: context, nodes }
+  const nodes = instantiate(item, inputs, plan ? context : '', item.plan.nodes, undefined, context, false, !plan)
+  const merged = !plan ? { libraryRef: { id: item.id, revision: item.revision }, name: item.plan.name, brief: context, nodes }
     : { name: plan.name, brief: plan.brief, nodes: [...plan.nodes, ...nodes] }
   studioLevels(merged.nodes)
   return studioBoardPlanSchema.parse(merged)
+}
+
+export function libraryPlan(item: WorkflowLibraryItem, requirement: string): StudioPlan {
+  const brief = join(item.replaceBrief ? '' : item.plan.brief, requirement)
+  const plan = insertLibraryItem(null, item, {}, brief)
+  return { ...plan, delivery: studioDeliverySelection(plan) }
 }
 
 const text = z.string().trim().min(1)

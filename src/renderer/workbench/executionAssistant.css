@@ -273,6 +273,9 @@
 .execution-assistant__composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-faint); }
 .execution-assistant__composer > :not([hidden]):has(> .attachment-composer),
 .execution-assistant__composer .attachment-composer,
+.workflow-choice { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--text-secondary); }
+.workflow-choice button { display: inline-flex; align-items: center; background: var(--accent-soft); color: var(--accent); border: 0; border-radius: var(--radius-sm); padding: 4px 7px; cursor: pointer; }
+.workflow-choice label { display: flex; align-items: center; gap: 4px; }
 .execution-assistant__input-row { display: contents; }
 .execution-assistant__composer > .execution-assistant__references,
 .execution-assistant__reference-notice,

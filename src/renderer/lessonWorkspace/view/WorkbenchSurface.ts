@@ -20,6 +20,7 @@ export interface WorkbenchSurface {
   section: StudioSection | null
   studioTabs: readonly StudioSection[]
   studioReference: RefObject<(() => string) | null>
+  workflowPicker?: RefObject<(() => void) | null>
   composerRef?: RefObject<HTMLTextAreaElement | null>
   openSearch?(): void
   recentProjectsRef?: RefObject<(() => void) | null>

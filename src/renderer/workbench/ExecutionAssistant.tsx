@@ -76,8 +76,12 @@ import { automaticComposerReferences, isGlxReference, isMediaReference, projectS
 import { distinguishTabNames } from '../lessonWorkspace/view/workspaceFileLabels'
 import { ReferenceFilename, ReferenceScopePicker, shortReferenceName } from './ReferenceScopePicker'
 
-import { isStudioInstruction, studioInstruction, type StudioPlan } from '../../shared/workbench/studioPlan'
+import { isStudioInstruction, studioInstruction, studioRequiresWrite, type StudioPlan } from '../../shared/workbench/studioPlan'
 import { StudioClock, StudioSchedule } from './studio/StudioSchedule'
+import type { WorkflowLibraryItem } from '../../shared/workbench/workflowLibrary'
+import { libraryPlan } from '../../shared/workbench/workflowComposition'
+
+const WorkflowShelf = lazy(() => import('./studio/WorkflowShelf').then(module => ({ default: module.WorkflowShelf })))
 const WorkflowStudio = lazy(() => import('./studio/WorkflowStudio'))
 const ExcelTrialAttachment = lazy(() => import('./ExcelTrialAttachment'))
 const StudioDesign = lazy(() => import('./studio/StudioDesign').then(module => ({ default: module.StudioDesign })))
@@ -521,6 +525,35 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const [pendingRestore, setPendingRestore] = useState<ExecutionSubmissionRecord | null>(null)
   const localComposerRef = useRef<HTMLTextAreaElement>(null)
   const composerRef = surface?.composerRef ?? localComposerRef
+  const [picker, setPicker] = useState(false)
+  const [openPlan, setOpenPlan] = useState<StudioPlan>()
+  const [choices, setChoices] = useState<Record<string, { once?: WorkflowLibraryItem; preferred?: WorkflowLibraryItem }>>({})
+  const choiceKey = workspaceId + '/' + active?.conversationId
+  const choice = choices[choiceKey]
+  const recipe = choice?.once ?? choice?.preferred
+  const choose = (value: typeof choice) => setChoices(all => ({ ...all, [choiceKey]: value }))
+  useEffect(() => {
+    const ref = surface?.workflowPicker
+    if (!ref) return
+    ref.current = () => setPicker(true)
+    return () => { ref.current = null }
+  }, [surface?.workflowPicker])
+  useEffect(() => { setPicker(false); setOpenPlan(undefined) }, [workspaceId])
+  const workflows = window.desktopAPI?.workflowLibrary && workspaceId && !acpExternal ? {
+    workspaceId, open: () => setPicker(true), select: (item: WorkflowLibraryItem) => {
+      choose({ ...choice, once: item })
+      setPicker(false)
+      surface?.revealComposer?.()
+      requestAnimationFrame(() => composerRef.current?.focus())
+    },
+  } : undefined
+  const openWorkflowBoard = (plan?: StudioPlan) => {
+    const command = parseExecutionCommand(draftRef.current)
+    if (command.orchestration) updateText(command.instruction)
+    setPicker(false)
+    setOpenPlan(plan)
+    openStudio('board')
+  }
   const mediaIntake = useRef<AddMediaClip>(null)
   const regionDraft = useRef<RegionDraftHandle>(null)
   const [taskBrowser, setTaskBrowser] = useState<({ runId: string } & BrowserControlState) | null>(null)
@@ -1901,7 +1934,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const submit = async (mode: ExecutionSubmissionMode = 'queue', options: {
     retry?: ExecutionSubmissionRecord; continueRun?: DisplayedRun; contentOutput?: ExecutionContentOutput; studioPlan?: StudioPlan
   } = {}) => {
-    const { retry, continueRun, contentOutput, studioPlan } = options
+    const { retry, continueRun, contentOutput } = options
+    let { studioPlan } = options
     const clicked = !retry ? captureRendererTiming() : undefined
     const selected = activeRef.current
     if (!api || !selected || submittingRef.current || attachmentBusy || !retry && !continueRun && !studioPlan && !draftRef.current.trim() && attachmentsRef.current.length === 0) return
@@ -1914,6 +1948,21 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     // status still opens the full transcript on demand.
     if (surface?.mode !== 'home' && !attachmentsRef.current.some(isDraftRegion)) surface?.expand()
     const beforeSend = draftRef.current
+    const fromChat = !studioPlan && !retry && !continueRun && !contentOutput && workflows && mode === 'queue'
+    const commandDraft = parseExecutionCommand(beforeSend)
+    const consumeRecipe = () => {
+      if (fromChat && choice?.once) choose({ preferred: choice.preferred })
+    }
+    if (fromChat && commandDraft.orchestration && (!choice?.once || !commandDraft.instruction)) {
+      workflows.open()
+      return
+    }
+    if (fromChat && recipe && !isStudioInstruction(beforeSend)) {
+      try {
+        studioPlan = libraryPlan(recipe, commandDraft.instruction)
+        if (permission === 'read-only' && studioRequiresWrite(studioPlan)) throw new Error('只读权限无法运行创作工作流。')
+      } catch (error) { setError(error instanceof Error ? error.message : '请打开画布补全工作流输入。'); return }
+    }
     const submittedText = studioPlan ? studioInstruction(studioPlan) : beforeSend
     if (!retry && !continueRun && isStudioInstruction(submittedText)) {
       if (submissions.some(item => {
@@ -2103,6 +2152,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       })
       if (!stillSelected()) return
       applySendResult(result, retry)
+      if (result.submission.state !== 'failed') consumeRecipe()
       if (result.submission.state === 'failed') setError(result.submission.failure?.message ?? '消息未启动，输入和附件已恢复。')
     } catch (failure) {
       if (!stillSelected()) return
@@ -2115,6 +2165,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         if (!stillSelected()) return
         if (latest) { setConversations(value => updateConversation(value, latest)); setActive(latest); activeRef.current = latest }
         if (known.state === 'accepted' || known.state === 'queued') {
+          consumeRecipe()
           if (!retry || matchesComposer(retry)) {
             beginNextInput(true)
             const restored = latest && restoreHeldInput(latest) ? latest : undefined
@@ -2603,7 +2654,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     input.setSelectionRange(input.value.length, input.value.length)
   }, [active, busy, homeWelcome])
   const studio = studioOpen && workspaceId && api && <Suspense fallback={<span role="status">正在打开工作流…</span>}>
-      <WorkflowStudio openSections={surface?.studioTabs} initialSection={studioOpen} key={workspaceId} workspaceId={workspaceId} route={[brainExecutor ? executorLabel(executorKind) : conversationSelection?.model ?? '尚未连接模型', permissionLabels[permission]].join(' · ')}
+      <WorkflowStudio openPlan={openPlan} onPlanOpened={() => setOpenPlan(undefined)} openSections={surface?.studioTabs} initialSection={studioOpen} key={workspaceId} workspaceId={workspaceId} route={[brainExecutor ? executorLabel(executorKind) : conversationSelection?.model ?? '尚未连接模型', permissionLabels[permission]].join(' · ')}
         disabledReason={!active ? '请先新建会话。' : acpExternal ? '请切回果铃内置助手后运行。' : !configured ? '请先连接对话模型。'
           : busy || pendingAcp || attachmentBusy || api.acp && !acpState ? '正在同步会话，请稍后再运行。' : undefined}
         readOnly={permission === 'read-only'} runningPlan={run ? submissions.find(item => item.runId === run.runId)?.studioPlan : undefined}
@@ -2971,6 +3022,22 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   </>
   return <section className={`execution-assistant${sessionDock.inWorkspace ? ' execution-assistant--docked' : ''}`} aria-label="创作助手">
     {workspaceId && api && <StudioClock workspaceId={workspaceId} api={api} settingsAPI={settingsAPI} onCreated={appendNewConversations} />}
+    {picker && workspaceId && createPortal(<Suspense fallback={<span role="status">正在读取流程库…</span>}>
+      <div className="studio workflow-picker" onKeyDown={e => { if (e.key === 'Escape') setPicker(false); e.stopPropagation() }}>
+        <div className="studio-overlay" onClick={e => { if (e.target === e.currentTarget) setPicker(false) }}>
+          <section className="studio-review" role="dialog" aria-label="选择工作流">
+            <WorkflowShelf workspaceId={workspaceId} plan={{ name: '', brief: '', nodes: [] }} selection={[]} save={false}
+              close={() => setPicker(false)} onDesign={() => openWorkflowBoard()} onNew={openWorkflowBoard}
+              onUse={item => {
+                if (!workflows || !active) { setError('请先打开内置会话。'); setPicker(false); return }
+                const command = parseExecutionCommand(draftRef.current)
+                if (command.orchestration) updateText(command.instruction)
+                workflows.select(item)
+              }}/>
+          </section>
+        </div>
+      </div>
+    </Suspense>, document.body)}
     {studio && (surface ? surface.studioHost && createPortal(studio, surface.studioHost) : <div className="workspace-studio-standalone">{studio}</div>)}
     {sessionDock.inWorkspace ? sessionDock.target && createPortal(sessionList, sessionDock.target) : sessionList}
     <div className="execution-assistant__main" data-welcome={homeWelcome || undefined}>
@@ -3329,9 +3396,15 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
               </div>, document.body)}
             </>}>
             {(trigger, pictures) => <>{pictures}
+            {recipe && workflows && <div className="workflow-choice">
+              <button type="button" disabled={busy} onClick={workflows.open}>{recipe.plan.name}</button>
+              <label><input type="checkbox" disabled={busy} checked={!choice.once}
+                onChange={e => choose(e.target.checked ? { preferred: recipe } : { once: recipe })}/>设为本会话默认</label>
+              <button type="button" aria-label="取消工作流" disabled={busy} onClick={() => choose(choice.once ? { preferred: choice.preferred } : {})}><X size={14}/></button>
+            </div>}
             <div className="execution-assistant__input-row">
             {trigger}
-            <ConversationInput inputRef={composerRef} mentionRef={mentionButton} value={displayDraft.body} disabled={!active} readOnly={busy}
+            <ConversationInput workflows={workflows} inputRef={composerRef} mentionRef={mentionButton} value={displayDraft.body} disabled={!active} readOnly={busy}
               placeholder={homeWelcome ? '例如，给五年级学生做一份介绍候鸟迁徙的演示文稿' : undefined}
               workspaceDirectory={owner.directory} actions={actions} allowAttachments={!acpExternal} onStudioReference={insertStudioDraft}
               onFocus={() => setPopup(null)}
@@ -3345,6 +3418,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
               onNewConversation={() => void create()} onReference={selection => void changeFocusedReference(selection ? 'focus' : 'file')}
               onReferencePage={() => void changeFocusedReference('page')} onReferenceObject={() => void changeFocusedReference('object')} />
             {owner.conversation.conversationId === active?.conversationId && <div className="execution-assistant__actions">
+            {workflows && <button type="button" aria-label="选择工作流" title="选择工作流" disabled={busy}
+              onClick={workflows.open}><Workflow size={16}/></button>}
             {!acpExternal && surface?.mode === 'studio' && surface.section !== 'schedule' && permission !== 'read-only'
               && displayDraft.body.trim() && !attachments.length && !documents.length && !fileReferences.length &&
               <button type="button" className="studio-selection-edit" aria-label="预览当前选区修改" title="用输入框中的要求修改当前选区，预览后再应用。保留对话草稿。"

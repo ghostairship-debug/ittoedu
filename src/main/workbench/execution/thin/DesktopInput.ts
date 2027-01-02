@@ -2,7 +2,6 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { webReadSchemas } from '../../../../core/tools/WebReadInput'
-import { projectNodeTools } from '../../../../core/tools/GuolingToolProjection'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { containsTarget, readEditableTargetContent, readTarget } from '../../../../core/tools/ToolTargets'
 import { ToolError } from '../../../../core/tools/ToolError'
@@ -19,7 +18,7 @@ import { advancementModeForAnswer, answerForModel, answerProblem, userQuestionIn
 import { prepareDirectHtml, pageImageReader } from '../directHtml'
 import { hasTextAlternatives } from '../ordinaryReply'
 import { textDeliveryBody } from '../executionOutcome'
-import { imageContent, piModel, piUsage } from './GuolingStreamBridge'
+import { directReply, imageContent, piModel, piUsage } from './GuolingStreamBridge'
 import type { ThinExecutionEngineOptions } from './ThinExecutionEngine'
 import type { ThinRun, ThinRuntimeOptions } from './types'
 import { tool, result, sourceChecks } from './HostNodeTools'
@@ -314,12 +313,17 @@ export class DesktopInput {
       input.contentOutput?.visibleContext && JSON.stringify(input.contentOutput.visibleContext),
       formatExecutionFileContext(input.fileContext)]
       .filter(Boolean).join('\n')
-    // A frozen graph has isolated node inputs, not a root model request.
+    // Compile explicit references for the consuming node, never the canvas transcript.
+    const frozen = !!(input.workflow || input.pendingStudioPlan)
+    const consumers = input.workflow?.nodes.filter(n => n.kind === 'host' && n.hostKind === 'author'
+      || n.kind === 'worker' && n.singlePass && !n.materialHandoff)
+    const references = !!inputContext?.attachments.length && !!consumers?.length
     const mediaCount = inputContext?.attachments.filter(ref => ref.delivery === 'inline' && ref.representationId === 'original-file').length
     this.referenceMedia = new ReferenceMediaInput(selection, this.signal,
-      !directOutput && !this.singlePass && !this.selectionOnly && !base.controlled, !!base.controlled, mediaCount || 1)
-    const compiled = inputContext && this.options.initialCompiler && !singlePass && !input.workflow && !input.pendingStudioPlan
-      ? await this.options.initialCompiler.compile({ input: { ...inputContext, instruction }, selection, tools: [],
+      !directOutput && !this.singlePass && !this.selectionOnly && !base.controlled &&
+        (!frozen || !!consumers?.length && consumers.every(n => n.kind === 'host')), !!base.controlled, mediaCount || 1)
+    const compiled = inputContext && this.options.initialCompiler && !singlePass && (!frozen || references)
+      ? await this.options.initialCompiler.compile({ input: frozen ? { ...inputContext, instruction: '', context: [] } : { ...inputContext, instruction }, selection, tools: [],
         documents: input.documents.flatMap(d => d.revision === undefined ? [] : [{ ...d, revision: d.revision }]),
         ordinaryMaterials: true }, { signal: this.signal, projectMedia: this.referenceMedia.project }) : undefined
     record.initialPayload = compiled?.manifest
@@ -337,7 +341,7 @@ export class DesktopInput {
         userParts[i] = { type: 'video_frame', image_url: userParts[i]!.image_url! }
     }
     for (const [index, message] of record.messages.entries()) {
-      if (userParts && index === record.initialUserMessageIndex) continue
+      if ((frozen || userParts) && index === record.initialUserMessageIndex) continue
       const sections = typeof message.content === 'string' ? [message.content] : Array.isArray(message.content) ? message.content : []
       const source = inputContext?.context[index]?.provenance
       const historical = source?.kind === 'history'
@@ -384,7 +388,7 @@ export class DesktopInput {
     }
     if (context) mainMessages.push({ role: 'user', content: context, timestamp: record.createdAt })
     const supplemental = [extra, ...text].filter(Boolean).join('\n')
-    return { ...base, instruction: userParts ? instruction : supplemental, images, userParts, context: supplemental,
+    return { ...base, instruction: frozen || userParts ? instruction : supplemental, images, userParts, context: supplemental,
       mainMessages, mainContext: (history.length ? history.join('\n') + '\n' : '') + boardContext || undefined }
   }
 
@@ -435,22 +439,11 @@ export class DesktopInput {
     const { record } = this.log
     const { runId, input } = record
     await this.log.enter()
-    const cli = input.brainExecutor
-    if (cli?.kind === 'codex-cli') {
-      const response = await codex.runTurn({ mode: 'controlled', cwd: input.workspaceRoot ?? undefined, sessionAffinityKey: runId,
-        model: cli.model, effort: cli.effort, allowApprovalInterceptionFallback: cli.allowApprovalInterceptionFallback,
-        messages: [...record.messages], prompt: input.instruction, toolProjection: projectNodeTools([], 'main-session'), signal: this.signal })
-      if (response.outcome !== 'completed') throw new Error(response.error ?? response.outcome)
-      return this.acceptDirect(textDeliveryBody({ role: 'assistant', content: response.text }))
-    }
-    for await (const event of provider.stream({ selection: input.selection, requestId, messages: [...record.messages] },
-      { signal: this.signal })) {
-      if (event.type === 'response.failed') throw Object.assign(new Error(event.failure.message), { failure: event.failure })
-      if (event.type !== 'response.completed') continue
-      if (event.toolCalls.length || event.finishReason !== 'stop') throw new Error('没有收到完整正文，未应用')
-      return this.acceptDirect(textDeliveryBody(event.assistant))
-    }
-    throw new Error('未收到交付回执')
+    const reply = await directReply({ provider, selection: input.selection }, [...record.messages], this.signal, {
+      controlled: input.brainExecutor, codex, requestId, cwd: input.workspaceRoot ?? '', key: runId,
+      prompt: input.instruction, profile: 'main-session',
+    })
+    return this.acceptDirect(textDeliveryBody(reply))
   }
 
   private async acceptDirect(text: ReturnType<typeof textDeliveryBody>) {

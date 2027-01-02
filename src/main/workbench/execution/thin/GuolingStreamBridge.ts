@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import type { AgentMessage, StreamFn } from '@earendil-works/pi-agent-core'
 import type { ImageContent, Model, Api, ToolCall, Usage, TextContent } from '@earendil-works/pi-ai'
-import { modelAcceptsImages, type ModelChatMessage, type ModelJsonObject, type ModelFinishReason, type ModelSelection,
+import { modelAcceptsImages, type ModelAssistantMessage, type ModelChatMessage, type ModelJsonObject, type ModelFinishReason, type ModelSelection,
   type ModelUsage } from '../../../../shared/workbench/modelProvider'
 import { effectiveModelProtocol } from '../../../../shared/workbench/modelRouting'
 import { modelContextBudget } from '../../../../core/execution/modelContextBudget'
 import { errorMessage, isObject } from '../executors/types'
-import type { GuolingAssistant, ModelChannel } from './types'
+import { projectNodeTools } from '../../../../core/tools/GuolingToolProjection'
+import type { GuolingAssistant, ModelChannel, ThinRun, ThinRuntimeOptions } from './types'
 
 const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
 
@@ -145,6 +146,34 @@ export function providerStopReason(reason: ModelFinishReason) {
     case 'content_filter': throw new Error('模型因内容过滤终止了回复 (content_filter)')
     default: throw new Error('未知模型终态 ' + (reason satisfies never))
   }
+}
+
+// Direct outputs have no Agent, tool executor or implicit retry.
+export async function directReply(channel: ModelChannel, messages: ModelChatMessage[], signal: AbortSignal,
+  { requestId = randomUUID() as string, controlled, codex, cwd, key, prompt, profile = 'author' }: {
+    requestId?: string; controlled?: ThinRun['controlled']; codex?: ThinRuntimeOptions['codex']
+    cwd: string; key: string; prompt: string; profile?: 'author' | 'main-session'
+  }): Promise<ModelAssistantMessage> {
+  signal.throwIfAborted()
+  if (controlled?.kind === 'codex-cli') {
+    if (!codex) throw new Error('未连接受控 Codex')
+    const response = await codex.runTurn({ mode: 'controlled', cwd, sessionAffinityKey: key, signal,
+      model: controlled.model, effort: controlled.effort, allowApprovalInterceptionFallback: controlled.allowApprovalInterceptionFallback,
+      messages, prompt, toolProjection: projectNodeTools([], profile) })
+    signal.throwIfAborted()
+    if (response.outcome !== 'completed') throw new Error(response.error ?? response.outcome)
+    return { role: 'assistant' as const, content: response.text }
+  }
+  for await (const event of channel.provider.stream({ requestId, selection: channel.selection, messages, tools: [] }, { signal })) {
+    signal.throwIfAborted()
+    channel.onEvent?.(event)
+    signal.throwIfAborted()
+    if (event.type === 'response.failed') throw Object.assign(new Error(event.failure.message), { failure: event.failure })
+    if (event.type !== 'response.completed') continue
+    if (event.toolCalls.length || providerStopReason(event.finishReason) !== 'stop') throw new Error('没有收到完整正文，未应用')
+    return event.assistant
+  }
+  throw new Error('未收到交付回执')
 }
 
 /** Exactly one provider request. Pi owns tool execution and continuation.

@@ -13,8 +13,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function renderWorkspace(workspace: string | null = '/workspace') {
-  vi.stubGlobal('desktopAPI', { execution: {} })
+function renderWorkspace(workspace: string | null = '/workspace', picker?: () => void) {
+  vi.stubGlobal('desktopAPI', { execution: {}, workflowLibrary: picker && {} })
   const setActiveTab = vi.fn()
   const props = {
     state: { workspace, recent: [], treeVersion: 0 },
@@ -30,7 +30,7 @@ function renderWorkspace(workspace: string | null = '/workspace') {
     const [mode, setMode] = useState<WorkbenchSurface['mode']>('document')
     const [section, setSection] = useState<WorkbenchSurface['section']>(null)
     const surface: WorkbenchSurface = {
-      studioReference: { current: null }, studioHost: null, mountStudio: vi.fn(), welcomeActions: null, expanded: false, expand: vi.fn(), setExpanded: vi.fn(),
+      workflowPicker: { current: picker ?? null }, studioReference: { current: null }, studioHost: null, mountStudio: vi.fn(), welcomeActions: null, expanded: false, expand: vi.fn(), setExpanded: vi.fn(),
       mode, section, studioTabs: section ? [section] : [], hasDocument: true,
       studioTitle: section === 'design' ? '海岸来信' : undefined,
       showChat: () => setMode('home'),
@@ -48,6 +48,13 @@ function renderWorkspace(workspace: string | null = '/workspace') {
 }
 
 describe('persistent workbench navigation', () => {
+  it('opens the assistant workflow picker from workspace resources', () => {
+    const picker = vi.fn()
+    renderWorkspace('/workspace', picker)
+    fireEvent.click(screen.getByRole('button', { name: '工作流' }))
+    expect(picker).toHaveBeenCalledOnce()
+  })
+
   it('keeps the chosen right-side preset visible in a narrow window and returns keyboard focus after reset', () => {
     vi.stubGlobal('innerWidth', 658)
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ navCollapsed: true, assistantDock: 'right' }))

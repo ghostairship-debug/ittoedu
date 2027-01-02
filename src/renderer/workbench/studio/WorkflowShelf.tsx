@@ -1,3 +1,4 @@
+import './studio.css'
 import { useEffect, useState } from 'react'
 import { BookmarkPlus, Copy, Pencil, Star, Trash2, X } from 'lucide-react'
 import { isStudioFile, studioLabels, type StudioPlan } from '../../../shared/workbench/studioPlan'
@@ -5,15 +6,17 @@ import { insertLibraryItem, libraryDraft } from '../../../shared/workbench/workf
 import type { WorkflowLibraryDraft as Draft, WorkflowLibraryItem as Item } from '../../../shared/workbench/workflowLibrary'
 import { DismissibleError } from '../../ui/DismissibleError'
 
-function editable({ id, revision, updatedAt, ...draft }: Item): Draft { return draft }
+function editable({ id, revision, updatedAt, builtin, ...draft }: Item): Draft { return draft }
 
 /** Only this user-opened dialog loads the library. The assistant never receives this list. */
-export function WorkflowShelf({ workspaceId, plan, selection, save, close, onNew, onInsert }: {
+export function WorkflowShelf({ workspaceId, plan, selection, save, close, onNew, onInsert, onUse, onDesign }: {
   workspaceId: string; plan: StudioPlan; selection: string[]; save: boolean
-  close(): void; onNew(plan: StudioPlan): void; onInsert(plan: StudioPlan): void
+  close(): void; onNew(plan: StudioPlan): void; onInsert?(plan: StudioPlan): void
+  onUse?(item: Item): void; onDesign?(): void
 }) {
   const api = window.desktopAPI?.workflowLibrary
   const [items, setItems] = useState<Item[]>()
+  const [filter, setFilter] = useState('全部')
   const [query, search] = useState('')
   const [item, setItem] = useState<Item>()
   const [draft, setDraft] = useState<Draft | undefined>(() => save
@@ -45,7 +48,9 @@ export function WorkflowShelf({ workspaceId, plan, selection, save, close, onNew
     setItems(all => [next, ...(all ?? []).filter(row => row.id !== next.id)])
     open(next)
   })
-  const matching = !draft && !item ? items?.filter(row => [row.plan.name, ...row.aliases, ...row.plan.nodes.map(n => n.label)]
+  const matching = !draft && !item ? items?.filter(row =>
+    filter === '全部' || (filter === '收藏' ? row.favorite : filter === '内置' ? row.builtin : !row.builtin))
+    .filter(row => [row.plan.name, row.summary ?? '', ...row.aliases, ...row.plan.nodes.map(n => n.label)]
     .some(s => s.toLowerCase().includes(query.trim().toLowerCase())))
     .sort((a, b) => Number(b.favorite) - Number(a.favorite)) : undefined
   const title = draft ? item ? '编辑可复用流程' : selection.length ? '保存选中片段' : '保存可复用流程' : '流程库'
@@ -54,7 +59,7 @@ export function WorkflowShelf({ workspaceId, plan, selection, save, close, onNew
     const result = insertLibraryItem(fresh ? null : plan, item!, bindings,
       item!.replaceBrief ? brief : [item!.plan.brief, brief].filter(Boolean).join('\n'))
     if (fresh) onNew(result)
-    else onInsert(result)
+    else onInsert?.(result)
   })
   return <article className="workflow-shelf">
     <header><h3>{title}</h3><button aria-label="关闭流程库" onClick={close}><X size={17}/></button></header>
@@ -72,6 +77,10 @@ export function WorkflowShelf({ workspaceId, plan, selection, save, close, onNew
           <textarea value={node.task} maxLength={16000} rows={2} onChange={e => setDraft({ ...draft, plan: { ...details,
             nodes: details.nodes.map(n => n === node ? { ...n, task: e.target.value } : n) } })}/>
           {node.context && <small>{node.context}</small>}</label>)}
+        {details.nodes.map(node => <label key={'port:' + node.id}>
+          <input type="checkbox" checked={draft.outputs.includes(node.id)} onChange={e => setDraft({ ...draft,
+            outputs: e.target.checked ? [...draft.outputs, node.id] : draft.outputs.filter(id => id !== node.id) })}/>
+          允许下游连接 · {node.label}</label>)}
       </details>
       {draft.inputs.map(input => {
         const sources = items?.flatMap(row => row.id === item?.id ? [] : row.plan.nodes
@@ -88,7 +97,7 @@ export function WorkflowShelf({ workspaceId, plan, selection, save, close, onNew
       })}
       {details.nodes.filter(n => isStudioFile(n.kind)).map(node => <label key={node.id}>
         <input type="checkbox" checked={!!node.deliver} onChange={e => setDraft({ ...draft,
-          outputs: e.target.checked ? [...new Set([...draft.outputs, node.id])] : draft.outputs, plan: { ...details,
+          plan: { ...details,
             nodes: details.nodes.map(n => n === node ? { ...n, deliver: e.target.checked } : n) } })}/>
         交付 {node.label} · {studioLabels[node.kind]}</label>)}
       <label><input type="checkbox" checked={draft.enabled}
@@ -101,22 +110,27 @@ export function WorkflowShelf({ workspaceId, plan, selection, save, close, onNew
       <header><strong>{item.plan.name} · 第 {item.revision} 版</strong>
         <button aria-label="收藏" aria-pressed={item.favorite} disabled={busy}
           onClick={() => void update({ ...editable(item), favorite: !item.favorite }, item)}><Star size={16}/></button></header>
+      {item.summary && <p>{item.summary}</p>}
+      <small>输入 · {item.input ?? (item.inputs.map(p => p.label).join('、') || '本次要求')}<br/>
+        输出 · {item.output ?? item.plan.nodes.filter(n => item.outputs.includes(n.id)).map(n => n.label).join('、')}
+        {item.whenToUse && <><br/>适用 · {item.whenToUse}</>}
+        {item.observation && <><br/>观察 · {item.observation}</>}</small>
       {item.aliases.length > 0 && <small>{item.aliases.join(' · ')}</small>}
-      <label><input type="checkbox" checked={item.enabled} disabled={busy}
-        onChange={() => void update({ ...editable(item), enabled: !item.enabled }, item)}/>允许内置 AI 在此工作空间使用</label>
+      {!item.builtin && <label><input type="checkbox" checked={item.enabled} disabled={busy}
+        onChange={() => void update({ ...editable(item), enabled: !item.enabled }, item)}/>允许内置 AI 在此工作空间使用</label>}
       {item.plan.brief && <p>{item.replaceBrief ? '示例' : '固定要求'} · {item.plan.brief}</p>}
       <details><summary>{item.plan.nodes.length} 个节点 · 查看依赖与交付</summary>
         {item.plan.nodes.map(n => <p key={n.id}><strong>{n.label}</strong> · {studioLabels[n.kind]}{n.deliver && ' · 交付文件'}
           {n.needs.length > 0 && ' ← ' + n.needs.map(id => item.plan.nodes.find(p => p.id === id)?.label).join('、')}
           <br/>{n.task}</p>)}
       </details>
-      {item.inputs.map(input => <label key={input.id}>接收上游 · {input.label}
+      {!onUse && item.inputs.map(input => <label key={input.id}>接收上游 · {input.label}
         <select value={bindings[input.id] ?? ''} onChange={e => bind({ ...bindings, [input.id]: e.target.value })}>
           <option value="">选择当前画布的{studioLabels[input.kind]}节点</option>
           {plan.nodes.map((n, i) => n.kind === input.kind && <option key={n.id} value={n.id}>{i + 1} · {n.label}</option>)}
         </select></label>)}
-      <label>本次要求<textarea rows={3} maxLength={16000} value={brief} placeholder={item.replaceBrief ? '用本次要求替换示例' : '可追加要求'}
-        onChange={e => setBrief(e.target.value)}/></label>
+      {(!onUse || item.plan.nodes.some(n => n.task.includes('{{需求}}'))) && <label>{onUse ? '画布预填要求' : '本次要求'}<textarea rows={3} maxLength={16000} value={brief} placeholder={item.replaceBrief ? '用本次要求替换示例' : '可追加要求'}
+        onChange={e => setBrief(e.target.value)}/></label>}
       {removing ? <footer><span>从流程库移除？已插入的副本会保留。</span>
         <button onClick={() => setRemoving(false)}>取消</button>
         <button disabled={busy} onClick={() => void act(async () => {
@@ -124,21 +138,25 @@ export function WorkflowShelf({ workspaceId, plan, selection, save, close, onNew
         })}>确认移除</button></footer> : <footer>
         <button onClick={() => open()}>返回</button>
         <button title="编辑流程" disabled={busy} onClick={() => { setDraft(editable(item)); setAliases(item.aliases.join('，')) }}><Pencil size={15}/></button>
-        <button title="复制到流程库" disabled={busy} onClick={() => void update({ ...editable(item), enabled: false, favorite: false,
+        <button title="复制到流程库" disabled={busy} onClick={() => void update({ ...editable(item), enabled: false, favorite: false, ...(item.builtin && { forkedFrom: item.id }),
           plan: { ...item.plan, name: item.plan.name.slice(0, 115) + ' 副本' } })}><Copy size={15}/></button>
-        <button title="移出流程库" disabled={busy} onClick={() => setRemoving(true)}><Trash2 size={15}/></button>
-        {!item.inputs.length && <button disabled={busy} onClick={() => void insert(true)}>从此新建</button>}
-        <button className="studio-run" disabled={busy || item.inputs.some(p => !bindings[p.id])}
-          onClick={() => void insert(false)}>插入画布</button></footer>}
+        {!item.builtin && <button title="移出流程库" disabled={busy} onClick={() => setRemoving(true)}><Trash2 size={15}/></button>}
+        {item.forkedFrom && <button onClick={() => open(items?.find(row => row.id === item.forkedFrom))}>恢复出厂版</button>}
+        {!item.inputs.length && <button disabled={busy} onClick={() => void insert(true)}>{onUse ? '画布编辑' : '从此新建'}</button>}
+        {onUse && !item.inputs.length && <button className="studio-run" onClick={() => onUse(item)}>本次选用</button>}
+        {onUse && !!item.inputs.length && <button onClick={onDesign}>到画布连接上游</button>}
+        {onInsert && <button className="studio-run" disabled={busy || item.inputs.some(p => !bindings[p.id])}
+          onClick={() => void insert(false)}>插入画布</button>}</footer>}
     </> : <>
-      <input type="search" aria-label="查找流程" value={query} placeholder="搜索名称、用途或节点" onChange={e => search(e.target.value)}/>
-      <small>流程库仅在此工作空间可用。可拖动框选节点，另存为片段。</small>
+      <input autoFocus type="search" aria-label="查找流程" value={query} placeholder="搜索名称、用途或节点" onChange={e => search(e.target.value)}/>
+      <div className="studio-row">{['全部', '内置', '我的', '收藏'].map(value =>
+        <button key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{value}</button>)}</div>
       <nav>{matching?.map(row => <button key={row.id} onClick={() => open(row)}>
         {row.favorite && <Star size={13}/>}<strong>{row.plan.name}</strong>
-        <small>{row.inputs.length ? '片段' : '流程'} · {row.plan.nodes.length} 节点{row.enabled && ' · AI 可用'}</small></button>)}</nav>
+        <small>{row.builtin ? '内置' : row.inputs.length ? '片段' : '流程'} · {row.plan.nodes.length} 节点{row.enabled && ' · AI 可用'}</small></button>)}</nav>
       {!matching?.length && <p>{items ? query ? '没有匹配的流程。' : '还没有保存可复用的流程。' : '正在读取…'}</p>}
-      <footer><button disabled={!plan.nodes.length} onClick={() => setDraft(libraryDraft(plan, selection.length ? selection : undefined))}>
-        <BookmarkPlus size={15}/>{selection.length ? '保存选中片段' : '保存当前流程'}</button></footer>
+      <footer>{onDesign ? <button onClick={onDesign}>打开工作流画布</button> : <button disabled={!plan.nodes.length} onClick={() => setDraft(libraryDraft(plan, selection.length ? selection : undefined))}>
+        <BookmarkPlus size={15}/>{selection.length ? '保存选中片段' : '保存当前流程'}</button>}</footer>
     </>}
     <DismissibleError message={error} onDismiss={() => setError('')}/>
   </article>

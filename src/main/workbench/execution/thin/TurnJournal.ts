@@ -136,7 +136,11 @@ export class TurnJournal {
     return { async *stream(input, options) {
       const start = Date.now()
       const scope = log.context
-      const initial = scope.role === 'main_session' && !log.record.requests.length && log.record.initialPayload
+      const workflowInput = log.record.input.workflow && (scope.role === 'author' || scope.role === 'worker' &&
+        log.record.input.workflow.nodes.some(n => n.kind === 'worker' && n.singlePass && !n.materialHandoff &&
+          scope.nodeId === log.record.runId + ':' + n.id))
+      const initial = (scope.role === 'main_session' && !log.record.requests.length || workflowInput &&
+        log.record.initialPayload?.delivery.status === 'prepared') && log.record.initialPayload
       if (compiler && initial) {
         const manifest = { ...initial, userMessageIndex: input.messages.findLastIndex(m => m.role === 'user') }
         log.record.initialPayload = compiler.finalize({ ...input, tools: input.tools ?? [], manifest,

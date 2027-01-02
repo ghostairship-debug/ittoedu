@@ -47,6 +47,8 @@ interface Props {
   onSectionChange?(section: StudioSection): void
   readOnly?: boolean
   runningPlan?: StudioPlan
+  openPlan?: StudioPlan
+  onPlanOpened?(): void
   usage?: ReactNode
 }
 function restore(key: string): { data: StudioCollection; blocked: boolean; text?: string } {
@@ -179,6 +181,11 @@ export default function WorkflowStudio(props: Props) {
     setData(current => ({ active: id, items: [...current.items, { id, board }] }))
     resetEditor()
   }
+  useEffect(() => {
+    if (!props.openPlan) return
+    create(makeBoard(props.openPlan))
+    props.onPlanOpened?.()
+  }, [props.openPlan])
   const updateNode = (patch: Partial<StudioNode>, field?: string) => {
     if (!node) return
     const nodes = plan.nodes.map(n => n === node ? { ...n, ...patch } : n)
@@ -293,11 +300,15 @@ export default function WorkflowStudio(props: Props) {
     <div className="studio-row"><strong>节点 {plan.nodes.indexOf(node) + 1}</strong></div>
     <label>节点类型<select value={node.kind} onChange={e => {
       const kind = e.target.value as StudioNode['kind']
-      updateNode({ kind, singlePass: kind === 'html' || kind === 'worker' ? true : undefined,
+      updateNode({ kind, author: undefined, singlePass: kind === 'html' || kind === 'worker' ? true : undefined,
         deliver: undefined, ...(isStudioSource(kind) && { context: undefined }) })
     }}>
       {studioKinds.map(kind => <option key={kind} value={kind}>{studioLabels[kind]}</option>)}</select></label>
-    {(node.kind === 'worker' || node.kind === 'html') && <label>执行方式<select
+    {node.author && <label>连续作者 · 成稿观察<select value={node.author.observation}
+      onChange={e => updateNode({ author: { ...node.author!, observation: e.target.value as NonNullable<StudioNode['author']>['observation'] } })}>
+      <option value="none">不观察</option><option value="single">集中核查一次</option><option value="multi">按需多轮</option>
+    </select></label>}
+    {!node.author && (node.kind === 'worker' || node.kind === 'html') && <label>执行方式<select
       disabled={!!node.materials || !studioSinglePass({ ...node, singlePass: true }, plan.nodes)}
       value={studioSinglePass(node, plan.nodes) ? 'direct' : 'agent'}
       onChange={e => updateNode({ singlePass: e.target.value === 'direct' ? true : undefined })}>

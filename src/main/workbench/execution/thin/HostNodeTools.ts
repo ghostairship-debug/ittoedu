@@ -144,6 +144,7 @@ function sampleDraftTimes(duration: number) {
 
 export class HostNodeTools {
   readonly systemPrompt: string
+  readonly checkOnDelivery: boolean
   readonly tools: AgentTool<object, unknown>[]
   readonly projection: GuolingToolProjection
   readonly commits = new Map<string, SourceCommit>()
@@ -171,9 +172,10 @@ export class HostNodeTools {
     session?: AuthorSession, options: Pick<Produce, 'mode' | 'mp4' | 'save'> & {
       allowOpenAgent?: boolean; native?: Pick<NativeAuthor, 'tools' | 'systemPrompt'>
       drafts?: Map<string, string>; observation?: VisualReview; priorCommits?: SourceCommit[]
-      step?: AuthorStep
+      step?: AuthorStep; checkOnDelivery?: boolean
     } = {},
     private readonly generatedImages = new Set<string>()) {
+    this.checkOnDelivery = !!options.checkOnDelivery
     this.files = session?.files ?? {}
     this.mediaAliases = session ? session.mediaAliases ??= {} : {}
     for (const commit of options.priorCommits ?? []) if (commit.untitled) this.priorDrafts.set(normalizeWorkspacePath(commit.path), commit)
@@ -195,7 +197,7 @@ export class HostNodeTools {
       this.tools = []
     } else if (options.native) {
       this.systemPrompt = options.native.systemPrompt
-      this.tools = [...options.native.tools, ...this.host.mediaTools?.(this.runId) ?? []]
+      this.tools = options.native.tools.length ? [...options.native.tools, ...this.host.mediaTools?.(this.runId) ?? []] : []
     } else if (node === 'worker') {
       this.systemPrompt = simple ? authorBrief : AUTHOR_SYSTEM_PROMPT
       this.tools = [this.reader(options.drafts)]
@@ -676,7 +678,7 @@ export class HostNodeTools {
     const audioTags = modified && prepared.tags.length
       ? prepared.tags.map(({ from, to }) => prepared.source.slice(from, to)) : undefined
     const receipt = { file: name, revision, dirty, operationId, notice, audioTags }
-    const details = { done: input.done === true && !syntaxErrors.length, modified, ...(syntaxErrors.length && { syntaxError: true }) }
+    const details = { done: input.done === true && (this.checkOnDelivery || !syntaxErrors.length), modified, ...(syntaxErrors.length && { syntaxError: true }) }
     if (details.done) this.samples = input.check
     this.pendingFiles.delete(name)
     const savedVersion = !dirty && committed.binding.kind === 'file' ? committed.binding.version ?? undefined : undefined

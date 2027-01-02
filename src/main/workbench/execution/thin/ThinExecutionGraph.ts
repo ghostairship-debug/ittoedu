@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import type { ImageContent, UserMessage } from '@earendil-works/pi-ai'
 import type { ModelJsonObject } from '../../../../shared/workbench/modelProvider'
 import { normalizeWorkspacePath, sameWorkspacePath } from '../../../../shared/workspaceIdentity'
@@ -10,7 +10,7 @@ import { Annotation, Command, END, START, StateGraph, interrupt, isInterrupted }
 import { RunStoreCheckpointSaver } from '../RunStoreCheckpointSaver'
 import { errorMessage, isObject } from '../executors/types'
 import { humanChanges, type AuthorSession } from './AuthorSessionStore'
-import { createGuolingStreamFn, imageContent, piModel, piUsage, providerMessages, providerStopReason } from './GuolingStreamBridge'
+import { createGuolingStreamFn, directReply, imageContent, piModel, piUsage, providerMessages } from './GuolingStreamBridge'
 import { HostDeliveryCoordinator, projectPath, validateDeliveryPaths } from './HostDeliveryCoordinator'
 import { HostNodeTools, modelToolResult } from './HostNodeTools'
 import type { AuthorCheck } from './nodeSchemas'
@@ -18,6 +18,10 @@ import type { AuthorStep, DeliveryResult, GuolingAssistant, Handoff, ModelChanne
   ThinResult, ThinRun, ThinRuntimeOptions } from './types'
 
 type Issue = { target: string; message: string; unknown: boolean }
+type AuthorState = Pick<GraphState, 'handoff' | 'commits' | 'conflicts' | 'pendingSteer' |
+  'unresolved' | 'hasUnknownEffect' | 'repairRounds'> & Partial<Pick<GraphState, 'delivery' | 'authorCheck' | 'reply'>>
+type Transition = { goto: NodeName | typeof END; update: Partial<AuthorState> }
+const initialAuthor = () => ({ repairRounds: 0, commits: [], conflicts: [], pendingSteer: [], unresolved: [], hasUnknownEffect: false })
 const maxRepairRounds = 3
 
 // Presets reuse the same author and delivery nodes. Report-only review begins
@@ -72,24 +76,6 @@ function result(state: GraphState, pausedAt?: NodeName): ThinResult {
     reply: state.reply, delivery: state.delivery, pausedAt }
 }
 
-async function finalReply(model: ModelChannel, guide: string, text: string, signal: AbortSignal) {
-  const request = { requestId: randomUUID(), selection: model.selection, tools: [], messages: [
-    { role: 'system' as const, content: guide },
-    { role: 'user' as const, content: text },
-  ] }
-  for await (const ev of model.provider.stream(request, { signal })) {
-    signal.throwIfAborted()
-    model.onEvent?.(ev)
-    signal.throwIfAborted()
-    if (ev.type === 'response.failed') throw new Error(ev.failure.message)
-    if (ev.type === 'response.completed') {
-      if (providerStopReason(ev.finishReason) !== 'stop' || ev.toolCalls.length) throw new Error('终答未返回完整纯文本')
-      return ev.assistant.content ?? ''
-    }
-  }
-  throw new Error('终答结果未知，未重发')
-}
-
 /** Both runtimes report through the same receipts. A model reply alone can't
  * resolve a rejected operation. A later confirmed edit can, except for an unknown outcome. */
 function toolOutcomes({ host, journal, onTool = journal?.onTool }: ThinRuntimeOptions, prior: Issue[] = []) {
@@ -135,6 +121,7 @@ function toolOutcomes({ host, journal, onTool = journal?.onTool }: ThinRuntimeOp
 
 /** One instance per active turn. Only the interrupt handle lives outside the graph. */
 export class ThinExecutionGraph {
+  private readonly generatedImages = new Set<string>()
   private readonly active = new Set<(text: string) => void>()
 
   constructor(private readonly options: ThinRuntimeOptions) {}
@@ -150,12 +137,46 @@ export class ThinExecutionGraph {
     return this.options.journal ? this.options.journal.scope(node, id, run) : run()
   }
 
-  async worker(key: string, text: string, prompt: string, tools: HostNodeTools['tools'], signal: AbortSignal, turn?: ThinRun) {
+  async worker(key: string, text: string, prompt: string, tools: HostNodeTools['tools'], signal: AbortSignal,
+    turn?: ThinRun, role: 'worker' | 'main_session' = 'worker') {
     const channel = this.options.authorModel ?? this.options.model
-    const request = turn ? user(turn.userParts ? turn.context ?? '' : text, turn.images, turn.userParts) : user(text)
-    const node = new HostNodeTools(this.options.host, key, 'worker', undefined, undefined, { native: { tools, systemPrompt: prompt } })
-    return this.scoped(turn ? 'main_session' : 'worker', key, async () =>
-      (await this.invoke(channel, key, node, request, signal, turn?.controlled)).reply)
+    return this.scoped(role, key, async () => {
+      const request = user(text, turn?.images, turn?.userParts)
+      if (!tools.length) {
+        // Only an explicit user adjustment can extend a direct request.
+        const notes: string[] = []
+        const inject = (text: string) => { notes.push(text) }
+        this.active.add(inject)
+        try {
+          let current = request
+          for (;;) {
+            const reply = await this.direct(channel, key, prompt, current, signal, turn?.controlled)
+            if (!notes.length) return reply
+            current = user([text, reply, ...notes.splice(0)].join('\n'), turn?.images, turn?.userParts)
+          }
+        } finally { this.active.delete(inject) }
+      }
+      const node = new HostNodeTools(this.options.host, key, 'worker', undefined, undefined, { native: { tools, systemPrompt: prompt } })
+      return (await this.invoke(channel, key, node, request, signal, turn?.controlled)).reply
+    })
+  }
+
+  private async direct(channel: ModelChannel, key: string, guide: string, request: UserMessage, signal: AbortSignal,
+    controlled = this.options.controlled, session?: AuthorSession) {
+    const messages = providerMessages([...session?.messages ?? [], request], controlled ? undefined : channel.selection)
+    const reply = await directReply(channel, [{ role: 'system', content: guide }, ...messages], signal, {
+      controlled, codex: this.options.codex, key, cwd: this.options.host.workspaceRoot,
+      prompt: typeof request.content === 'string' ? request.content : '',
+    })
+    const text = reply.content ?? ''
+    if (session) {
+      const { api, provider, id } = piModel(channel.selection)
+      const assistant: GuolingAssistant = { role: 'assistant', api, provider, model: id, timestamp: Date.now(),
+        content: [{ type: 'text', text }], usage: piUsage(), stopReason: 'stop',
+        guolingNativeResponses: reply.nativeResponses, guolingNativeAnthropic: reply.nativeAnthropic }
+      session.messages.push(request, assistant)
+    }
+    return text
   }
 
   private async invoke(channel: ModelChannel, key: string, tools: HostNodeTools, prompt: UserMessage, signal: AbortSignal,
@@ -164,12 +185,13 @@ export class ThinExecutionGraph {
     // A saved Pi transcript includes its previous tool declarations. Rebuild
     // the author's system turn from this phase, also for controlled Codex.
     if (session && tools.node === 'author') session.messages = session.messages.filter(m => m.role !== 'system')
-    if (config?.kind === 'codex-cli')
-      return this.controlled(key, session ?? { files: {}, messages: [] }, prompt, tools, signal, config, persist, prior)
-    if (tools.node === 'final_reply' && typeof prompt.content === 'string') {
-      const reply = await finalReply(channel, tools.systemPrompt, prompt.content, signal)
+    if (!tools.tools.length) {
+      const reply = await this.direct(channel, key, tools.systemPrompt, prompt, signal, config, session)
+      await persist?.()
       return { reply, pendingSteer: [], unresolved: prior ?? [], handoff: undefined }
     }
+    if (config?.kind === 'codex-cli')
+      return this.controlled(key, session ?? { files: {}, messages: [] }, prompt, tools, signal, config, persist, prior)
     const { Agent } = await import('./piRuntime.mjs')
     const main = tools.projection.profile === 'main-session'
     // Pi 1.12 terminate is a batch vote. Latch the accepted result, block later
@@ -221,7 +243,7 @@ export class ThinExecutionGraph {
         if (pendingSteer.length) agent.steer(user(pendingSteer.splice(0).join('\n')))
         else if (!main && !tools.conflicts?.size
           && !toolResults.some(r => r.toolName === 'observe' && r.content.some(part => part.type === 'image'))
-          && toolResults.every(r => !r.isError && !(isObject(r.details) && r.details.syntaxError))
+          && toolResults.every(r => !r.isError && (tools.checkOnDelivery || !(isObject(r.details) && r.details.syntaxError)))
           && toolResults.some(r => isObject(r.details) && r.details.done === true))
           return { action: 'end' }
       },
@@ -334,8 +356,148 @@ export class ThinExecutionGraph {
     return { handoff, reply: response.text, pendingSteer: notes, unresolved: outcomes.unresolved }
   }
 
+  private async authorTurn(input: ThinRun, state: AuthorState, signal: AbortSignal): Promise<Transition> {
+    const { host, authors, model, authorModel = model } = this.options
+    const { runId, conversationId, images } = input
+    const promptText = input.userParts ? input.context ?? '' : input.instruction
+    const executor = input.controlled ?? this.options.controlled
+    const { handoff, delivery, repairRounds } = state
+    if (handoff.action !== 'create' && handoff.action !== 'edit') throw new Error('当前交接未授权创作')
+    const workKey = input.workKey ?? normalizeWorkspacePath(projectPath(host.workspaceRoot, handoff.to))
+    const key = affinity('author', conversationId, workKey)
+    const session = await authors.load(conversationId, workKey)
+    const persist = () => authors.save(conversationId, workKey, session)
+    const kind = /\.glx$/i.test(handoff.to) ? 'glx' : /\.(docx|xlsx|pptx)$/i.test(handoff.to) ? 'office'
+      : handoff.mode === 'office' || handoff.mode === 'glx' ? handoff.mode : undefined
+    const native = kind && await host.nativeAuthor?.(handoff, kind)
+    if (kind && !native) throw new Error('没有接入原生作者 ' + kind)
+    const { workflow, rounds, reportOnly, ...plan } = handoff
+    const reviewing = state.authorCheck
+    const step = repairRounds || native || host.canObserve === false
+      ? { kind: 'draft' as const } : authorStep(handoff, !!reviewing)
+    const tools = new HostNodeTools(host, runId, 'author', handoff.to, session,
+      { ...plan, native, priorCommits: state.commits, step, checkOnDelivery: handoff.save !== false && (workflow === 'create' || reportOnly) }, this.generatedImages)
+    const diff = native ? '' : await humanChanges(session, name => tools.snapshot(name, signal))
+    let prompt: UserMessage
+    if (reviewing) {
+      const entry = state.commits.find(c => sameWorkspacePath(c.path, projectPath(host.workspaceRoot, handoff.to)))
+      try {
+        const sheets = await tools.contactSheets(plan, reviewing, entry, signal)
+        prompt = Object.assign(user(['本轮稿件画面' + diff, ...state.pendingSteer].join('\n'), sheets), { draftFrames: true })
+      } catch (error) {
+        signal.throwIfAborted()
+        const message = '成稿视觉核查未完成：' + errorMessage(error)
+        return ({ goto: 'host_deliver', update: { authorCheck: null, reply: message,
+          unresolved: [...state.unresolved, { target: handoff.to, unknown: false, message }] } })
+      }
+    } else {
+      const facts = native || repairRounds ? '' : await tools.environmentFacts(session.messages.length > 0, signal)
+      const brief = repairRounds ? '按宿主事实修复：' + JSON.stringify(delivery?.targets.filter(t => t.error))
+        : [promptText, JSON.stringify(plan)].filter(Boolean).join('\n')
+      prompt = user([brief + diff, facts, ...state.pendingSteer].filter(Boolean).join('\n'),
+        repairRounds ? undefined : images, repairRounds ? undefined : input.userParts)
+    }
+    const response = await this.invoke(authorModel, key, tools, prompt, signal, executor, session, persist, state.unresolved)
+    const { reply, unresolved, pendingSteer } = response
+    if ('truncated' in response) return ({ goto: END, update: { reply, unresolved, pendingSteer,
+      commits: [...state.commits, ...tools.commits.values()] } })
+    const hasUnknownEffect = tools.hasUnknownEffect || unresolved.some(issue => issue.unknown)
+    const exporting = handoff.offline || handoff.playback || handoff.mp4
+    if (native) {
+      const { commit, ...target } = await native.finish()
+      const failed = target.status === 'failed'
+      const delivery: DeliveryResult = { status: failed ? 'partial' : 'completed', targets: [target], missing: failed ? ['source'] : [] }
+      if (kind === 'glx' && !failed && exporting && (target.status === 'delivered' || target.revision !== undefined))
+        return ({ goto: 'host_deliver', update: { handoff: { ...handoff, save: false },
+          commits: commit ? [commit] : [], delivery, reply, unresolved, hasUnknownEffect } })
+      return ({ goto: handoff.needReply && !failed ? 'final_reply' : END,
+        update: { reply, delivery, unresolved, hasUnknownEffect, pendingSteer: [] } })
+    }
+    const creating = handoff.action === 'create'
+    if ((creating || exporting) && !tools.commits.size && !tools.confirmed.size && !state.commits.length) {
+      const missing = [creating && handoff.to, handoff.offline, handoff.playback, handoff.mp4].filter(Boolean).join('、')
+      const reason = creating ? '未创建目标入口或成品：' : '尚未确认待交付的稿件，未导出：'
+      unresolved.push({ target: handoff.to, unknown: false, message: reason + missing })
+      return ({ goto: END, update: { reply, unresolved, hasUnknownEffect, pendingSteer: [] } })
+    }
+    if (!reviewing && !tools.commits.size && ((!exporting && step.kind !== 'submit') || !tools.confirmed.size || tools.conflicts.size || unresolved.length || hasUnknownEffect))
+      return ({ goto: END, update: { reply, unresolved, hasUnknownEffect, pendingSteer: [] } })
+    const commits = new Map(state.commits.map(c => [normalizeWorkspacePath(c.path), c]))
+    for (const [key, commit] of tools.confirmed) if (!commits.has(key)) commits.set(key, commit)
+    for (const [key, commit] of tools.commits) commits.set(key, commit)
+    const conflicts = [...tools.conflicts.values()]
+    const authorCheck = step.kind === 'submit' && !conflicts.length && !unresolved.length && !hasUnknownEffect
+      ? tools.samples ?? {} : null
+    return ({ goto: authorCheck ? 'author' : 'host_deliver', update: { authorCheck,
+      reply: reply || (reviewing && tools.commits.size ? '已根据画面修订。' : ''), unresolved, hasUnknownEffect, pendingSteer,
+      commits: [...commits.values()], conflicts,
+      // A changed input invalidates previously exported companion files.
+      delivery: tools.commits.size ? undefined : delivery } })
+  }
+
+  private async deliverTurn(runId: string, state: AuthorState, signal: AbortSignal): Promise<Transition> {
+    const { host } = this.options
+    const { handoff, commits, conflicts, repairRounds } = state
+    if (handoff.action === 'open_task' || handoff.action === 'visual_review') throw new Error('当前交接不能自动交付')
+    const delivery = await new HostDeliveryCoordinator(host).deliver(runId, handoff, {
+      signal, commits, conflicts, previous: state.delivery,
+    })
+    const update = { delivery }
+    if (delivery.status === 'partial') {
+      const entryCommit = state.commits.find(c => sameWorkspacePath(c.path, projectPath(host.workspaceRoot, handoff.to)))
+      const savedConflict = (state.delivery?.targets.some(t => t.kind === 'source' && t.status === 'delivered')
+        || !!entryCommit?.unchanged)
+        && delivery.targets.some(t => t.failureCode === 'write-conflict')
+      const failed = delivery.targets.filter(t => t.status === 'failed' || t.failureCode)
+      const quick = handoff.action !== 'deliver' && handoff.workflow === 'create'
+      const repairable = quick ? failed.length > 0 && failed.every(({ failureCode: code }) =>
+        code === 'source-syntax' || code === 'missing-resource' || code === 'missing-duration')
+        : failed.some(t => t.failureCode)
+      if (handoff.action !== 'deliver' && !handoff.reportOnly && !savedConflict && !state.hasUnknownEffect &&
+        repairRounds < (quick ? 2 : maxRepairRounds) && repairable && !delivery.targets.some(t => t.unknown))
+        return ({ goto: 'author', update: { delivery, repairRounds: repairRounds + 1 } })
+      return ({ goto: END, update })
+    }
+    if (handoff.action !== 'deliver' && handoff.needReply === true)
+      return ({ goto: 'final_reply', update })
+    return ({ goto: END, update })
+  }
+
+  // Studio schedules the two phases. Only the original author can amend a failed delivery.
+  async studioAuthor(input: ThinRun, handoff: Produce, signal: AbortSignal,
+    repair?: Pick<AuthorState, 'commits' | 'delivery' | 'repairRounds'>) {
+    validateDeliveryPaths(handoff, this.options.host.workspaceRoot)
+    const state: AuthorState = { ...initialAuthor(), handoff, ...repair }
+    const first = await this.authorTurn(input, state, signal)
+    Object.assign(state, first.update)
+    if (first.goto === 'author') Object.assign(state, (await this.authorTurn(input, state, signal)).update)
+    const problem = [...state.conflicts, ...state.unresolved.map(issue => issue.message)].join('\n')
+    if (problem || state.hasUnknownEffect) throw new Error(problem || '原操作结果未知，未重放')
+    const target = projectPath(this.options.host.workspaceRoot, handoff.to)
+    if (!state.commits.some(c => sameWorkspacePath(c.path, target)))
+      throw new Error('作者未提交指定原稿 ' + handoff.to)
+    return { commits: state.commits, text: handoff.save === false
+      ? [state.reply, '已生成可编辑草稿，未保存到工作区。'].filter(Boolean).join('\n') : state.reply }
+  }
+
+  async studioDeliver(input: ThinRun, authorId: string, handoff: Produce, commits: SourceCommit[], signal: AbortSignal) {
+    const state: AuthorState = { ...initialAuthor(), handoff, commits }
+    for (;;) {
+      const { goto, update } = await this.deliverTurn(input.runId, state, signal)
+      if (goto !== 'author') return update.delivery!
+      Object.assign(state, update)
+      const repaired = await this.scoped('author', authorId, async () => {
+        await this.options.onNode?.('author')
+        return this.studioAuthor(input, handoff, signal, state)
+      })
+      if (repaired.commits === state.commits) return update.delivery!
+      state.commits = repaired.commits
+      state.delivery = undefined
+    }
+  }
+
   async run(input: ThinRun): Promise<ThinResult> {
-    const { host, store, authors, model, authorModel = model, allowOpenAgent, codex, onNode } = this.options
+    const { host, store, authors, model, allowOpenAgent, codex, onNode } = this.options
     const { runId, conversationId, direct, instruction, images, signal = new AbortController().signal } = input
     signal.throwIfAborted()
     const promptText = input.userParts ? input.context ?? '' : instruction
@@ -344,7 +506,6 @@ export class ThinExecutionGraph {
     let mainTools: HostNodeTools | undefined
     if (direct) validateDeliveryPaths(direct, host.workspaceRoot)
     const thread = 'thin:' + runId
-    const generatedImages = new Set<string>()
     const saver = new RunStoreCheckpointSaver(store, runId, thread, 1)
     const config = { configurable: { thread_id: thread }, durability: 'sync' as const }
     const step = <T>(node: NodeName, run: (state: GraphState) => Promise<T>) =>
@@ -389,101 +550,10 @@ export class ThinExecutionGraph {
         if (!tools.observed && !unresolved.length) unresolved.push({ target: observation.from, unknown: false, message: review })
         return new Command({ goto: 'main_session', update: { review, unresolved, pendingSteer: [] } })
       }), { ends: ['main_session'] })
-      .addNode('author', step('author', async state => {
-        const { handoff, delivery, repairRounds } = state
-        if (handoff.action !== 'create' && handoff.action !== 'edit') throw new Error('当前交接未授权创作')
-        const workKey = input.workKey ?? normalizeWorkspacePath(projectPath(host.workspaceRoot, handoff.to))
-        const key = affinity('author', conversationId, workKey)
-        const session = await authors.load(conversationId, workKey)
-        const persist = () => authors.save(conversationId, workKey, session)
-        const kind = /\.glx$/i.test(handoff.to) ? 'glx' : /\.(docx|xlsx|pptx)$/i.test(handoff.to) ? 'office'
-          : handoff.mode === 'office' || handoff.mode === 'glx' ? handoff.mode : undefined
-        const native = kind && await host.nativeAuthor?.(handoff, kind)
-        if (kind && !native) throw new Error('没有接入原生作者 ' + kind)
-        const { workflow, rounds, reportOnly, ...plan } = handoff
-        const reviewing = state.authorCheck
-        const step = repairRounds || native || host.canObserve === false
-          ? { kind: 'draft' as const } : authorStep(handoff, !!reviewing)
-        const tools = new HostNodeTools(host, runId, 'author', handoff.to, session,
-          { ...plan, native, priorCommits: state.commits, step }, generatedImages)
-        const diff = native ? '' : await humanChanges(session, name => tools.snapshot(name, signal))
-        let prompt: UserMessage
-        if (reviewing) {
-          const entry = state.commits.find(c => sameWorkspacePath(c.path, projectPath(host.workspaceRoot, handoff.to)))
-          try {
-            const sheets = await tools.contactSheets(plan, reviewing, entry, signal)
-            prompt = Object.assign(user(['本轮稿件画面' + diff, ...state.pendingSteer].join('\n'), sheets), { draftFrames: true })
-          } catch (error) {
-            signal.throwIfAborted()
-            const message = '成稿视觉核查未完成：' + errorMessage(error)
-            return new Command({ goto: 'host_deliver', update: { authorCheck: null, reply: message,
-              unresolved: [...state.unresolved, { target: handoff.to, unknown: false, message }] } })
-          }
-        } else {
-          const facts = native || repairRounds ? '' : await tools.environmentFacts(session.messages.length > 0, signal)
-          const brief = repairRounds ? '按宿主事实修复：' + JSON.stringify(delivery?.targets.filter(t => t.error))
-            : [promptText, JSON.stringify(plan)].filter(Boolean).join('\n')
-          prompt = user([brief + diff, facts, ...state.pendingSteer].filter(Boolean).join('\n'),
-            repairRounds ? undefined : images, repairRounds ? undefined : input.userParts)
-        }
-        const response = await this.invoke(authorModel, key, tools, prompt, signal, executor, session, persist, state.unresolved)
-        const { reply, unresolved, pendingSteer } = response
-        if ('truncated' in response) return new Command({ goto: END, update: { reply, unresolved, pendingSteer,
-          commits: [...state.commits, ...tools.commits.values()] } })
-        const hasUnknownEffect = tools.hasUnknownEffect || unresolved.some(issue => issue.unknown)
-        const exporting = handoff.offline || handoff.playback || handoff.mp4
-        if (native) {
-          const { commit, ...target } = await native.finish()
-          const failed = target.status === 'failed'
-          const delivery: DeliveryResult = { status: failed ? 'partial' : 'completed', targets: [target], missing: failed ? ['source'] : [] }
-          if (kind === 'glx' && !failed && exporting && (target.status === 'delivered' || target.revision !== undefined))
-            return new Command({ goto: 'host_deliver', update: { handoff: { ...handoff, save: false },
-              commits: commit ? [commit] : [], delivery, reply, unresolved, hasUnknownEffect } })
-          return new Command({ goto: handoff.needReply && !failed ? 'final_reply' : END,
-            update: { reply, delivery, unresolved, hasUnknownEffect, pendingSteer: [] } })
-        }
-        const creating = handoff.action === 'create'
-        if ((creating || exporting) && !tools.commits.size && !tools.confirmed.size && !state.commits.length) {
-          const missing = [creating && handoff.to, handoff.offline, handoff.playback, handoff.mp4].filter(Boolean).join('、')
-          const reason = creating ? '未创建目标入口或成品：' : '尚未确认待交付的稿件，未导出：'
-          unresolved.push({ target: handoff.to, unknown: false, message: reason + missing })
-          return new Command({ goto: END, update: { reply, unresolved, hasUnknownEffect, pendingSteer: [] } })
-        }
-        if (!reviewing && !tools.commits.size && ((!exporting && step.kind !== 'submit') || !tools.confirmed.size || tools.conflicts.size || unresolved.length || hasUnknownEffect))
-          return new Command({ goto: END, update: { reply, unresolved, hasUnknownEffect, pendingSteer: [] } })
-        const commits = new Map(state.commits.map(c => [normalizeWorkspacePath(c.path), c]))
-        for (const [key, commit] of tools.confirmed) if (!commits.has(key)) commits.set(key, commit)
-        for (const [key, commit] of tools.commits) commits.set(key, commit)
-        const conflicts = [...tools.conflicts.values()]
-        const authorCheck = step.kind === 'submit' && !conflicts.length && !unresolved.length && !hasUnknownEffect
-          ? tools.samples ?? {} : null
-        return new Command({ goto: authorCheck ? 'author' : 'host_deliver', update: { authorCheck,
-          reply: reply || (reviewing && tools.commits.size ? '已根据画面修订。' : ''), unresolved, hasUnknownEffect, pendingSteer,
-          commits: [...commits.values()], conflicts,
-          // A changed input invalidates previously exported companion files.
-          delivery: tools.commits.size ? undefined : delivery } })
-      }), { ends: ['host_deliver', 'author', 'final_reply', END] })
-      .addNode('host_deliver', step('host_deliver', async state => {
-        const { handoff, commits, conflicts, repairRounds } = state
-        if (handoff.action === 'open_task' || handoff.action === 'visual_review') throw new Error('当前交接不能自动交付')
-        const delivery = await new HostDeliveryCoordinator(host).deliver(runId, handoff, {
-          signal, commits, conflicts, previous: state.delivery,
-        })
-        const update = { delivery }
-        if (delivery.status === 'partial') {
-          const entryCommit = state.commits.find(c => sameWorkspacePath(c.path, projectPath(host.workspaceRoot, handoff.to)))
-          const savedConflict = (state.delivery?.targets.some(t => t.kind === 'source' && t.status === 'delivered')
-            || !!entryCommit?.unchanged)
-            && delivery.targets.some(t => t.failureCode === 'write-conflict')
-          if (!savedConflict && !state.hasUnknownEffect && handoff.action !== 'deliver' && repairRounds < maxRepairRounds &&
-            delivery.targets.some(t => t.failureCode) && !delivery.targets.some(t => t.unknown))
-            return new Command({ goto: 'author', update: { delivery, repairRounds: repairRounds + 1 } })
-          return new Command({ goto: END, update })
-        }
-        if (handoff.action !== 'deliver' && handoff.needReply === true)
-          return new Command({ goto: 'final_reply', update })
-        return new Command({ goto: END, update })
-      }), { ends: ['author', 'final_reply', END] })
+      .addNode('author', step('author', async state => new Command(await this.authorTurn(input, state, signal))),
+        { ends: ['host_deliver', 'author', 'final_reply', END] })
+      .addNode('host_deliver', step('host_deliver', async state => new Command(await this.deliverTurn(runId, state, signal))),
+        { ends: ['author', 'final_reply', END] })
       .addNode('final_reply', step('final_reply', async state => {
         const text = [instruction, JSON.stringify(state.delivery), 'workflow' in state.handoff && state.reply].filter(Boolean).join('\n')
         try {
@@ -523,7 +593,7 @@ export class ThinExecutionGraph {
       }
       if (!input.resume) return result(saved.values as GraphState, paused.node)
     }
-    const initial = { ...(direct && { handoff: direct }), repairRounds: 0, commits: [], conflicts: [], pendingSteer: [], unresolved: [], hasUnknownEffect: false,
+    const initial = { ...(direct && { handoff: direct }), ...initialAuthor(),
       ...(input.pauseBefore && { pauseBefore: input.pauseBefore }) }
     const output = await graph.invoke(prior ? new Command({ resume: true }) : initial, config)
     if (isInterrupted<{ node: NodeName }>(output)) {

@@ -30,7 +30,7 @@ import { candidatePatch, nodeSchemas } from './nodeSchemas'
 import type { ThinExecutionGraph } from './ThinExecutionGraph'
 import type { ThinExecutionEngineOptions } from './ThinExecutionEngine'
 import type { TurnJournal } from './TurnJournal'
-import type { ThinHost, ThinRun } from './types'
+import type { Produce, SourceCommit, ThinHost, ThinRun } from './types'
 
 async function definitionFor(options: ThinExecutionEngineOptions, graph: ThinExecutionGraph,
   log: TurnJournal, turn: ThinRun, signal: AbortSignal) {
@@ -46,12 +46,13 @@ async function definitionFor(options: ThinExecutionEngineOptions, graph: ThinExe
   if (input.pendingStudioPlan) {
     if (!library || !workspaceId) throw new Error('无法绑定当前工作区的流程库')
     const plan = input.pendingStudioPlan
-    const items = (await library.enabled(workspaceId)).filter(item => plan.nodes.some(n =>
+    const items = (await library.list(workspaceId, true)).filter(item => plan.nodes.some(n =>
       n.origin?.id === item.id && n.origin.revision === item.revision))
     return resolvePinnedStudioPlan(plan, items, await materialLookup(items)).definition
   }
 
-  // Only /workflow without a frozen canvas needs a planning request.
+  // Legacy queued commands may predate frozen plans. Never plan a bare command.
+  if (!input.instruction.trim()) throw new Error('请先从流程库选择工作流')
   let definition: WorkflowDefinition | undefined, discovery: Discovery | undefined
   const accept = (value: WorkflowDefinition) => {
     definition ??= value
@@ -69,8 +70,8 @@ async function definitionFor(options: ThinExecutionEngineOptions, graph: ThinExe
       return result(resolution)
     }))
   await log.enter('main_session')
-  const reply = await graph.worker(runId + ':plan', turn.instruction,
-    '为用户显式要求的工作流选择已启用的流程或调用 plan。宿主按图执行。', tools, signal, turn)
+  const reply = await graph.worker(runId + ':plan', turn.userParts ? turn.context ?? '' : turn.instruction,
+    '为用户显式要求的工作流选择已启用的流程或调用 plan。宿主按图执行。', tools, signal, turn, 'main_session')
   if (!definition) throw new Error(reply || '未收到可执行的工作流')
   return definition
 }
@@ -135,7 +136,7 @@ async function officeCandidate(node: Worker, file: string, brief: unknown, graph
 
 // A worker edits its own candidate. Only the declared save node can publish it.
 async function produce(node: Worker, brief: unknown, graph: ThinExecutionGraph, host: ThinHost,
-  runId: string, signal: AbortSignal) {
+  runId: string, signal: AbortSignal, turn: ThinRun) {
   const delegation = isObject(node.delegation) ? node.delegation : undefined
   const outputs = Array.isArray(delegation?.outputs) ? delegation.outputs.map(String) : []
   const file = node.product?.file ?? outputs[0]
@@ -165,7 +166,8 @@ async function produce(node: Worker, brief: unknown, graph: ThinExecutionGraph, 
   }
   const guide = !file ? '根据本节点任务和上游材料直接回复正文。'
     : direct ? '直接返回指定文件的完整原文。' : '用 write 写入指定候选文件，完成时传 done:true。宿主负责保存。'
-  const reply = await graph.worker(runId + ':' + node.id, JSON.stringify({ brief, file, outputs }), guide, tools, signal)
+  const reply = await graph.worker(runId + ':' + node.id, JSON.stringify({ brief, file, outputs }), guide, tools, signal,
+    direct && !node.materialHandoff ? turn : undefined)
   if (!file && !reply.trim()) throw new Error('工作流节点未返回正文 ' + node.id)
   if (file && direct) drafts.set(file, /\.html?$/i.test(file) ? pageSource(reply) : reply)
   const candidates: Candidate[] = []
@@ -227,6 +229,12 @@ async function reconcileStudioWorkflow(options: ThinExecutionEngineOptions, log:
   }
 }
 
+type Author = Extract<WorkflowNode, { hostKind: 'author' }>
+function authorPlan({ payload }: Author): Produce {
+  const { observation, memory, ...plan } = payload
+  return { ...plan, workflow: observation === 'none' ? 'create' : observation === 'single' ? 'create_review' : 'create_refine' }
+}
+
 export async function runStudioWorkflow(options: ThinExecutionEngineOptions, graph: ThinExecutionGraph,
   host: ThinHost, log: TurnJournal, turn: ThinRun, signal: AbortSignal,
   sources: Map<string, ExecutionRunRecord>) {
@@ -238,7 +246,7 @@ export async function runStudioWorkflow(options: ThinExecutionEngineOptions, gra
       return finishWorkflow(log, sources)
     workflow.status = 'running'
   }
-  const workflow = record.workflow ??= createWorkflow(await definitionFor(options, graph, log, turn, signal))
+  const workflow = record.workflow ??= createWorkflow(await definitionFor(options, graph, log, turn, signal), { allowHostNodes: true })
   const { definition } = workflow
   // Native child runs own their checkpoint thread. Don't inherit the parent LangGraph node's config.
   const outsideGraph = AsyncLocalStorage.snapshot()
@@ -249,12 +257,13 @@ export async function runStudioWorkflow(options: ThinExecutionEngineOptions, gra
   const resolveOutput = (id: string) => workflowOutputValue(workflow, id, sources)
   await log.save()
   const outcome = await new LangGraphWorkflowHost(options.runs).run({
-    workflow, signal, threadId, checkpointOwnerRunId: runId, resolveOutput, durability: 'sync',
+    workflow, signal, threadId, allowHostNodes: true, checkpointOwnerRunId: runId, resolveOutput, durability: 'sync',
     skipNode: async (node, reason) => {
       workflow.nodes[node.id] = { status: 'skipped', reason, finishedAt: Date.now() }
       await log.save()
     },
-    executeNode: (node, local) => log.scope(node.kind === 'worker' ? 'worker' : 'host_deliver', node.id, async () => {
+    executeNode: (node, local) => log.scope(node.kind === 'worker' ? 'worker'
+      : node.kind === 'host' && node.hostKind === 'author' ? 'author' : 'host_deliver', node.id, async () => {
       const state = workflow.nodes[node.id]
       if (state.status !== 'pending') throw new Error('原操作尚无回执，未重放')
       const product = plannedWorkflowProduct(definition, node)
@@ -264,7 +273,7 @@ export async function runStudioWorkflow(options: ThinExecutionEngineOptions, gra
       // A mixed graph freezes upstream files in the same job store used by the external workers.
       const delegated = node.kind === 'worker' && (node.executor || mixed && isObject(node.delegation) && node.delegation.outputs)
       const call = node.kind === 'tool' ? node.call : delegated && node.kind === 'worker'
-        ? delegateCall(node, resolveOutput) : { name: 'workflow.worker', input: { id: node.id } }
+        ? delegateCall(node, resolveOutput) : { name: 'workflow.' + (node.kind === 'host' ? node.hostKind : 'worker'), input: { id: node.id } }
       const task = await log.call(id, call.name, call.input, true)
       const invoke = async () => {
         task.call = { name: call.name, input: resolveWorkflowInput(call.input, resolveOutput) }
@@ -293,7 +302,24 @@ export async function runStudioWorkflow(options: ThinExecutionEngineOptions, gra
           receipt = await outsideGraph(invoke)
         } else if (node.kind === 'worker') {
           const brief = isolatedWorkflowHandoff(record, node, sources)
-          receipt = await produce(node, brief, graph, host, runId, local)
+          receipt = await produce(node, brief, graph, host, runId, local, turn)
+        } else if (node.kind === 'host' && node.hostKind === 'author') {
+          const dependencies = node.needs?.map(resolveOutput) ?? []
+          const context = [turn.context, dependencies.length ? JSON.stringify(dependencies) : ''].filter(Boolean).join('\n')
+          const data = await graph.studioAuthor({ ...turn, instruction: context, context }, authorPlan(node), local)
+          receipt = { kind: 'read', data }
+        } else if (node.kind === 'host' && node.hostKind === 'deliver' && 'author' in node.payload) {
+          const authorId = node.payload.author
+          const author = definition.nodes.find((n): n is Author => n.id === authorId && n.kind === 'host' && n.hostKind === 'author')
+          const source = resolveOutput(authorId) as { data?: { commits: SourceCommit[]; text?: string } } | undefined
+          if (!author || !node.needs?.includes(authorId) || !source?.data?.commits)
+            throw new Error('未取得上游作者交稿回执')
+          const delivery = await graph.studioDeliver(turn, authorId, authorPlan(author), source.data.commits, local)
+          const saved = delivery.targets.find(t => t.kind === 'source' && !t.related && t.status === 'delivered')
+          receipt = delivery.status === 'completed' && saved
+            ? { kind: 'read', data: { delivery, text: [source.data.text, '已保存 ' + saved.destination].filter(Boolean).join('\n') } }
+            : { kind: 'error', code: 'delivery-failed', data: delivery,
+                message: delivery.targets.flatMap(t => t.error ?? []).join('\n') || '未取得原稿交付回执' }
         } else if (product) {
           const parent = resolveOutput(node.needs![0]) as { data?: { candidates?: Candidate[] } } | undefined
           const candidates = parent?.data?.candidates ?? []
@@ -302,7 +328,8 @@ export async function runStudioWorkflow(options: ThinExecutionEngineOptions, gra
           await host.authorize(destination, 'write', runId)
           if (candidate) {
             const producer = definition.nodes.find(n => n.id === node.needs![0])!
-            const attachments = workerAttachments(host, producer)
+            const attachments = producer.kind === 'worker' && producer.singlePass && !producer.materialHandoff
+              && !(isObject(producer.delegation) && producer.delegation.sources) ? host.attachments : workerAttachments(host, producer)
             const html = /\.html?$/i.test(candidate.name)
             const text = html && attachments ? await attachments.bind(candidate.text, local) : candidate.text
             if (html && (product.portableHtml || hasModuleEntry(text))) {

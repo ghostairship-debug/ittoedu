@@ -2,6 +2,7 @@ import { DismissibleError } from '../ui/DismissibleError'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { AtSign, CircleAlert, FileText, Folder, MessageCircleQuestion, Paperclip, SlidersHorizontal, Shield, Plus, Sparkles, ChevronLeft } from 'lucide-react'
+import type { WorkflowLibraryItem } from '../../shared/workbench/workflowLibrary'
 import type { SkillCatalogEntry } from '../../shared/workbench/skillCatalogDesktop'
 import { parseExecutionCommand } from '../../shared/workbench/execution'
 import { useWorkbenchSurface } from '../lessonWorkspace/view/WorkbenchSurface'
@@ -18,6 +19,7 @@ interface Props {
   onCompositionStart(): void; onCompositionEnd(): void
   mentionRef?: RefObject<HTMLButtonElement | null>
   onStudioReference?(text: string): void
+  workflows?: { workspaceId: string; open(): void; select(item: WorkflowLibraryItem): void }
   allowAttachments?: boolean
   onModel(): void; onPermission(): void; onNewConversation(): void; onReference(selection: boolean): void; onReferencePage?(): void; onReferenceObject?(): void
 }
@@ -58,6 +60,7 @@ export function ConversationInput(props: Props) {
   const trigger = composing ? null : pickerTarget
   const [active, setActive] = useState(0), [loading, setLoading] = useState(false), [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
+  const [workflows, setWorkflows] = useState<WorkflowLibraryItem[]>([])
   const [skills, setSkills] = useState<readonly SkillCatalogEntry[]>([]), [warnings, setWarnings] = useState<readonly string[]>([])
   const [workspaceId, setWorkspaceId] = useState(''), [directories, setDirectories] = useState<Directory[]>([]), [entries, setEntries] = useState<WorkspaceEntry[]>([])
   const [cursor, setCursor] = useState<string | undefined>()
@@ -113,7 +116,10 @@ export function ConversationInput(props: Props) {
     setLoading(true); setError('')
     try {
       if (kind === '/') {
-        setSkills([]); setWarnings([])
+        setSkills([]); setWarnings([]); setWorkflows([])
+        if (props.workflows) void window.desktopAPI?.workflowLibrary?.list(props.workflows.workspaceId).then(rows => {
+          if (live.current && token === generation.current) setWorkflows(rows.filter(row => !row.inputs.length))
+        }, () => { if (token === generation.current) setError('无法读取流程库') })
         const service = window.desktopAPI?.skillCatalog
         if (!service) { setError('Skill目录服务不可用；常用操作仍可使用。'); return }
         const view = await service({ workspaceDirectory: props.workspaceDirectory })
@@ -137,7 +143,7 @@ export function ConversationInput(props: Props) {
     // A query filters already loaded metadata; it does not re-scan on every keystroke.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     return () => { generation.current++ }
-  }, [pickerTarget?.kind, pickerTarget?.from, props.workspaceDirectory, props.allowAttachments])
+  }, [pickerTarget?.kind, pickerTarget?.from, props.workflows?.workspaceId, props.workspaceDirectory, props.allowAttachments])
   useEffect(() => { if (props.disabled || props.readOnly) setTrigger(null) }, [props.disabled, props.readOnly])
   useEffect(() => {
     if (!trigger) return
@@ -190,7 +196,12 @@ export function ConversationInput(props: Props) {
     }))
   }
   const choices: Choice[] = trigger?.kind === '/' ? [
-    ...(isLeadingComposerCommand(props.value, trigger) ? [{ id: 'workflow-command', label: '/workflow', detail: '本次任务使用 Workflow；请填写任务目标', group: '任务', icon: Sparkles, select: () => consume('/workflow ') }] : []),
+    ...(isLeadingComposerCommand(props.value, trigger) ? [{ id: 'workflow-command', label: '/workflow', detail: '选择工作流或打开画布', group: '任务', icon: Sparkles,
+      select: () => { if (props.workflows) { consume('', false); props.workflows.open() } else consume('/workflow ') } }] : []),
+    ...(props.workflows && isLeadingComposerCommand(props.value, trigger) ? workflows.map(item => ({
+      id: 'recipe-' + item.id, label: item.plan.name, detail: item.summary, group: '工作流', icon: Sparkles,
+      select: () => { consume(); props.workflows?.select(item) },
+    })) : []),
     ...skills.map(skill => ({ id: skill.name, label: skill.name, detail: skill.description, group: 'Skill', icon: Sparkles, select: () => consume(`使用「${skill.name}」Skill：`) })),
     ...(props.allowAttachments === false ? [] : [command('attach', '添加附件', Paperclip, props.actions.addFiles)]),
     command('model', '选择模型', SlidersHorizontal, props.onModel),

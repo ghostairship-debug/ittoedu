@@ -47,7 +47,7 @@ export interface ThinExecutionEngineOptions {
   provider: ModelProvider
   runs: ExecutionRunStore
   events: ExecutionEventStore
-  workflowLibrary?: Pick<import('../../WorkflowLibraryStore').WorkflowLibraryStore, 'enabled'>
+  workflowLibrary?: Pick<import('../../WorkflowLibraryStore').WorkflowLibraryStore, 'enabled' | 'list'>
   initialCompiler?: PayloadCompiler
   materials?: AttachmentService
   delivery?: ThinHost['delivery']
@@ -618,8 +618,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
     const { input } = record
     const provider = log.provider(this.options.provider, this.options.initialCompiler)
     const codex = log.codex(this.codex)
-    const workflow = !!record.workflow || !!input.workflow || !!input.pendingStudioPlan || input.orchestration === 'workflow'
-    if (!workflow && (input.directOutput === 'text' || input.directOutput === 'html' || desktop.singlePass)) {
+    if (input.directOutput === 'text' || input.directOutput === 'html' || desktop.singlePass) {
       const requestId = randomUUID()
       await log.scope('main_session', 'direct', () => desktop.direct(provider, codex, requestId), requestId)
       return
@@ -675,11 +674,9 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
       const field = turn.userParts ? 'context' : 'instruction'
       turn[field] = [turn[field], ...active.notes].filter(Boolean).join('\n')
     }
-    if (workflow) {
-      const sources = await this.workflowSources(record)
-      await log.scope('main_session', 'studio', () => runStudioWorkflow(this.options, graph, host, log, turn, signal, sources))
-      return
-    }
+    if (record.workflow || input.workflow || input.pendingStudioPlan || input.orchestration === 'workflow')
+      return log.scope('host_deliver', 'studio', async () =>
+        runStudioWorkflow(this.options, graph, host, log, turn, signal, await this.workflowSources(record)))
     const files = input.fileContext
     const activeFile = files?.references.find(ref => ref.pinned)?.path ?? files?.openFiles.find(file => file.active)?.path
       ?? files?.references[0]?.path ?? (input.documents.length === 1 ? record.documentPaths?.[input.documents[0].documentId] : undefined)

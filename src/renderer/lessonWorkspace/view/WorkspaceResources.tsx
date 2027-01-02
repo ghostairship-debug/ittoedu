@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
-import { Folder, FolderOpen, ChevronRight, ChevronDown } from 'lucide-react'
+import { Folder, FolderOpen, Workflow, ChevronRight, ChevronDown } from 'lucide-react'
 import type { LessonWorkspaceViewProps } from './lessonWorkspaceViewTypes'
 import { DEFAULT_PREFS, LAYOUT_LIMITS, type WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
 import { LessonDirectoryTree } from './LessonDirectoryTree'
@@ -66,6 +66,8 @@ export function WorkspaceResources({ props, layout }: {
          {explorerOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
          {!toolbar && <strong>工作空间文件</strong>}
        </button>
+       {surface?.workflowPicker && window.desktopAPI?.workflowLibrary && <button type="button" className="workspace-group-toggle"
+         onClick={() => { layout.dismissDrawer(); surface.workflowPicker?.current?.() }}><Workflow size={14}/>工作流</button>}
        {toolbar && <div ref={setFileTools} className="workspace-file-tools-host" />}
      </header>
      {state.workspace ? <div className="lesson-pane-body" hidden={!explorerOpen}>

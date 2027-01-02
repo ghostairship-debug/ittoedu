@@ -151,9 +151,11 @@ export async function creationWorkspace(
   engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, materials, events, samplePageFrames, initialCompiler: new PayloadCompiler({ attachments: materials, serializePayload: serializeModelPayload }) })
   let runId: string
   async function send(instruction: string, pinned?: string[], documents: ExecutionStart['documents'] = [],
-    attachments: InputAttachmentReference[] = [], context: InputContext['context'] = [], contextWindow?: number, workflow?: ExecutionStart['workflow']) {
+    attachments: InputAttachmentReference[] = [], context: InputContext['context'] = [], contextWindow?: number, workflow?: ExecutionStart['workflow'],
+    capabilities?: Partial<ModelSelection['connection']['capabilities']>) {
     for (const a of attachments) attachmentIds.add(a.attachmentId)
     const model = structuredClone(selection)
+    Object.assign(model.connection.capabilities, capabilities)
     if (contextWindow !== undefined) model.contextWindow = contextWindow
     if (attachments.some(a => a.region)) model.connection.capabilities.vision = 'supported'
     const start = await engine.start({ conversationId: 'chat', taskId: 'create', instruction, selection: model,

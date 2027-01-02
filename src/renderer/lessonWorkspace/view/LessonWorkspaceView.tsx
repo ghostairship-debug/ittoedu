@@ -45,6 +45,7 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps & { revealAc
   const search = useRef<(() => void) | null>(null)
   const recentProjectsRef = useRef<(() => void) | null>(null)
   const fileSearch = useRef<((query?: string) => void) | null>(null)
+  const workflowPicker = useRef<(() => void) | null>(null)
   const composerRef = useRef<HTMLTextAreaElement>(null)
   const studioEdit = useRef<((instruction: string) => void) | null>(null)
   const [timeline, setTimeline] = useState<WorkbenchSurface['timeline']>()
@@ -139,7 +140,7 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps & { revealAc
       if (!await editor.session.drain()) throw new Error('请先处理当前工程中正在编辑的内容。')
       if (navigation === tabs.captureNavigationIdentity()) editor.openGlxOffline()
     }) } : undefined,
-    composerRef, fileSearch, recentProjectsRef, openSearch: () => search.current?.(),
+    composerRef, workflowPicker, fileSearch, recentProjectsRef, openSearch: () => search.current?.(),
     mode, hasDocument, section, studioTabs, studioReference, studioEdit, clipEdit, canvasReference, timeline, setTimeline, studioHost, mountStudio, openStudio, closeStudio, showChat, showDocument,
     studioTitle, setStudioTitle, studioMenuHost, mountStudioMenu, inspectorHost, storyboardInspectorHost, boardInspectorHost,
     inspectorVisible,

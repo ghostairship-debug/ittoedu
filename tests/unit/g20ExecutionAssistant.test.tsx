@@ -3647,3 +3647,57 @@ it('ACP recovers only the unconfirmed identity after a renderer remount, even wi
   expect(api.acp).toHaveBeenCalledWith({ action: 'confirm', workspaceId: 'workspace', conversationId: 'a', submissionId: id })
   expect(api.sendAcp).toHaveBeenCalledTimes(1); expect(api.send).not.toHaveBeenCalled()
 })
+
+it.each(['once', 'default', 'canvas'])('selects the same frozen workflow from the picker or slash menu (%s)', async mode => {
+  const preferred = mode === 'default'
+  const item = { id: 'builtin:none', revision: 1, builtin: true, aliases: [], inputs: [], outputs: ['n1'], replaceBrief: true,
+    plan: { name: '快速创作', brief: '', nodes: [{ id: 'n1', label: '网页', kind: 'html', needs: [], task: '制作网页',
+      author: { mode: 'html', memory: 'work', action: 'create', observation: 'none' } }] } }
+  vi.stubGlobal('desktopAPI', { workflowLibrary: { list: vi.fn(async () => [item]) }, skillCatalog: async () => ({ entries: [], warnings: [] }) })
+  localStorage.setItem('guoling.execution.permission.v1:workspace', 'workspace')
+  const { api } = executionFixture([conversation('a', '工作流选择', '/workflow')])
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} captureDocuments={async () => []} prepareSend={async () => true} />)
+  const input = await screen.findByRole('textbox', { name: '给果铃AI发消息' })
+  await waitFor(() => expect(input).toHaveValue('/workflow'))
+  fireEvent.keyDown(input, { key: 'Enter' })
+  const picker = await screen.findByRole('dialog', { name: '选择工作流' })
+  expect(api.send).not.toHaveBeenCalled()
+  fireEvent.click(within(picker).getByText('内置'))
+  if (mode === 'canvas') {
+    fireEvent.click(await within(picker).findByText('快速创作'))
+    fireEvent.click(screen.getByText('画布编辑'))
+    await waitFor(() => expect(screen.getByLabelText('流程名称')).toHaveValue('快速创作'))
+    expect(input).toHaveValue('')
+    fireEvent.change(screen.getByLabelText('共同要求'), { target: { value: '课堂投票' } })
+    fireEvent.click(screen.getByText('运行流程'))
+    fireEvent.click(screen.getByText('确认运行'))
+  } else if (preferred) {
+    fireEvent.click(await within(picker).findByText('快速创作'))
+    fireEvent.click(screen.getByText('本次选用'))
+    fireEvent.click(screen.getByLabelText('设为本会话默认'))
+  } else {
+    fireEvent.click(screen.getByLabelText('关闭流程库'))
+    fireEvent.change(input, { target: { value: '/快速', selectionStart: 3 } })
+    fireEvent.click(await screen.findByRole('option', { name: /快速创作/ }))
+  }
+  if (mode !== 'canvas') {
+    fireEvent.change(input, { target: { value: '课堂投票' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  }
+  await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
+  const first = vi.mocked(api.send).mock.calls[0][0]
+  expect(first).toMatchObject({ orchestration: 'workflow', studioPlan: { libraryRef: { id: item.id, revision: 1 }, brief: '课堂投票' } })
+  expect(first.studioPlan!.nodes[0].author?.observation).toBe('none')
+  expect(first.studioPlan!.delivery?.nodes).toEqual(['n1'])
+  if (mode === 'canvas') return
+  await waitFor(() => expect(input).toHaveValue(''))
+  fireEvent.change(input, { target: { value: preferred ? '另一份问卷' : '只讨论配色' } })
+  fireEvent.click(screen.getByRole('button', { name: '加入队列' }))
+  await waitFor(() => expect(api.send).toHaveBeenCalledTimes(2))
+  const second = vi.mocked(api.send).mock.calls[1][0]
+  if (preferred) expect(second.studioPlan?.brief).toBe('另一份问卷')
+  else {
+    expect(second.orchestration).toBeUndefined()
+    expect(second.studioPlan).toBeUndefined()
+  }
+})

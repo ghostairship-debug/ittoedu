@@ -33,7 +33,7 @@ it('exports only the active GLX canvas from Studio with current unsaved edits an
   }
   const props = {
     state: { workspace: 'C:/workspace', recent: [], treeVersion: 0, mobilePane: 'workbench' },
-    actions: { setMobilePane: vi.fn(), run: (fn: () => Promise<void>) => fn() },
+    actions: { backgroundOpen: vi.fn(), setMobilePane: vi.fn(), run: (fn: () => Promise<void>) => fn() },
     operation: async () => ({ entries: [] }),
     tabs: {
       activeTab: 'B', setDocumentVisible: vi.fn(), captureNavigationIdentity: () => '1',
@@ -47,6 +47,7 @@ it('exports only the active GLX canvas from Studio with current unsaved edits an
   render(<LessonWorkspaceView {...props} />)
   await screen.findByRole('region', { name: '自由画布' })
   fireEvent.click(screen.getByText('进入流程画布'))
+  expect(props.actions.backgroundOpen).toHaveBeenCalledOnce()
   revision++
   fireEvent.click(screen.getByRole('button', { name: '导出离线网页' }))
   const dialog = within(await screen.findByRole('dialog', { name: '导出离线网页 · 画展' }))

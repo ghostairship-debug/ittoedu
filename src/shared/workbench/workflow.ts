@@ -21,9 +21,15 @@ interface WorkflowNodeBase {
   /** Accepted by the host on revision, pointing to the candidate actually consumed. */
   continuesFrom?: string
 }
+export type WorkflowAuthor = NonNullable<import('./studioPlan').StudioNode['author']> & {
+  instruction: string; to: string; save: boolean
+}
+export type WorkflowLibraryRef = { id: string; revision: number }
 export const workflowHostKinds = ['main-session', 'author', 'local-explore', 'open-agent', 'acp-session', 'deliver'] as const
 export type WorkflowNode = WorkflowNodeBase & (
-  | { kind: 'host'; hostKind: typeof workflowHostKinds[number]; payload?: WorkflowJsonValue }
+  | { kind: 'host'; hostKind: 'author'; payload: WorkflowAuthor }
+  | { kind: 'host'; hostKind: 'deliver'; payload: { author: string } | { result: WorkflowOutputReference } }
+  | { kind: 'host'; hostKind: Exclude<typeof workflowHostKinds[number], 'author' | 'deliver'>; payload?: WorkflowJsonValue }
   | { kind: 'tool'; call: ModelToolCall }
   | ({ kind: 'worker'; task: string; shared?: string; inputs?: WorkflowJsonValue;
       /** A native text candidate can be generated directly when all inputs fit the handoff. */
@@ -36,7 +42,7 @@ export type WorkflowNode = WorkflowNodeBase & (
       delegation?: WorkflowJsonValue } & TaskCapabilitySelection)
 )
 /** A reusable plan, not a permission grant or an alternative task record. */
-export interface WorkflowDefinition { schemaVersion: 2; name: string; nodes: WorkflowNode[] }
+export interface WorkflowDefinition { schemaVersion: 2; name: string; nodes: WorkflowNode[]; libraryRef?: WorkflowLibraryRef }
 
 /** Both the plan and the canvas publish the exact named artifact of this worker. */
 export function workflowSaveNode(id: string, label: string, product: WorkflowProductContract): WorkflowNode {

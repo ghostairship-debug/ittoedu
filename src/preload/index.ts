@@ -251,7 +251,7 @@ const desktopAPI = Object.freeze<DesktopAPI>({
     },
   },
   workflowLibrary: {
-    list: workspaceId => invoke(IPC_CHANNELS.execution, { type: 'workflow-library', workspaceId, request: { action: 'list' } }),
+    list: workspaceId => invoke(IPC_CHANNELS.execution, { type: 'workflow-library', workspaceId, request: { action: 'list', includeBuiltins: true } }),
     save: (workspaceId, draft, previous) => invoke(IPC_CHANNELS.execution, { type: 'workflow-library', workspaceId,
       request: { action: 'save', draft, previous: previous && { id: previous.id, revision: previous.revision, updatedAt: previous.updatedAt } } }),
     remove: (workspaceId, { id, revision, updatedAt }) => invoke(IPC_CHANNELS.execution, { type: 'workflow-library', workspaceId,

@@ -1730,7 +1730,7 @@ export class ExecutionDesktopService {
         case 'workflow-library': {
           const { workspaceId, request } = input
           if (!await this.conversations.readWorkspace(workspaceId)) throw refused('工作空间不存在')
-          if (request.action === 'list') return await this.workflowLibrary.list(workspaceId)
+          if (request.action === 'list') return await this.workflowLibrary.list(workspaceId, request.includeBuiltins)
           if (request.action === 'remove') return await this.workflowLibrary.remove(workspaceId, request.previous)
           return await this.workflowLibrary.save(workspaceId, request.draft, request.previous)
         }

@@ -125,6 +125,7 @@
 .studio-review > div { display: flex; justify-content: end; margin-top: 16px; gap: 10px; }
 .studio-review pre { white-space: pre-wrap; user-select: text; max-height: 170px; overflow: auto; }
 .studio-review [role=alert], .studio-inspector [role=alert] { color: var(--danger); }
+.studio.workflow-picker { position: fixed; inset: 0; z-index: 100; background: transparent; }
 .workflow-shelf { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .workflow-shelf :is(p, h3) { margin: 0; }
 .workflow-shelf :is(header, footer) { display: flex; align-items: center; gap: 6px; }

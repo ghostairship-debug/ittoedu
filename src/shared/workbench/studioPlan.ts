@@ -20,17 +20,24 @@ export function distinctStudioTargets(files: (string | undefined)[]) {
   return names.length === new Set(names).size
 }
 export const studioOriginSchema = z.object({ id: z.string().min(1), revision: z.number().int().positive(), node: nodeId }).strict()
+export const libraryRefSchema = studioOriginSchema.omit({ node: true })
+const authorSchema = z.strictObject({
+  mode: z.enum(['html', 'project', 'animation']), observation: z.enum(['none', 'single', 'multi']),
+  rounds: z.int().positive().optional(), reportOnly: z.boolean().optional(),
+  action: z.enum(['create', 'edit']), memory: z.literal('work'),
+  offline: workflowFileName.optional(), playback: workflowFileName.optional(), mp4: workflowFileName.optional(),
+})
 export const studioNodeSchema = z.object({
   id: nodeId, label: z.string().max(100), task: z.string().max(16000),
   kind: z.enum(studioKinds), needs: z.array(nodeId).max(100),
   deliver: z.boolean().optional(),
   targetFile: studioTargetFileSchema.optional(),
-  singlePass: z.literal(true).optional(),
+  singlePass: z.literal(true).optional(), author: authorSchema.optional(),
   materials: z.array(materialRequestSchema).min(1).optional(),
   context: z.string().max(16000).optional(), origin: studioOriginSchema.optional(),
 }).strict().refine(matchesStudioTarget, '交付文件扩展名与节点类型不一致。')
 export const studioBoardPlanSchema = z.object({
-  name: z.string().max(120), brief: z.string().max(16000),
+  libraryRef: libraryRefSchema.optional(), name: z.string().max(120), brief: z.string().max(16000),
   nodes: z.array(studioNodeSchema).min(1).max(100),
 }).strict()
 // Only a reviewed run carries this selection. Old submissions keep their original graph and text.
@@ -51,6 +58,7 @@ export const isStudioFile = (kind: StudioKind) => studioFileKinds.some(fileKind 
 
 /** Bound slots are provided by the host. Unresolved upstream files still need a reader. */
 export function studioSinglePass(node: StudioNode, nodes: StudioNode[]) {
+  if (node.author) return false
   if (node.materials) return node.kind === 'html' && !node.needs.length
   if (node.materialHandoff) return node.kind === 'html' && node.materialHandoff.allowed && !node.needs.length
   return !!node.singlePass && (node.kind === 'worker' || node.kind === 'html')
@@ -154,6 +162,16 @@ export function compileStudioPlan(value: StudioPlan, bindings?: ReadonlyMap<stri
     if (node.materials && (node.kind !== 'html' || node.materialHandoff || bound?.length !== node.materials.length))
       throw new Error('请从当前授权的素材重新组合 HTML 候选。')
     if (node.materialHandoff && node.kind !== 'html') throw new Error('已有图表交接仅用于网页节点')
+    if (node.author) {
+      if (node.kind !== 'html' || node.singlePass || node.materials || node.materialHandoff)
+        throw new Error('连续作者需要独立的网页节点')
+      const to = destinations[index] ?? node.targetFile ?? node.id + '.html'
+      const save = !!destinations[index]
+      if (save) saves.push({ id: node.id + ':save', label: label + ' · 交付', needs: [node.id],
+        kind: 'host', hostKind: 'deliver', payload: { author: node.id } })
+      const instruction = [plan.brief, node.context, task].filter(Boolean).join('\n')
+      return { ...common, kind: 'host', hostKind: 'author', payload: { ...node.author, instruction, to, save } }
+    }
     if (node.kind === 'webpage') return { ...common, kind: 'tool', call: { name: 'web.open', input: { url: task } } }
     if (node.kind === 'search' || node.kind === 'files') return {
       ...common, kind: 'tool', call: { name: node.kind === 'search' ? 'web.search' : 'file.list', input: { query: task } },
@@ -188,7 +206,7 @@ export function compileStudioPlan(value: StudioPlan, bindings?: ReadonlyMap<stri
         ...(sources.length ? { sources } : {}) },
       ...(product ? { product } : {}) }
   })
-  return { schemaVersion: 2, name: plan.name.trim(), nodes: [...nodes, ...saves] }
+  return { schemaVersion: 2, name: plan.name.trim(), nodes: [...nodes, ...saves], ...(plan.libraryRef && { libraryRef: plan.libraryRef }) }
 }
 
 const summaryEnd = '按此工作流执行，汇总实际结果，列出来源和可用成果。'
@@ -218,7 +236,8 @@ export function studioInstruction(plan: StudioPlan): string {
   const order = new Map(plan.nodes.map((node, i) => [node.id, i + 1]))
   return ['/workflow ' + plan.name.trim(), plan.brief.trim(), ...plan.nodes.map((node, i) =>
     (i + 1) + '. ' + node.label.trim() + '（' + studioLabels[node.kind] +
-      (studioSinglePass(node, plan.nodes) ? '，直接生成' : '') +
+      (node.author ? '，连续作者 · ' + ({ none: '不观察', single: '成稿核查一次', multi: '按需观察' })[node.author.observation]
+        + (node.author.reportOnly ? '，只报告' : '') : studioSinglePass(node, plan.nodes) ? '，直接生成' : '') +
       (node.needs.length ? '，依赖 ' + node.needs.map(id => order.get(id)).join('、') : '') +
       (plan.delivery && isStudioFile(node.kind) ? plan.delivery.nodes.includes(node.id)
         ? '，交付文件 ' + studioDeliveryName(node, i, plan.delivery.key) : '，仅作候选' : '') + '）\n' +

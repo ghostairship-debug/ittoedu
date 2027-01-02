@@ -33,7 +33,7 @@ async function fixture(names: string[]) {
   function App() {
     tabs = useDocumentTabsController({ documentPort: {} as never })
     const props = { tabs, documentPort: {}, state: { lesson: null, workspace: null, mobilePane: 'workbench' },
-      actions: { setMobilePane: vi.fn(), run: (task: () => Promise<void>) => task() } } as unknown as LessonWorkspaceViewProps
+      actions: { backgroundOpen: vi.fn(), setMobilePane: vi.fn(), run: (task: () => Promise<void>) => task() } } as unknown as LessonWorkspaceViewProps
     return <LessonWorkspaceView {...props} />
   }
   const { container } = render(<App />)

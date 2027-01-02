@@ -96,7 +96,7 @@ export function parseWorkflowControl(raw: unknown, replacements?: WorkflowState[
 interface WorkflowValidationOptions { allowHostNodes?: boolean }
 export function validateWorkflowDefinition(value: unknown, purpose: 'execution' | 'history' = 'execution',
   replacements?: WorkflowState['replacements'], options: WorkflowValidationOptions = {}): WorkflowDefinition {
-  const definition = object(json(value, 'definition'), 'definition', ['schemaVersion', 'name', 'nodes'])
+  const definition = object(json(value, 'definition'), 'definition', ['schemaVersion', 'name', 'nodes', 'libraryRef'])
   if (definition.schemaVersion !== 2 && !(purpose === 'history' && definition.schemaVersion === 1))
     fail('execution requires schemaVersion 2')
   string(definition.name, 'name')

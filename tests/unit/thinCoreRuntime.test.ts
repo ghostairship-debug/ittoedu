@@ -1635,3 +1635,19 @@ it('binds bare attachment names only and preserves explicit paths through a sour
   expect(fresh.source).not.toContain(';base64,')
   expect(await files.bind(fresh.source, new AbortController().signal, fresh)).toBe(saved)
 })
+
+it('never adds media tools or a CLI executor to empty native menus', async () => {
+  const f = await fixture()
+  const media = f.host.mediaTools = vi.fn(() => { throw new Error('零工具不应获取媒体菜单') })
+  const worker = new HostNodeTools(f.host, 'id', 'worker', undefined, undefined, { native: { systemPrompt: '正文', tools: [] } })
+  expect(worker.tools).toEqual([])
+  f.options.codex = { async runTurn(request) {
+    expect(request.toolExecutor).toBeUndefined()
+    expect(request.toolProjection.codexDynamicTools).toEqual([])
+    expect(request.messages).toContainEqual({ role: 'system', content: '正文' })
+    return { outcome: 'completed', text: '直接交稿' }
+  } }
+  f.options.controlled = { kind: 'codex-cli' }
+  expect(await f.graph().worker('id', '写作', '正文', [], new AbortController().signal)).toBe('直接交稿')
+  expect(media).not.toHaveBeenCalled()
+})

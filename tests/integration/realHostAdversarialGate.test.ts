@@ -30,6 +30,8 @@ import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/Thi
 import { authorFile, humanChanges, type AuthorSession } from '../../src/main/workbench/execution/thin/AuthorSessionStore'
 import { savedFile } from '../../src/shared/workbench/executionTimelineReadModel'
 import { currentSave, currentExport, saveFact, exportFact, savedFilePath } from '../../src/core/tools/modelToolResult'
+import { insertLibraryItem, libraryPlan } from '../../src/shared/workbench/workflowComposition'
+import type { WorkflowLibraryItem } from '../../src/shared/workbench/workflowLibrary'
 import { freezeStudioSubmission, studioDeliverySelection, studioInstruction, type StudioPlan } from '../../src/shared/workbench/studioPlan'
 import type { ExecutionRunRecord, ExecutionStart } from '../../src/shared/workbench/execution'
 import type { ExecutionEvent } from '../../src/shared/workbench/executionEvents'
@@ -126,8 +128,8 @@ async function fixture(steps: Step[], samplePageFrames?: FrameSampler, server?: 
   const file = (name = to) => path.join(workspace.rootPath!, name)
   return { packets, images, headers, file, run, send, submit, conversationId, workspaceId, get host() { return owner.documents },
     get service() { return owner.service }, async restart() { await close(); owner = open() },
-    history: () => new AuthorSessionStore(path.join(directory, 'runs', 'author-sessions'))
-      .load(conversationId, normalizeWorkspacePath(file())) }
+    history: (name = to) => new AuthorSessionStore(path.join(directory, 'runs', 'author-sessions'))
+      .load(conversationId, normalizeWorkspacePath(file(name))) }
 }
 
 function completed(run: ExecutionRunRecord) {
@@ -588,6 +590,44 @@ it('reuses the current draft on open-reply-html and compiles an explicit workflo
   expect(f.packets).toHaveLength(3)
 })
 
+it('executes the same recorded quick creation from chat and the reviewed canvas through desktop submission', async () => {
+  const results = []
+  const key = '123456789abc', target = '01-网页原稿-' + key + '.html'
+  const recording = [call('write', { to: target, text: page, done: true })]
+  for (const chat of [true, false]) {
+    const frames = vi.fn()
+    const f = await fixture([recording], frames)
+    const [item] = await f.service.operate({ type: 'workflow-library', workspaceId: f.workspaceId,
+      request: { action: 'list', includeBuiltins: true } }) as WorkflowLibraryItem[]
+    const goal = '制作课堂投票'
+    const board = insertLibraryItem(null, item, {}, goal)
+    const studioPlan = chat ? libraryPlan(item, goal) : { ...board, delivery: studioDeliverySelection(board) }
+    // Only the per-run nonce is fixed for replay. Use the stock graph and its actual filename.
+    studioPlan.delivery!.key = key
+    const sent = await f.send({ studioPlan, text: studioInstruction(studioPlan) })
+    expect(sent.submission.studioPlan?.libraryRef).toEqual({ id: item.id, revision: item.revision })
+    const run = await f.service.engine.wait(sent.run!.runId)
+    completed(run)
+    expect(run.requests.map(r => r.role)).toEqual(['author'])
+    expect(run.requests[0].nodeId).toBe(studioPlan.nodes[0].id)
+    expect(f.packets).toHaveLength(1)
+    expect(JSON.stringify(f.packets[0].input)).toContain(goal)
+    expect(names(f.packets[0])).toEqual(['read', 'write', 'patch', 'image'])
+    expect(frames).not.toHaveBeenCalled()
+    const calls = run.tools.map(tool => tool.call.name)
+    expect(calls).toEqual(['workflow.author', 'write', 'workflow.deliver', 'document.save'])
+    expect(run.messages.at(-1)?.content).toContain('已保存')
+    await f.restart()
+    expect((await f.history(target)).messages.length).toBeGreaterThan(0)
+    const cold = await f.host.open(f.file(target))
+    expect(cold.dirty).toBe(false)
+    expect(cold.model.source).toBe(page)
+    expect((await f.service.runs.read(run.runId))?.workflow?.status).toBe('completed')
+    results.push({ definition: run.workflow?.definition, calls, tools: f.packets[0].tools, source: cold.model.source })
+  }
+  expect(results[0]).toEqual(results[1])
+})
+
 it('submits a reviewed Studio canvas through the desktop service without sending the graph as text', async () => {
   const f = await fixture(['first draft', [finalWrite()]])
   const studioPlan: StudioPlan = { name: 'Desktop', brief: 'build a page', nodes: [
@@ -601,7 +641,11 @@ it('submits a reviewed Studio canvas through the desktop service without sending
   expect(f.packets).toHaveLength(2)
   expect(JSON.stringify(f.packets[0])).not.toContain('file.save')
   expect(JSON.stringify(f.packets[1])).toContain('first draft')
-  expect(await readFile(f.file(), 'utf8')).toBe(page)
+  // Portable HTML signs UTF-8 even when the author's document has no charset.
+  const portable = await readFile(f.file())
+  expect(portable.toString('utf8')).toBe('\uFEFF' + page)
+  expect(new TextDecoder().decode(portable)).toBe(page)
+  expect((await f.host.open(f.file())).model.source).toBe('\uFEFF' + page)
 })
 
 describe('execution audit with live documents and deterministic provider events', () => {
