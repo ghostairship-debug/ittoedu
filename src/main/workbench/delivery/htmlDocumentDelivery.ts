@@ -3,7 +3,8 @@ import type { AgentFileContext } from '../../../core/tools/AgentFileTools'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { DocumentHostService } from '../DocumentHostService'
 import { htmlWebPackage } from './htmlWebPackage'
-import { portableHtmlWarnings, preparePortableHtml, preparePortableSource } from '../htmlImport/preparePortableHtml'
+import { portableHtmlWarnings, preparePortableHtml } from '../htmlImport/preparePortableHtml'
+import { packageHtmlModules } from '../htmlImport/packagedModules'
 import { captureHtmlClosure } from '../htmlImport/readHtmlClosure'
 import { readViteExportProject, usesViteTransforms } from '../htmlImport/viteExport'
 import { sourceResourceFiles } from '../documentSourceResources'
@@ -63,17 +64,30 @@ export async function buildHtmlDocumentDelivery(host: DocumentHostService, snaps
     throw new Error('这个网页需要 Vite 构建，尚未导出。请在网页标签中点击“导出离线网页”，确认构建或选择已有构建。')
   let archive
   if (options?.archive) {
-    const { text, closure } = await preparePortableSource(captured)
-    const missing = closure.diagnostics.find(issue => issue.code === 'missing-relative-resource' || issue.code === 'resource-read')
+    const missing = captured.closure.diagnostics.find(issue => issue.code === 'missing-relative-resource' || issue.code === 'resource-read')
     if (missing) throw new Error('网页包缺少文件 ' + missing.reference)
     const held = sourceResourceFiles(model.resources)
-    archive = await htmlWebPackage(text, captured.closure.siblingFiles, async relative => {
+    const readFile = async (relative: string) => {
       if (held.has(relative)) return held.get(relative)
       if (!access || !base) return
       return (await host.agentFiles.readCurrentMaterial(access, path.resolve(base, relative))).bytes
+    }
+    const readModule = (files: ReadonlyMap<string, Uint8Array>) => async (filePath: string) => {
+      const bytes = files.get(filePath) ?? await readFile(filePath).catch(() => undefined)
+      return bytes ? new TextDecoder().decode(bytes) : captured.closure.modules?.[filePath]
+    }
+    const entryPath = binding.kind === 'file' ? binding.path : undefined
+    const topHtml = await packageHtmlModules(captured.text, undefined, entryPath, {
+      readModule: readModule(captured.closure.siblingFiles),
     })
+    archive = await htmlWebPackage(topHtml, captured.closure.siblingFiles, readFile,
+      (subPath, subHtml, files) => packageHtmlModules(subHtml, undefined,
+        base ? path.resolve(base, subPath) : entryPath, {
+          baseDir: path.posix.dirname(subPath) === '.' ? '' : path.posix.dirname(subPath),
+          readModule: readModule(files),
+        }))
     if (archive.launcher) warnings.push('解压后请双击“' + archive.launcher + '”打开，关闭命令窗口即可停止本地服务。')
-    warnings.push(...portableHtmlWarnings(closure))
+    warnings.push(...archive.warnings, ...portableHtmlWarnings(captured.closure))
   }
   const bytes = archive?.bytes ?? await preparePortableHtml(captured, warnings, options)
   // Describe this exact capture after successful packaging. Never reread the workspace

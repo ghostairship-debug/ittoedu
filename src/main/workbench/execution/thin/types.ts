@@ -41,7 +41,7 @@ export type AuthorStep = { kind: 'draft' | 'submit' | 'repair' }
 export type VisualReview = import('zod').infer<typeof import('./nodeSchemas').nodeSchemas.main_session.review_visual>
 export type Handoff = Produce | (DeliveryPlan & { action: 'deliver' }) | { action: 'open_task'; instruction: string }
   | (VisualReview & { action: 'visual_review' })
-export type TargetKind = 'source' | 'html-offline' | 'playback-html' | 'mp4'
+export type TargetKind = 'source' | 'html-offline' | 'web-package' | 'playback-html' | 'mp4'
 export interface DeliveryOperation {
   source?: { path: string; digest: string }
   companion?: string

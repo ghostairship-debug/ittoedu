@@ -410,7 +410,9 @@ export class ThinExecutionGraph {
       : handoff.mode === 'office' || handoff.mode === 'glx' ? handoff.mode : undefined
     const native = kind && await host.nativeAuthor?.(handoff, kind)
     if (kind && !native) throw new Error('没有接入原生作者 ' + kind)
-    const { workflow, rounds, reportOnly, ...plan } = handoff
+    const { workflow, rounds, reportOnly, offline, playback, mp4, ...authorPlan } = handoff
+    const { workflow: _w, rounds: _r, reportOnly: _ro, ...plan } = handoff
+    const reservedDerivedPaths = [offline, playback, mp4].filter((p): p is string => !!p)
     const observation = authorObservation(handoff)
     const reviewing = state.authorCheck
     const noVision = !repairRounds && !native && observation !== 'none' && (host.authorCanObserve ?? host.canObserve) === false
@@ -419,6 +421,7 @@ export class ThinExecutionGraph {
       ? { kind: 'draft' as const } : authorStep(handoff, !!reviewing)
     const tools = new HostNodeTools(host, runId, 'author', handoff.to, session,
       { ...plan, native, referenceTools: refs?.tools, priorCommits: state.commits, step,
+        reservedDerivedPaths,
         checkOnDelivery: handoff.save !== false && (observation === 'none' || !!reportOnly) }, this.generatedImages)
     const diff = native ? '' : await humanChanges(session, name => tools.snapshot(name, signal))
     let prompt: UserMessage
@@ -435,7 +438,7 @@ export class ThinExecutionGraph {
     } else {
       const facts = native || repairRounds ? '' : await tools.environmentFacts(session.messages.length > 0, signal)
       const brief = repairRounds ? '按宿主事实修复：' + JSON.stringify(delivery?.targets.filter(t => t.error))
-        : [promptText, JSON.stringify(plan)].filter(Boolean).join('\n')
+        : [promptText, JSON.stringify(authorPlan)].filter(Boolean).join('\n')
       prompt = user([brief + diff, facts, ...state.pendingSteer].filter(Boolean).join('\n'),
         repairRounds ? undefined : images, repairRounds ? undefined : refs?.userParts ?? input.userParts)
     }
@@ -487,7 +490,13 @@ export class ThinExecutionGraph {
     const delivery = await new HostDeliveryCoordinator(host).deliver(runId, handoff, {
       signal, commits, conflicts, previous: state.delivery,
     })
-    const update = { delivery }
+    const deliveredDerived = new Set(delivery.targets
+      .filter(t => t.kind !== 'source' && t.status === 'delivered')
+      .map(t => normalizeWorkspacePath(t.destination)))
+    const unresolved = deliveredDerived.size
+      ? state.unresolved.filter(issue => issue.unknown || !deliveredDerived.has(issue.target))
+      : state.unresolved
+    const update = { delivery, ...(unresolved !== state.unresolved && { unresolved }) }
     if (delivery.status === 'partial') {
       const entryCommit = state.commits.find(c => sameWorkspacePath(c.path, projectPath(host.workspaceRoot, handoff.to)))
       const savedConflict = (state.delivery?.targets.some(t => t.kind === 'source' && t.status === 'delivered')

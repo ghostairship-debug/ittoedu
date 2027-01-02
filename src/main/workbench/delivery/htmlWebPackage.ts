@@ -10,20 +10,40 @@ import { resolveHtmlBase, resolveSitePath } from '../../../shared/html/resourceP
 import { encodePortableHtml } from '../../../shared/html/sourceEncoding'
 import { safeSourceRelative } from '../documentSourceResources'
 
-// Inspect executable code only. Ordinary relative media, including images in
-// a page with a canvas, can be opened directly without a local server.
-export function webPackageRequirements(html: string, files: ReadonlyMap<string, Uint8Array>) {
-  const { tokens } = scanHtmlSource(html)
-  const base = resolveHtmlBase('', baseAttribute(tokens)?.decodedValue ?? '')
-  let firstImage: string | null = null
-  const paths = new Set<string>(), scripts = new Set<string>(), images = new Map<string, string>()
-  const local = (url?: string | null, dir = base) => url && dir !== null ? resolveSitePath(dir, url) : null
-  function requireFile(path: string | null, script = false) {
+function docDir(path: string) {
+  const slash = path.lastIndexOf('/')
+  return slash >= 0 ? path.slice(0, slash) : ''
+}
+
+function isStaticLocalLink(url?: string | null) {
+  if (!url) return false
+  const trimmed = url.trim()
+  if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('//')) return false
+  if (/^[a-z][\w+.-]*:/i.test(trimmed)) return false
+  return true
+}
+
+// Inspect executable code and static authorized links across the entry page
+// and every reached HTML subpage, resolving URLs against each document/Worker base.
+function inspectWebPackage(html: string, files: ReadonlyMap<string, Uint8Array>) {
+  const serverPaths = new Set<string>()
+  const requiredPaths = new Set<string>()
+  const optionalLinks = new Set<string>()
+  const docScripts = new Map<string, string>() // scriptPath -> owning document base
+  const workerScripts = new Set<string>()
+  const inspectedDocs = new Set<string>()
+  const inspectedScripts = new Set<string>()
+
+  const local = (url: string | null | undefined, dir: string | null) => url && dir !== null ? resolveSitePath(dir, url) : null
+
+  function requireServerFile(path: string | null, kind?: 'script' | 'worker') {
     if (!path) return
-    paths.add(path)
-    if (script) scripts.add(path)
+    serverPaths.add(path)
+    requiredPaths.add(path)
+    if (kind === 'worker') workerScripts.add(path)
   }
-  function inspect(code: string, dir = base) {
+
+  function inspectCode(code: string, scriptDir: string | null, fetchBase: string | null, images: Map<string, string>, firstImage: string | null, isWorker: boolean) {
     const root = parseSourceSyntax(code)
     if (!root) return
     const { bindingOf, allNodes, writes } = indexJavaScriptReferences(root)
@@ -34,9 +54,9 @@ export function webPackageRequirements(html: string, files: ReadonlyMap<string, 
       const node = value(arg)
       if (node?.type === 'NewExpression' && name(node.callee as Node) === 'URL') {
         const [path, owner] = node.arguments as Node[]
-        return local(literal(path), owner && propertyName(owner) === 'url' ? dir : base)
+        return local(literal(path), owner && propertyName(owner) === 'url' ? scriptDir : fetchBase)
       }
-      return local(literal(node))
+      return local(literal(node), fetchBase)
     }
     const imagePath = (arg: Node) => {
       const image = value(arg)
@@ -53,64 +73,146 @@ export function webPackageRequirements(html: string, files: ReadonlyMap<string, 
     for (const node of allNodes) {
       if (node.type === 'ImportExpression' || node.type === 'ImportDeclaration' || node.type.startsWith('Export') && node.source) {
         const ref = literal(node.source as Node)
-        if (ref && /^\.{0,2}\//.test(ref)) requireFile(local(ref, dir), true)
+        if (ref && /^\.{0,2}\//.test(ref)) {
+          const resolved = local(ref, scriptDir)
+          if (resolved) {
+            requireServerFile(resolved, isWorker ? 'worker' : undefined)
+            if (!isWorker && fetchBase !== null && !docScripts.has(resolved)) docScripts.set(resolved, fetchBase)
+          }
+        }
       }
       if (node.type !== 'CallExpression' && node.type !== 'NewExpression') continue
       const callee = node.callee as Node, args = node.arguments as Node[], fn = name(callee)
       const receiver = callee.object as Node
       const global = receiver ? ['window', 'self', 'globalThis'].includes(String(receiver.name)) && !bindingOf(receiver) : !bindingOf(callee)
-      if (fn === 'fetch' && global) requireFile(url(args[0]))
-      if (fn === 'open' && receiver && name(value(receiver).callee as Node) === 'XMLHttpRequest') requireFile(url(args[1]))
+      if (fn === 'fetch' && global) requireServerFile(url(args[0]))
+      if (fn === 'open' && receiver && name(value(receiver).callee as Node) === 'XMLHttpRequest') requireServerFile(url(args[1]))
       if (node.type === 'NewExpression' && global && (fn === 'Worker' || fn === 'SharedWorker')
-        || fn === 'addModule' && name(receiver) === 'audioWorklet') requireFile(url(args[0]), true)
-      if (fn === 'importScripts' && global) for (const arg of args) requireFile(local(literal(arg), dir), true)
-      if (fn === 'drawImage' || fn === 'createPattern') requireFile(imagePath(args[0]))
-      if (fn === 'texImage2D' || fn === 'texSubImage2D') requireFile(imagePath(args.at(-1)!))
+        || fn === 'addModule' && name(receiver) === 'audioWorklet') requireServerFile(url(args[0]), 'worker')
+      if (fn === 'importScripts' && global) for (const arg of args) requireServerFile(local(literal(arg), scriptDir), 'worker')
+      if (fn === 'drawImage' || fn === 'createPattern') requireServerFile(imagePath(args[0]))
+      if (fn === 'texImage2D' || fn === 'texSubImage2D') requireServerFile(imagePath(args.at(-1)!))
     }
   }
-  const inline: string[] = []
-  let templates = 0
-  for (const [index, token] of tokens.entries()) {
-    if (token.name === 'template') templates += token.kind === 'start-tag' ? 1 : -1
-    if (templates || token.kind !== 'start-tag') continue
-    const attr = (name: string) => token.attributes?.find(a => a.name === name)?.decodedValue
-    const src = local(attr('src'))
-    if (token.name === 'img' && src) {
-      firstImage ??= src
-      if (attr('id')) images.set(attr('id')!, src)
+
+  function inspectHtml(source: string, pagePath: string) {
+    if (inspectedDocs.has(pagePath)) return
+    inspectedDocs.add(pagePath)
+    const { tokens } = scanHtmlSource(source)
+    const base = resolveHtmlBase(docDir(pagePath), baseAttribute(tokens)?.decodedValue ?? '')
+    let firstImage: string | null = null
+    const images = new Map<string, string>()
+    const inline: string[] = []
+    let templates = 0
+    for (const [index, token] of tokens.entries()) {
+      if (token.name === 'template') templates += token.kind === 'start-tag' ? 1 : -1
+      if (templates || token.kind !== 'start-tag') continue
+      const attr = (name: string) => token.attributes?.find(a => a.name === name)?.decodedValue
+      const src = local(attr('src'), base)
+      if (token.name === 'img' && src) {
+        firstImage ??= src
+        if (attr('id')) images.set(attr('id')!, src)
+        requiredPaths.add(src)
+      } else if ((token.name === 'iframe' || token.name === 'audio' || token.name === 'video' || token.name === 'source') && src) {
+        requiredPaths.add(src)
+      } else if (token.name === 'link') {
+        const href = local(attr('href'), base)
+        if (href) requiredPaths.add(href)
+      } else if (token.name === 'a' || token.name === 'area') {
+        const rawHref = attr('href')
+        if (isStaticLocalLink(rawHref)) {
+          const href = local(rawHref, base)
+          if (href) optionalLinks.add(href)
+        }
+      }
+      if (token.name !== 'script') continue
+      const type = javascriptKind(attr('type') ?? null)
+      if (type === 'other') continue
+      if (src) {
+        requiredPaths.add(src)
+        if (base !== null && !docScripts.has(src)) docScripts.set(src, base)
+        if (type === 'module') serverPaths.add(src)
+      } else if (!attr('src') && tokens[index + 1]?.rawKind === 'script') {
+        const span = tokens[index + 1].span
+        inline.push(source.slice(span.start, span.end))
+      }
     }
-    if (token.name !== 'script') continue
-    const type = javascriptKind(attr('type') ?? null)
-    if (type === 'other') continue
-    if (src) {
-      scripts.add(src)
-      if (type === 'module') requireFile(src)
-    } else if (!attr('src') && tokens[index + 1]?.rawKind === 'script') {
-      const span = tokens[index + 1].span
-      inline.push(html.slice(span.start, span.end))
+    for (const code of inline) inspectCode(code, base, base, images, firstImage, false)
+  }
+
+  inspectHtml(html, '')
+  for (const [name, bytes] of files) {
+    if (/\.html?$/i.test(name)) inspectHtml(new TextDecoder().decode(bytes), name)
+  }
+
+  let progress = true
+  while (progress) {
+    progress = false
+    for (const [scriptPath, fetchBase] of [...docScripts]) {
+      const key = 'doc:' + scriptPath
+      if (inspectedScripts.has(key)) continue
+      const bytes = files.get(scriptPath)
+      if (!bytes) continue
+      inspectedScripts.add(key)
+      progress = true
+      inspectCode(new TextDecoder().decode(bytes), docDir(scriptPath), fetchBase, new Map(), null, false)
+    }
+    for (const workerPath of [...workerScripts]) {
+      const key = 'worker:' + workerPath
+      if (inspectedScripts.has(key)) continue
+      const bytes = files.get(workerPath)
+      if (!bytes) continue
+      inspectedScripts.add(key)
+      progress = true
+      const dir = docDir(workerPath)
+      inspectCode(new TextDecoder().decode(bytes), dir, dir, new Map(), null, true)
     }
   }
-  for (const code of inline) inspect(code)
-  for (const path of scripts) {
-    const bytes = files.get(path)
-    if (bytes) inspect(new TextDecoder().decode(bytes), path.slice(0, Math.max(0, path.lastIndexOf('/'))))
-  }
-  return { server: paths.size > 0, paths }
+
+  const paths = new Set<string>([...serverPaths, ...requiredPaths])
+  return { server: serverPaths.size > 0, serverPaths, paths, optionalLinks }
+}
+
+export function webPackageRequirements(html: string, files: ReadonlyMap<string, Uint8Array>) {
+  const { server, serverPaths } = inspectWebPackage(html, files)
+  return { server, paths: serverPaths }
 }
 
 export async function htmlWebPackage(html: string, captured: ReadonlyMap<string, Uint8Array>,
-  read: (path: string) => Promise<Uint8Array | undefined>) {
+  read: (path: string) => Promise<Uint8Array | undefined>,
+  transformSubpage?: (path: string, html: string, files: ReadonlyMap<string, Uint8Array>) => Promise<string>) {
   const files = new Map(captured)
+  const warnings: string[] = []
+  const missingLinks = new Set<string>()
   let plan
   for (;;) {
-    plan = webPackageRequirements(html, files)
-    const missing = [...plan.paths].filter(path => !files.has(path))
-    if (!missing.length) break
-    for (const path of missing) {
-      const bytes = await read(safeSourceRelative(path))
-      if (!bytes) throw new Error('网页包缺少文件 ' + path)
-      files.set(path, bytes)
+    plan = inspectWebPackage(html, files)
+    const missingRequired = [...plan.paths].filter(p => !files.has(p))
+    const missingOptional = [...plan.optionalLinks].filter(p => !files.has(p) && !missingLinks.has(p) && p !== 'index.html')
+    if (!missingRequired.length && !missingOptional.length) break
+    for (const p of missingRequired) {
+      const bytes = await read(safeSourceRelative(p))
+      if (!bytes) throw new Error('网页包缺少文件 ' + p)
+      files.set(p, bytes)
     }
+    for (const p of missingOptional) {
+      const bytes = await read(safeSourceRelative(p)).catch(() => undefined)
+      if (!bytes) {
+        missingLinks.add(p)
+        warnings.push('链接目标未纳入网页包（缺失或不在授权范围内）：' + p)
+      } else {
+        files.set(p, bytes)
+      }
+    }
+  }
+  if (transformSubpage) {
+    for (const [name, bytes] of [...files]) {
+      if (!/\.html?$/i.test(name)) continue
+      const original = new TextDecoder().decode(bytes)
+      const updated = await transformSubpage(name, original, files)
+      if (updated !== original) files.set(name, encodePortableHtml(updated))
+    }
+    plan = inspectWebPackage(html, files)
   }
   const entries: Record<string, Uint8Array> = Object.create(null)
   entries['index.html'] = encodePortableHtml(html)
@@ -120,7 +222,7 @@ export async function htmlWebPackage(html: string, captured: ReadonlyMap<string,
     if (Object.hasOwn(entries, name.toLowerCase())) throw new Error('网页包入口与依赖重名 ' + name)
     entries[safeSourceRelative(name)] = bytes
   }
-  return { bytes: zipSync(entries, { level: 1 }), files, launcher: plan.server ? launcher : undefined }
+  return { bytes: zipSync(entries, { level: 1 }), files, launcher: plan.server ? launcher : undefined, warnings }
 }
 
 // Windows PowerShell is built in. An ephemeral loopback socket needs no

@@ -142,8 +142,9 @@ export class HostDeliveryCoordinator {
     validateDeliveryPaths(plan, root)
     const { signal, previous, only, commits = [], conflicts = [] } = options
     const source = projectPath(root, plan.to)
+    const offlineKind: TargetKind = plan.offline && /\.zip$/i.test(plan.offline) ? 'web-package' : 'html-offline'
     const goals: [TargetKind, string | undefined][] = [
-      ['source', plan.to], ['html-offline', plan.offline], ['mp4', plan.mp4], ['playback-html', plan.playback],
+      ['source', plan.to], [offlineKind, plan.offline], ['mp4', plan.mp4], ['playback-html', plan.playback],
     ]
     const targets: TargetReceipt[] = []
     const record = async (target: TargetReceipt) => {
@@ -280,7 +281,7 @@ export class HostDeliveryCoordinator {
         let settings = movieSettings(receipt)
         // A continuation may name just the missing file. Require an explicit
         // pair in this task's journal, then verify the same source and output.
-        if (!companion && !receipt && !keep && kind !== 'html-offline') {
+        if (!companion && !receipt && !keep && kind !== 'html-offline' && kind !== 'web-package') {
           const other = kind === 'mp4' ? 'playback-html' : 'mp4'
           const paired = this.host.priorDeliveries?.find(op => op.kind === other && sameWorkspacePath(op.companion, destination))
           if (paired) {
@@ -300,7 +301,7 @@ export class HostDeliveryCoordinator {
       }
       if (inherited) video = inherited
       for (const { kind, destination, receipt, keep, companion } of queue) {
-        if (mismatch && kind !== 'html-offline' && receipt?.status !== 'failed') {
+        if (mismatch && kind !== 'html-offline' && kind !== 'web-package' && receipt?.status !== 'failed') {
           await record(failure(kind, destination, mismatch + '，已保留原成品，请沿用原版本与规格或另选目标重新交付一对'))
           continue
         }
@@ -310,7 +311,7 @@ export class HostDeliveryCoordinator {
         let operationId: string | undefined
         let target: TargetReceipt
         try {
-          if (kind !== 'html-offline' && video?.duration === undefined) {
+          if (kind !== 'html-offline' && kind !== 'web-package' && video?.duration === undefined) {
             // The renderer reads the registered film clock, including computed durations.
             const { observeWork } = await import('../hostObserveService.js')
             const probe = await observeWork({ host: this.host.documents, snapshot, signal, samplePageFrames: this.host.samplePageFrames, times: [0] })
@@ -323,7 +324,7 @@ export class HostDeliveryCoordinator {
           }
           signal?.throwIfAborted()
           const request = { ...pinned, runId, expectedRevision: revision, destination, format: kind,
-            ...(kind !== 'html-offline' && { options: video }) }
+            ...(kind !== 'html-offline' && kind !== 'web-package' && { options: video }) }
           await this.host.authorize(destination, 'write', runId)
           signal?.throwIfAborted()
           const requestDigest = documentDigest(request)
@@ -334,7 +335,7 @@ export class HostDeliveryCoordinator {
           signal?.throwIfAborted()
           const result = await delivery.export({ ...request, operationId, requestDigest })
           const conflict = result.status === 'written' && (result.exportedRevision !== revision || result.currentRevision !== revision)
-          const silent = kind !== 'html-offline' && (video?.audio ?? result.video?.audio) === true && result.hasAudio === false
+          const silent = kind !== 'html-offline' && kind !== 'web-package' && (video?.audio ?? result.video?.audio) === true && result.hasAudio === false
           const failureCode = conflict ? 'write-conflict' : result.playbackMissing?.length ? 'missing-resource'
             : silent ? 'missing-audio' : result.failureCode
           const error = result.status !== 'written' || !result.path ? result.reason || '未写出目标'

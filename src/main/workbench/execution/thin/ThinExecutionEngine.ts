@@ -630,7 +630,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
         }
         const destination = args.destination ?? fact?.path ?? (tool.hostExpectedDocument && record.documentPaths?.[tool.hostExpectedDocument.documentId])
         const kind = name === 'document.export' ? args.format : 'source'
-        if (!destination || kind !== 'source' && kind !== 'html-offline' && kind !== 'mp4' && kind !== 'playback-html') continue
+        if (!destination || kind !== 'source' && kind !== 'html-offline' && kind !== 'web-package' && kind !== 'mp4' && kind !== 'playback-html') continue
         const operationId = gatewaySave ? this.options.gateway.operationIdentity(runId, tool.callId) : tool.providerCallId
         operations.push({ runId, operationId, destination, kind, source: args.source, companion: args.companion, requestDigest: args.requestDigest ?? '',
           revision: args.revision ?? tool.hostExpectedDocument?.revision ?? fact?.currentRevision ?? 0, fact })

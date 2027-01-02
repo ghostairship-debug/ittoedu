@@ -23,7 +23,7 @@ import type { ModelJsonObject } from '../../../../shared/workbench/modelProvider
 import { localSoundCues, localSoundNotation } from '../../../../shared/workbench/localSoundCues'
 import { nodeSchemas, produceModeGuide, type AuthorCheck } from './nodeSchemas'
 import { mediaFileInput, wavDuration } from '../../admittedMediaResource'
-import { usesPackage } from '../../htmlImport/packagedModules'
+import { packageBuiltinRuntime, stripBuiltinRuntime, usesPackage } from '../../htmlImport/packagedModules'
 import { transcodeGeneratedImage } from '../../images/imageTranscode'
 import { MediaSubmissionError, type MediaGenerateInput, type MediaStartResult } from '../../media/MediaCapabilityService'
 import { contactSheetFrameBudget, stitchContactSheets } from '../contactSheet'
@@ -187,6 +187,7 @@ export class HostNodeTools {
   private readonly files: AuthorSession['files']
   private readonly mediaAliases: Record<string, string>
   private readonly draftOnly: boolean
+  private readonly reservedDerivedPaths = new Set<string>()
   private readonly priorDrafts = new Map<string, SourceCommit>()
 
   constructor(private readonly host: ThinHost, private readonly runId: string,
@@ -196,11 +197,14 @@ export class HostNodeTools {
       drafts?: Map<string, string>; observation?: VisualReview; priorCommits?: SourceCommit[]
       step?: AuthorStep; checkOnDelivery?: boolean
       referenceTools?: ThinHost['mainTools']
+      reservedDerivedPaths?: string[]
     } = {},
     private readonly generatedImages = new Set<string>()) {
     this.checkOnDelivery = !!options.checkOnDelivery
     this.files = session?.files ?? {}
     this.mediaAliases = session ? session.mediaAliases ??= {} : {}
+    for (const derived of options.reservedDerivedPaths ?? [])
+      this.reservedDerivedPaths.add(normalizeWorkspacePath(projectPath(host.workspaceRoot, derived)))
     for (const commit of options.priorCommits ?? []) if (commit.untitled) this.priorDrafts.set(normalizeWorkspacePath(commit.path), commit)
     this.draftOnly = node === 'author' && options.save === false
     const simple = options.mode === 'html' && !options.mp4
@@ -550,9 +554,12 @@ export class HostNodeTools {
 
   // Read, diff, patch and fragment offsets all use this same view of a revision.
   private authorView(name: string, doc: DocumentSnapshot) {
-    const view = /\.html?$/i.test(name) && this.host.attachments
-      ? this.host.attachments.view(doc.model.source, this.mediaAliases) : undefined
-    return { doc: view ? { ...doc, model: { ...doc.model, source: view.source } } : doc, slots: view?.slots }
+    const html = /\.html?$/i.test(name)
+    const stripped = html ? stripBuiltinRuntime(doc.model.source) : doc.model.source
+    const view = html && this.host.attachments
+      ? this.host.attachments.view(stripped, this.mediaAliases) : undefined
+    const source = view ? view.source : stripped
+    return { doc: source !== doc.model.source ? { ...doc, model: { ...doc.model, source } } : doc, slots: view?.slots }
   }
 
   private isGrantedUntitled(name?: string) {
@@ -679,8 +686,10 @@ export class HostNodeTools {
   private async prepareSource(name: string, source: string, signal: AbortSignal, slots?: Map<string, string>, ranges?: { from: number; to: number }[]) {
     if (!/\.html?$/i.test(name)) return { source, ranges, tags: [], next: source }
     const prepared = await this.completeAudio(name, source, signal, ranges)
-    const next = await this.host.attachments?.bind(prepared.source, signal,
+    const bound = await this.host.attachments?.bind(prepared.source, signal,
       { aliases: this.mediaAliases, slots, ranges: prepared.ranges }) ?? prepared.source
+    // Reversible single-file assembly for built-in guoling/film and guoling/voice imports.
+    const next = packageBuiltinRuntime(bound)
     return { ...prepared, next }
   }
 
@@ -746,6 +755,9 @@ export class HostNodeTools {
 
   private async commitEdit(input: Edit, signal: AbortSignal, repair: boolean) {
     signal.throwIfAborted()
+    const resolvedTarget = normalizeWorkspacePath(projectPath(this.host.workspaceRoot, input.to))
+    if (this.reservedDerivedPaths.has(resolvedTarget))
+      throw new Error('此路径为宿主派生成品目标，仅编辑原稿，宿主会在交稿后自动导出：' + input.to)
     if (input.done) {
       // Yield one microtask so sibling parallel media calls in the same batch register first.
       await Promise.resolve()

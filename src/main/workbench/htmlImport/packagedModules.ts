@@ -74,14 +74,45 @@ function mappedByPage(maps: DefaultTreeAdapterTypes.Element[], key: string) {
   return false
 }
 
-function mapping(imports: Record<string, string>) {
-  return '<script type="importmap">' + JSON.stringify({ imports }).replaceAll('<', '\\u003c') + '</script>'
+function mapping(imports: Record<string, string>, runtime = false) {
+  return `<script type="importmap"${runtime ? ' data-guoling-runtime="importmap"' : ''}>` + JSON.stringify({ imports }).replaceAll('<', '\\u003c') + '</script>'
+}
+
+const RUNTIME_IMPORTMAP_RE = /<script\b[^>]*\bdata-guoling-runtime=(["'])importmap\1[^>]*>[\s\S]*?<\/script>/gi
+
+/** Strip only the reversible host-injected runtime importmap when projecting source to an author. */
+export function stripBuiltinRuntime(html: string): string {
+  return html.includes('data-guoling-runtime') ? html.replace(RUNTIME_IMPORTMAP_RE, '') : html
+}
+
+/** Reversible single-file assembly for built-in guoling/film and guoling/voice imports.
+ * Leaves author code, formatting, and custom importmaps completely untouched. */
+export function packageBuiltinRuntime(html: string): string {
+  if (!/guoling\/(?:film|voice)/i.test(html)) return html
+  const clean = stripBuiltinRuntime(html)
+  const { maps, modules, headEnd } = scripts(clean)
+  const imports: Record<string, string> = Object.create(null)
+  let at = clean.length
+  for (const node of modules) {
+    if (node.attrs.some(attr => attr.name === 'src')) continue
+    for (const key of importsIn(scriptText(node))) {
+      if (key !== 'guoling/film' && key !== 'guoling/voice') continue
+      if (imports[key] || mappedByPage(maps, key)) continue
+      const library = Buffer.from(key === 'guoling/voice' ? voiceModule() : filmModule())
+      imports[key] = 'data:text/javascript;base64,' + library.toString('base64')
+      at = Math.min(at, node.sourceCodeLocation!.startOffset)
+    }
+  }
+  if (at === clean.length) return clean
+  if (headEnd !== undefined) at = Math.min(at, headEnd)
+  return clean.slice(0, at) + mapping(imports, true) + clean.slice(at)
 }
 
 export type RawTextReader = (filename: string) => Promise<string>
 
 type PackageOptions = Omit<ThirdPartyModuleOptions, 'entry'> & {
   readModule?: (path: string) => Promise<string | undefined>
+  baseDir?: string
 }
 
 function importsIn(code: string) {
@@ -117,7 +148,9 @@ const oldFilmBundles = new Set([
 export async function packageHtmlModules(html: string, readText?: RawTextReader, entry?: string,
   options: PackageOptions = {}): Promise<string> {
   if (!/module|import/i.test(html)) return html
-  const { maps, modules, ids, headEnd, base } = scripts(html)
+  if (html.includes('data-guoling-runtime')) html = stripBuiltinRuntime(html)
+  const { maps, modules, ids, headEnd, base: rawBase } = scripts(html)
+  const base = options.baseDir ? resolveHtmlBase(options.baseDir, rawBase ?? '') : rawBase
   if (html.includes('guoling/film')) for (const map of maps) {
     const location = map.sourceCodeLocation
     if (!location?.startTag || !location.endTag) continue
@@ -156,7 +189,10 @@ export async function packageHtmlModules(html: string, readText?: RawTextReader,
       keys.add(key)
       if (/^(?:\.{1,2}\/|\/)/.test(key)) await follow(base, key)
     }
-    for (const key of keys) {
+    // Resolve pinned core packages (e.g. three@0.170.0) before subpaths (three@0.170.0/add.js)
+    // so bare `three` inside an addon binds to the exact pinned version instead of host three.
+    const orderedKeys = [...keys].sort((a, b) => Number(a.includes('/')) - Number(b.includes('/')))
+    for (const key of orderedKeys) {
       const file = readText && base !== null && rawFile(key) && resolveSitePath(base, key)
       const builtin = key === 'three' || key === 'guoling/film' || key === 'guoling/voice'
       const externalPkg = !file && !builtin && isBarePackageSpecifier(key)
@@ -173,8 +209,20 @@ export async function packageHtmlModules(html: string, readText?: RawTextReader,
         const library = await resolveThirdPartyModule(key, { ...options, entry })
         if (!library) continue
         imports[key] = 'data:text/javascript;base64,' + library.toString('base64')
-        if (/^three(?:@[^/]+)?\//.test(key) && !imports.three && !mappedByPage(maps, 'three'))
-          imports.three = 'data:text/javascript;base64,' + (await threeModule()).toString('base64')
+        const threeAddon = /^three(?:@([^/]+))?\//.exec(key)
+        if (threeAddon && !imports.three && !mappedByPage(maps, 'three')) {
+          const pinned = threeAddon[1]
+          if (pinned) {
+            const coreKey = 'three@' + pinned
+            if (imports[coreKey]) imports.three = imports[coreKey]
+            else {
+              const core = await resolveThirdPartyModule(coreKey, { ...options, entry })
+              if (core) imports.three = 'data:text/javascript;base64,' + core.toString('base64')
+            }
+          } else {
+            imports.three = 'data:text/javascript;base64,' + (await threeModule()).toString('base64')
+          }
+        }
         at = Math.min(at, node.sourceCodeLocation!.startOffset)
         continue
       }

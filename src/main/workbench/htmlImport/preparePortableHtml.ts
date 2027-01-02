@@ -175,11 +175,32 @@ export function embedHtmlMedia(source: string, closure: ExtractHtmlResourcesResu
     if (handled.size) htmlSource = patchHtmlAuthoringRecords(htmlSource, records)
     else if (offline) htmlSource = refreshHtmlAuthoringConsumer(htmlSource)
   }
+  // Detect CSP policies that block inline scripts (e.g. script-src 'none') so
+  // script-based media deduplication never strips real inline data URLs.
+  const blocksInlineScript = (() => {
+    if (!/content-security-policy/i.test(htmlSource)) return false
+    for (const token of scanHtmlSource(htmlSource).tokens) {
+      if (token.kind !== 'start-tag' || token.name !== 'meta') continue
+      const equiv = token.attributes?.find(a => a.name === 'http-equiv')?.decodedValue?.trim().toLowerCase()
+      if (equiv !== 'content-security-policy') continue
+      const content = token.attributes?.find(a => a.name === 'content')?.decodedValue ?? ''
+      const directives = new Map<string, string>()
+      for (const part of content.split(';')) {
+        const trimmed = part.trim()
+        if (!trimmed) continue
+        const [name, ...rest] = trimmed.split(/\s+/)
+        if (name) directives.set(name.toLowerCase(), rest.join(' ').toLowerCase())
+      }
+      const policy = directives.get('script-src-elem') ?? directives.get('script-src') ?? directives.get('default-src')
+      if (policy !== undefined && !policy.includes("'unsafe-inline'")) return true
+    }
+    return false
+  })()
   // Keep the author copy untouched. A reader stores shared URLs in static
   // CSS so styles work before scripting. Parser-blocking setters run at the
   // element's own position, before even a following classic script or film().
   const shared = new Map<string, string>()
-  if (portable) for (const resource of resources) {
+  if (portable && !blocksInlineScript) for (const resource of resources) {
     if ((resource.origins?.length ?? 0) < 2 || !/^(image|audio|video)\//.test(resource.mediaType)) continue
     shared.set(resource.key, 'media-' + resource.key.slice(0, 16))
   }
