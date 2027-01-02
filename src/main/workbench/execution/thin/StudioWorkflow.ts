@@ -23,7 +23,7 @@ import { resolveJobArtifactSource } from '../../../../core/tools/HostArtifactToo
 import { errorMessage, isObject } from '../executors/types'
 import { projectPath } from './HostDeliveryCoordinator'
 import { HostNodeTools, result, tool } from './HostNodeTools'
-import { nodeSchemas } from './nodeSchemas'
+import { candidatePatch, nodeSchemas } from './nodeSchemas'
 import type { ThinExecutionGraph } from './ThinExecutionGraph'
 import type { ThinExecutionEngineOptions } from './ThinExecutionEngine'
 import type { TurnJournal } from './TurnJournal'
@@ -135,7 +135,7 @@ async function produce(node: Worker, brief: unknown, graph: ThinExecutionGraph, 
     }
     tools.push(tool('write', '写入候选文件，完成时传 done:true。', nodeSchemas.author.write,
       ({ to, text, done }) => put(to, text, done)),
-    tool('patch', '按唯一原文局改本节点的候选文件。', nodeSchemas.author.patch, async ({ to, changes, done }) => {
+    tool('patch', '按唯一原文局改本节点的候选文件。', candidatePatch, async ({ to, changes, done }) => {
       const source = drafts.get(to)
       if (source === undefined) throw new Error('尚未写入候选文件 ' + to)
       const plan = await planSourceEdit({ filename: to, source, base: source, operationId: randomUUID(), version: node.id,

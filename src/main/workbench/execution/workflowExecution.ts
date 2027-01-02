@@ -16,6 +16,7 @@ import type { DocumentToolGateway } from '../../../core/tools/DocumentToolGatewa
 import { prepareExistingGlxSlides, prepareGlxWorkflowCreation, resolveGlxWorkflowSources } from './creationWorkflow'
 import { projectModelDeliveryValue } from './ExecutionContextProjection'
 import { resolveWorkflowInput, workflowNodeComplete } from './workflowGraph'
+import { replyCodeBlocks } from '../../../shared/html/htmlReplyCandidates'
 import { isolatedMaterials } from './materialHandoff'
 import { tableAuthorInput } from './tableWorkflow'
 
@@ -333,9 +334,24 @@ const searchEvidence = z.object({
   }),
 })
 
+// The candidate owns the downstream file. Keep the original reply for explicit references.
+function workerProjection(value: unknown) {
+  if (!value || typeof value !== 'object' || !('data' in value) || !value.data || typeof value.data !== 'object') return value
+  const { text, ...data } = value.data as { text?: string; candidates?: { text?: string }[] }
+  if (!text || typeof text !== 'string' || !Array.isArray(data.candidates) || data.candidates.length !== 1) return value
+  const body = data.candidates[0]?.text
+  if (body !== text) {
+    const block = replyCodeBlocks(text).next().value
+    if (!block || typeof block === 'number' || !/^(?:html?)?$/i.test(block.language) || block.source !== body
+      || text.slice(0, block.start).trim() || text.slice(block.end).trim()) return value
+  }
+  return { ...value, data }
+}
+
 function isolatedDependencyOutput(state: WorkflowState, id: string, sources: ReadonlyMap<string, ExecutionRunRecord>, recipient?: string): unknown {
   const value = workflowOutputValue(state, id, sources)
   const node = state.definition.nodes.find(candidate => candidate.id === id)
+  if (recipient && node?.kind === 'worker') return workerProjection(value)
   if (node?.kind !== 'tool' || value === undefined) return value
   if (recipient && node.call.name === 'office.create') return tableAuthorInput(recipient, node, value)
   if (node.call.name === 'web.search') {
@@ -414,7 +430,8 @@ export function workflowContextData(record: ExecutionRunRecord, sources: Readonl
       if (status.status !== 'succeeded' && !((edit || playback || save) && status.status === 'failed')) return []
       if (!edit && !playback && !save && node.kind !== 'worker' && state.definition.nodes.some(other => other.needs?.includes(node.id))) return []
       const budget = Math.max(1024, Math.floor(12000 / state.definition.nodes.length))
-      const value = edit ? projectEditSummary(workflowToolReceipt(status, sources))
+      const value = node.kind === 'worker' ? workerProjection(workflowOutputValue(state, node.id, sources))
+        : edit ? projectEditSummary(workflowToolReceipt(status, sources))
         : playback ? slidePlaybackSummary(workflowToolReceipt(status, sources))
           : save ? workflowToolReceipt(status, sources) : workflowOutputValue(state, node.id, sources)
       return [[node.id, { sourceId, output: projectOutput && sourceId

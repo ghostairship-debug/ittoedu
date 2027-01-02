@@ -46,6 +46,13 @@ export async function authorizedFile(host: ThinHost, runId: string, name: string
   return { file, exists: !!stat }
 }
 
+// Refreshing newly written dependencies advances a clean HTML session without
+// changing its saved source. Use the same saved-version proof as a cold reopen.
+export function matchesCommit(doc: DocumentSnapshot, commit: SourceCommit) {
+  return doc.documentId === commit.documentId && doc.revision === commit.revision
+    || !!commit.savedVersion && !doc.dirty && doc.binding.kind === 'file' && doc.binding.version === commit.savedVersion
+}
+
 export async function readSource(host: ThinHost, runId: string, name: string, signal?: AbortSignal, commit?: SourceCommit) {
   const { file, exists } = await authorizedFile(host, runId, name, 'read')
   if (sourceFileKind(file) === 'glx-v2') throw new Error('不能按源文改写 GLX')
@@ -177,9 +184,7 @@ export class HostDeliveryCoordinator {
     const pinned = { documentId, epoch, revision }
     const changed = (file: string, doc: DocumentSnapshot) => {
       const commit = binding(file)
-      if (!commit) return false
-      if (doc.documentId === commit.documentId) return doc.revision !== commit.revision
-      return !commit.savedVersion || doc.dirty || doc.binding.kind !== 'file' || doc.binding.version !== commit.savedVersion
+      return !!commit && !matchesCommit(doc, commit)
     }
     if (changed(source, snapshot)) return blocked('写入冲突，交稿后原稿又有修改', 'write-conflict')
     const stale = previous && prior('source')?.revision !== undefined && prior('source')?.revision !== revision

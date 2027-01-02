@@ -28,7 +28,7 @@ import { completeSoloAudio, type SoloAudio } from '../../src/main/workbench/exec
 import { MediaCapabilityService, MediaSubmissionError } from '../../src/main/workbench/media/MediaCapabilityService'
 import { LocalSoundMediaJobAdapter } from '../../src/main/workbench/media/LocalSoundMediaJobAdapter'
 import { AuthorSessionStore, ThinExecutionGraph, HostNodeTools, HostDeliveryCoordinator, createGuolingStreamFn,
-  computeMinimalHumanDiff, hasStablePrefix, providerMessages, piModel, type GuolingAssistant, type ThinHost,
+  computeMinimalHumanDiff, mediaKey, hasStablePrefix, providerMessages, piModel, type GuolingAssistant, type ThinHost,
   type ThinRuntimeOptions, type ThinRun } from '../../src/main/workbench/execution/thin'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import type { DeliveryExportReceipt } from '../../src/shared/workbench/documentDelivery'
@@ -347,6 +347,12 @@ it.each(['html', 'animation', 'project'] as const)('keeps observe outside %s aut
   expect(tools.projection.admittedNames.has('observe')).toBe(false)
   expect(tools.systemPrompt).toContain('write(done: true)')
   expect(tools.systemPrompt).toContain('import * as THREE')
+  expect(JSON.stringify([main.systemPrompt, tools.systemPrompt, tools.projection.apiTools]))
+    .not.toMatch(/常规单文件|先完成所需素材|尽量一次|切勿在 produce|不必强行|单页可在内联/)
+  expect(tools.systemPrompt).toContain('相对工程根目录')
+  expect(tools.systemPrompt).toContain('保留当前稿里的手改')
+  if (mode === 'animation') for (const contract of ["import { film } from 'guoling/film'; film(duration, (t, progress)", 'audio[src][data-at]', '绝不自写播放控件'])
+    expect(tools.systemPrompt).toContain(contract)
   if (mode !== 'html') expect(tools.tools.find(t => t.name === 'speak')?.description).toContain('不要猜测 voice')
 })
 
@@ -988,11 +994,10 @@ it.each(['throw', 'return'])('never retries speech with unknown submission outco
 })
 
 it('retains manual timing even when it equals the first recording length', () => {
-  const clips = (durationSeconds: number): SoloAudio[] => [{ kind: 'speech',
-    result: { kind: 'read', data: { status: 'written', relativePath: 'a.wav', durationSeconds } } }]
-  const first = completeSoloAudio('<audio src="a.wav" data-at="0" data-duration="1.5"></audio>', to, clips(1.5))
+  const clips = (duration: number) => new Map<string, SoloAudio>([['a.wav', { kind: 'speech', duration }]])
+  const first = completeSoloAudio('<audio src="a.wav" data-at="0" data-duration="1.5"></audio>', to, clips(1.5)).source
   expect(first).not.toContain('data-recorded-duration')
-  expect(completeSoloAudio(first, to, clips(5))).toContain('data-duration="1.5"')
+  expect(completeSoloAudio(first, to, clips(5)).source).toContain('data-duration="1.5"')
 })
 
 it.each(['full', 'partial'])('anchors an author %s read to its original object when the old quote moves', async basis => {
@@ -1352,6 +1357,173 @@ it.each([true, false])('finishes only after delivering a pending observe image (
   expect(sample).toHaveBeenCalledTimes(observe ? 1 : 0)
   expect(model.requests).toHaveLength(observe ? 3 : 2)
   if (observe) expect(JSON.stringify(model.requests[2]?.messages)).toContain(png)
+})
+
+const authorCall = (tools: HostNodeTools, name: string, input: Record<string, unknown>) =>
+  tools.brain.execute({ name, input, callId: randomUUID() }, new AbortController().signal)
+
+it.each(['same', 'independent', 'overlap', 'missing'])('corrects item 18 atomically against the rejected revision (%s)', async scenario => {
+  const f = await fixture()
+  const changes = Array.from({ length: 18 }, (_, i) => ({ old: '<p>原' + i + '</p>', text: '<p>改' + i + '</p>' }))
+  const original = '署名\n' + changes.map(c => c.old).join('\n')
+  await fs.writeFile(f.file(), original)
+  const tools = new HostNodeTools(f.host, 'patch', 'author', to)
+  await authorCall(tools, 'read', {})
+  tools.commitReadBaselines()
+  const doc = (await f.host.documents.readOpenedSource(f.file()))!
+  const read = () => f.host.documents.internalAPI.read(doc.documentId)
+  const patch = (input: object) => authorCall(tools, 'patch', { to, ...input, done: true })
+  const bad = await patch({ changes: [...changes.slice(0, 17), { old: '不存在', text: '改' }] })
+  const { data } = JSON.parse(bad.text)
+  expect(bad.details).toMatchObject({ receipt: { code: 'patch-mismatch', data: {
+    failed: [18], retry: expect.any(String), version: String(doc.revision) } } })
+  expect((await read()).model.source).toBe(original)
+  const live = scenario === 'overlap' ? original.replace('原0', '人工') : original.replace('署名', '用户手写署名')
+  if (scenario !== 'same') await f.host.documents.internalAPI.dispatch({ documentId: doc.documentId, epoch: doc.epoch,
+    baseRevision: doc.revision, operationId: randomUUID(), actor: 'human',
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: live } } })
+  if (scenario === 'missing') vi.spyOn(f.host.documents.registry.get(doc.documentId), 'readRevision').mockReturnValue(undefined)
+  const fixed = await patch({ retry: data.retry, omit: [18], changes: [changes[17]] })
+  if (scenario === 'overlap' || scenario === 'missing') {
+    expect(fixed.isError).toBe(true)
+    expect(fixed.text).toMatch(/未覆盖|基稿/)
+    expect((await read()).model.source).toBe(live)
+  } else {
+    expect(fixed.isError, fixed.text).toBeFalsy()
+    expect((await read()).model.source).toBe((scenario === 'same' ? '署名' : '用户手写署名') + '\n' + changes.map(c => c.text).join('\n'))
+    expect((await read()).revision).toBe(doc.revision + (scenario === 'same' ? 1 : 2))
+  }
+})
+
+it('reports every failed local quote, chains corrections and refuses an empty group', async () => {
+  const f = await fixture()
+  await fs.writeFile(f.file(), '<main>甲乙丙</main><aside>未读</aside>')
+  const tools = new HostNodeTools(f.host, 'partial', 'author', to)
+  await authorCall(tools, 'read', { end: 16 })
+  const patch = (input: object) => authorCall(tools, 'patch', { to, ...input })
+  const change = (old: string) => ({ old, text: old + '!' })
+  const first = JSON.parse((await patch({ changes: ['甲', '未读', '错'].map(change) })).text).data
+  expect(first.failed).toEqual([2, 3])
+  expect((await patch({ retry: first.retry, omit: [1, 2, 3] })).text).toContain('为空')
+  const second = JSON.parse((await patch({ retry: first.retry, omit: [2], changes: [change('乙')] })).text).data
+  expect(second.failed).toEqual([3])
+  expect(second.retry).not.toBe(first.retry)
+  expect((await patch({ retry: second.retry, omit: [3], changes: [change('丙')] })).isError).toBeFalsy()
+  expect((await f.host.documents.readOpenedSource(f.file()))?.model.source).toBe('<main>甲!乙!丙!</main><aside>未读</aside>')
+})
+
+it('keeps identical structured patch failures in Pi and the journal and accepts a retry-only followup', async () => {
+  const f = await fixture()
+  await fs.writeFile(f.file(), source)
+  const record: ExecutionRunRecord = { schemaVersion: 1, version: 0, createdAt: 1, updatedAt: 1, status: 'running',
+    input: { conversationId: 'c', taskId: 'task', instruction: '更正', documents: [], selection: api },
+    runId: 'run', messages: [], initialMessageCount: 0, tools: [], requests: [] }
+  const log = new TurnJournal(record, new ExecutionEventStore({ directory: path.join(f.root, 'events') }), async () => {})
+  f.options.journal = log
+  f.options.model.provider = log.provider({ async *stream({ requestId, messages }) {
+    if (record.requests.length > 2) throw new Error('Unexpected correction request')
+    const last = messages.at(-1)
+    const failure = last?.role === 'tool' && JSON.parse(String(last.content))
+    const changes = [{ old: failure ? '原文' : '误写', text: '新稿' }]
+    const input = { to, changes, done: true, ...(failure && { retry: failure.data.retry, omit: failure.data.failed }) }
+    yield { type: 'response.completed', requestId, sequence: 1, responseId: requestId, nativeResponse: {},
+      toolCalls: [call('patch', input)], finishReason: 'tool_calls', assistant: { role: 'assistant', content: null } }
+  } })
+  expect((await f.graph().run(start({ direct: { action: 'edit', to } }))).status).toBe('completed')
+  expect(record.tools.filter(t => t.call.name === 'patch')).toHaveLength(2)
+  const receipt = record.tools[0].result
+  expect(receipt).toMatchObject({ kind: 'error', code: 'patch-mismatch', data: { retry: expect.any(String), failed: [1] } })
+  const saved = await f.authors.load('c', 'work')
+  expect(saved.messages.find(m => m.role === 'toolResult')).toMatchObject({ isError: true, details: { receipt } })
+  expect(await fs.readFile(f.file(), 'utf8')).toContain('新稿')
+})
+
+it('limits a repair to reanchoring failed edits without new observations or a second creative pass', async () => {
+  const f = await fixture()
+  await fs.writeFile(f.file(), source)
+  const tools = new HostNodeTools(f.host, 'repair', 'author', to, undefined, { step: { kind: 'repair' } })
+  expect(tools.tools.map(tool => tool.name)).toEqual(['patch'])
+  const patch = (input: object) => authorCall(tools, 'patch', { to, ...input })
+  const first = { old: '原文', text: '修正' }, fixed = { old: '<body>', text: '<body class="ok">' }
+  const { retry } = JSON.parse((await patch({ changes: [first, { ...fixed, old: '错误' }] })).text).data
+  for (const attempt of [{ changes: [first] }, { retry, omit: [1], changes: [first] },
+    { retry, omit: [2], changes: [fixed, first] }, { retry, omit: [2], changes: [{ ...fixed, text: '夹带' }] }])
+    expect((await patch(attempt)).isError).toBe(true)
+  expect((await patch({ retry, omit: [2], changes: [fixed] })).isError).toBeFalsy()
+  expect((await f.host.documents.readOpenedSource(f.file()))?.model.source).toBe(source.replace(first.old, first.text).replace(fixed.old, fixed.text))
+})
+
+it('returns only changed audio tags and retains both partial patch spans through one undo', async () => {
+  const f = await fixture()
+  await fs.writeFile(f.file('a.wav'), wavFixture())
+  f.host.priorAudio = new Map([[mediaKey(f.host.workspaceRoot, 'speak', 'a.wav'),
+    { kind: 'speech', path: 'a.wav', durationSeconds: 1, requestDigest: 'fixture', version: 'recorded' }]])
+  const tag = '<audio data-at="0" src="a.wav">', timed = tag.slice(0, -1) + ' data-video-track="speech" data-duration="1" data-recorded-duration="1">'
+  const content = '正文'.repeat(3000)
+  const original = '<audio data-at="0" src="b.wav"></audio>甲' + content + timed + '</audio>' + tag + '</audio>'
+  await fs.writeFile(f.file(), original)
+  const tools = new HostNodeTools(f.host, 'audio', 'author', to)
+  const write = await authorCall(tools, 'write', { to: 'new.html', text: tag + '</audio>' + content })
+  expect(JSON.parse(write.text).audioTags).toEqual([timed])
+  expect(write.text).not.toContain('正文')
+  await authorCall(tools, 'read', { start: original.indexOf('b.wav'), end: original.indexOf('甲') + 1 })
+  const patch = (changes: object[]) => authorCall(tools, 'patch', { to, changes })
+  const reply = await patch([{ old: 'b.wav', text: 'a.wav' }, { old: '甲', text: '改后' }])
+  expect(JSON.parse(reply.text).audioTags).toEqual([timed])
+  expect(reply.text).not.toContain('正文')
+  const doc = (await f.host.documents.readOpenedSource(f.file()))!
+  expect(doc.undoDepth).toBe(1)
+  const volume = timed.replace('data-at', 'data-volume="0.5" data-at')
+  const follow = await patch([{ old: timed, text: volume }, { old: '改后', text: '再改' }])
+  expect(follow.isError, follow.text).toBeFalsy()
+  expect((await f.host.documents.internalAPI.read(doc.documentId)).model.source).toBe(volume + '</audio>再改' + content + timed + '</audio>' + tag + '</audio>')
+  for (const baseRevision of [doc.revision + 1, doc.revision + 2]) await f.host.documents.internalAPI.dispatch({
+    documentId: doc.documentId, epoch: doc.epoch, actor: 'human', operationId: randomUUID(), baseRevision,
+    mutation: { type: 'undo' } })
+  expect((await f.host.documents.internalAPI.read(doc.documentId)).model.source).toBe(original)
+})
+
+it.each([false, true])('serializes normalized siblings and checks references at batch end (observe=%s)', async observe => {
+  const model = script([write('<script src="app.js"></script>'),
+    call('write', { to: 'app.js', text: 'let a=1' }),
+    call('patch', { to: './app.js', changes: [{ old: 'a=1', text: 'a=2' }] }),
+    ...(observe ? [call('observe', { times: [0] })] : [])], '完成')
+  const f = await fixture(model)
+  f.host.samplePageFrames = async () => ({ warnings: [], frames: [{ seconds: 0, width: 4, height: 3, url: dataUrl, pixelHash: 'first' }] })
+  const direct = observe ? { ...create, workflow: 'create_refine' as const } : create
+  const run = await f.graph().run(start({ direct }))
+  expect(run.status).toBe('completed')
+  expect(await fs.readFile(f.file('app.js'), 'utf8')).toBe('let a=2')
+  const receipt = model.requests[1].messages.find(m => m.role === 'tool')
+  expect(JSON.parse(String(receipt?.content)).checks).toBeUndefined()
+})
+
+it('keeps complete author edits on length, drops the incomplete preview and stops before delivery', async () => {
+  const f = await fixture()
+  const calls = [write(), call('patch', { to, changes: [{ old: '原文', text: '保留' }], done: true }),
+    call('image', { to: 'skip.png', prompt: 'skip' }), { ...write(), argumentsText: '{"to":"lost.html","text":"半截' }]
+  const stream = vi.fn<ModelProvider['stream']>(async function* ({ requestId }) {
+    yield { type: 'tool.delta', index: 3, id: calls[3].id, name: 'write', argumentsDelta: calls[3].argumentsText, sequence: 1, requestId }
+    yield { type: 'response.completed', requestId, responseId: requestId, nativeResponse: {}, sequence: 2, finishReason: 'length',
+      assistant: { role: 'assistant', content: null, tool_calls: calls.map(c =>
+        ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.argumentsText } })) }, toolCalls: calls }
+  })
+  f.options.model.provider = { stream }
+  const run = await f.graph().run(start({ direct: { ...create, offline: 'out.html' } }))
+  expect(run.status).toBe('partial')
+  expect(run.unresolved?.join()).toContain('截断')
+  expect(stream).toHaveBeenCalledOnce()
+  expect(f.nodes).toEqual(['author'])
+  expect((await f.host.documents.readOpenedSource(f.file()))?.model.source).toContain('保留')
+  expect(await fs.readdir(f.host.workspaceRoot)).toEqual([to])
+  const session = await f.authors.load('c', 'work')
+  expect(session.messages.filter(m => m.role === 'toolResult').map(m => m.toolName)).toEqual(['write', 'patch'])
+  expect(JSON.stringify(providerMessages(session.messages, f.options.model.selection))).not.toMatch(/半截|lost.html|skip.png/)
+  f.options.model = script([call('patch', { to, changes: [{ old: '保留', text: '已接续' }], done: true })])
+  const resumed = await f.graph().run(start({ direct: { action: 'edit', to } }))
+  expect(resumed.status).toBe('completed')
+  expect(await fs.readFile(f.file(), 'utf8')).toBe(source.replace('原文', '已接续'))
+  expect(stream).toHaveBeenCalledOnce()
 })
 
 it('keeps overlapping workers, repeated provider IDs and sibling commits on their own calls', async () => {

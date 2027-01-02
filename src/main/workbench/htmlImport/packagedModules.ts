@@ -78,7 +78,7 @@ function mapping(imports: Record<string, string>) {
 
 export type RawTextReader = (filename: string) => Promise<string>
 
-export const inlineThreeGuide = '单页可在内联模块中直接 import * as THREE from "three" 或第三方 npm 库（如 import Phaser from "phaser@3"、gsap 等），宿主在预览与导出时自动按需下载、缓存并内嵌依赖，无需手写 CDN。'
+export const inlineThreeGuide = '可在内联模块中直接 import * as THREE from "three" 或第三方 npm 库（如 import Phaser from "phaser@3"、gsap 等），宿主在预览与导出时自动按需下载、缓存并内嵌依赖，无需手写 CDN。'
 
 // Only the exact previous host bundles may be replaced in a playback copy.
 // Locally edited data modules, scopes and mappings belong to the author.

@@ -26,7 +26,7 @@
     }
   },
   "scope": "工具目录列出宿主注册能力，实际可用项以当前授权和节点为准。桌面会话参见 desktop-nodes。",
-  "semanticVersion": "283e6ff49c3678b4c174e9cb13a101b6df2aa15a5bab01d632d8452bc9df129a",
+  "semanticVersion": "c9328745e38b01c29f7a7909e09ae9e99a5304ec89d467e9806a0c23ddbc87bd",
   "skills": "skills/manifest.json",
   "surfaces": [
     "page",

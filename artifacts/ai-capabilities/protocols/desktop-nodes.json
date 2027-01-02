@@ -75,8 +75,23 @@
             "type": "array"
           },
           "done": {
-            "description": "常规单文件一次写完设为 true。分步制作时仅在最后一次 write 或 patch 设为 true。",
+            "description": "交稿结束标记，仅在最后一次 write 或 patch 设为 true。",
             "type": "boolean"
+          },
+          "omit": {
+            "description": "更正时按原项号（从 1 起）依次用 changes 替换，缺项删除。",
+            "items": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "retry": {
+            "description": "使用本次 patch-mismatch 回执的 retry 更正整组。",
+            "minLength": 1,
+            "type": "string"
           },
           "to": {
             "minLength": 1,
@@ -84,8 +99,7 @@
           }
         },
         "required": [
-          "to",
-          "changes"
+          "to"
         ],
         "type": "object"
       },
@@ -101,6 +115,10 @@
             "maxItems": 2,
             "minItems": 2,
             "type": "array"
+          },
+          "cursor": {
+            "minLength": 1,
+            "type": "string"
           },
           "directory": {
             "minLength": 1,
@@ -247,7 +265,7 @@
         "additionalProperties": false,
         "properties": {
           "done": {
-            "description": "常规单文件一次写完设为 true。分步制作时仅在最后一次 write 或 patch 设为 true。",
+            "description": "交稿结束标记，仅在最后一次 write 或 patch 设为 true。",
             "type": "boolean"
           },
           "text": {
@@ -319,8 +337,23 @@
             "type": "object"
           },
           "done": {
-            "description": "常规单文件一次写完设为 true。分步制作时仅在最后一次 write 或 patch 设为 true。",
+            "description": "交稿结束标记，仅在最后一次 write 或 patch 设为 true。",
             "type": "boolean"
+          },
+          "omit": {
+            "description": "更正时按原项号（从 1 起）依次用 changes 替换，缺项删除。",
+            "items": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "retry": {
+            "description": "使用本次 patch-mismatch 回执的 retry 更正整组。",
+            "minLength": 1,
+            "type": "string"
           },
           "to": {
             "minLength": 1,
@@ -328,8 +361,7 @@
           }
         },
         "required": [
-          "to",
-          "changes"
+          "to"
         ],
         "type": "object"
       },
@@ -365,7 +397,7 @@
             "type": "object"
           },
           "done": {
-            "description": "常规单文件一次写完设为 true。分步制作时仅在最后一次 write 或 patch 设为 true。",
+            "description": "交稿结束标记，仅在最后一次 write 或 patch 设为 true。",
             "type": "boolean"
           },
           "text": {
@@ -695,6 +727,10 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "properties": {
+          "cursor": {
+            "minLength": 1,
+            "type": "string"
+          },
           "directory": {
             "minLength": 1,
             "type": "string"
@@ -923,6 +959,10 @@
             "maxItems": 2,
             "minItems": 2,
             "type": "array"
+          },
+          "cursor": {
+            "minLength": 1,
+            "type": "string"
           },
           "directory": {
             "minLength": 1,

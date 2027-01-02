@@ -149,7 +149,7 @@ export function providerStopReason(reason: ModelFinishReason) {
 
 /** Exactly one provider request. Pi owns tool execution and continuation.
  * Both Pi packages are import-only ESM in the desktop CommonJS build. */
-export function createGuolingStreamFn(channel: ModelChannel, sessionAffinity?: { key: string }): StreamFn {
+export function createGuolingStreamFn(channel: ModelChannel, sessionAffinity?: { key: string }, author = false): StreamFn {
   return async (model, context, options) => {
     const { createAssistantMessageEventStream, collapseSystemMessages, getCurrentTools } = await import('./piRuntime.mjs')
     const stream = createAssistantMessageEventStream()
@@ -229,10 +229,12 @@ export function createGuolingStreamFn(channel: ModelChannel, sessionAffinity?: {
             partial.responseModel = ev.actualModel
             partial.rawStopReason = ev.finishReason
             const reason = providerStopReason(ev.finishReason)
-            partial.guolingNativeResponses = ev.assistant.nativeResponses
-            partial.guolingNativeAnthropic = ev.assistant.nativeAnthropic
-            if (effectiveModelProtocol(channel.selection) === 'openai-chat' && ev.assistant.tool_calls)
-              partial.guolingNativeChat = ev.assistant
+            if (reason !== 'length') {
+              partial.guolingNativeResponses = ev.assistant.nativeResponses
+              partial.guolingNativeAnthropic = ev.assistant.nativeAnthropic
+              if (effectiveModelProtocol(channel.selection) === 'openai-chat' && ev.assistant.tool_calls)
+                partial.guolingNativeChat = ev.assistant
+            }
             if (thinkingIndex !== undefined) {
               const block = partial.content[thinkingIndex]
               if (block.type === 'thinking') stream.push({ type: 'thinking_end', contentIndex: thinkingIndex, content: block.thinking, partial })
@@ -243,15 +245,31 @@ export function createGuolingStreamFn(channel: ModelChannel, sessionAffinity?: {
               partial.content[textIndex] = { type: 'text', text: content }
               stream.push({ type: 'text_end', contentIndex: textIndex, content, partial })
             }
-            const calls = ev.toolCalls.map(toolCall)
-            if ([...previews.keys()].some(i => !calls[i])) throw new Error('工具调用未完整返回')
-            calls.forEach((call, i) => {
+            const complete = new Set<number>()
+            for (const [i, raw] of ev.toolCalls.entries()) {
+              // A truncated response can retain complete local edits only. In particular
+              // do not dispatch a handoff, generation or other external side effect.
+              if (reason === 'length' && (!author || !['write', 'patch'].includes(raw.name))) continue
+              let call: ToolCall
+              try { call = toolCall(raw) }
+              catch (error) {
+                if (reason !== 'length') throw error
+                continue
+              }
+              complete.add(i)
               const contentIndex = startTool(i, call.id, call.name)
               partial.content[contentIndex] = call
               stream.push({ type: 'toolcall_end', contentIndex, toolCall: call, partial })
-            })
-            partial.stopReason = reason
-            stream.push({ type: 'done', reason, message: partial })
+            }
+            for (const [index, position] of [...previews].sort((a, b) => b[1] - a[1])) {
+              if (complete.has(index)) continue
+              if (reason !== 'length') throw new Error('工具调用未完整返回')
+              partial.content.splice(position, 1)
+            }
+            // Pi discards every call on length. Preserve rawStopReason for the graph,
+            // and pass Pi only the independently parsed calls for schema validation.
+            partial.stopReason = reason === 'length' && complete.size ? 'toolUse' : reason
+            stream.push({ type: 'done', reason: partial.stopReason, message: partial })
             stream.end()
             return
           }

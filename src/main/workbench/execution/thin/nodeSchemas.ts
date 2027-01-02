@@ -27,8 +27,11 @@ const rangeRead = { from: name.optional(), cursor: name.optional(), directory: n
   end: z.int().nonnegative().optional(), find: name.optional() }
 const read = z.strictObject({ ...rangeRead, audio: filmQuery.shape.audio.optional(), tracks: filmQuery.shape.tracks })
 const changes = z.array(z.strictObject({ old: name, text: z.string() })).min(1)
-const done = z.boolean().optional().describe('常规单文件一次写完设为 true。分步制作时仅在最后一次 write 或 patch 设为 true。')
-const patch = z.strictObject({ to: name, changes, done })
+const done = z.boolean().optional().describe('交稿结束标记，仅在最后一次 write 或 patch 设为 true。')
+export const candidatePatch = z.strictObject({ to: name, changes, done })
+const patch = candidatePatch.extend({ changes: changes.optional(),
+  retry: name.optional().describe('使用本次 patch-mismatch 回执的 retry 更正整组。'),
+  omit: z.array(z.int().positive()).min(1).optional().describe('更正时按原项号（从 1 起）依次用 changes 替换，缺项删除。') })
 const write = z.strictObject({ to: name, text: z.string(), done })
 const observe = z.strictObject({ from: name.optional(), times: z.array(z.number().nonnegative()).min(1).optional(),
   range: z.array(z.number()).length(2).optional(), count: z.int().positive().optional().describe('仅用户指定取样数量时填写，默认按时长安排。'),

@@ -128,6 +128,20 @@ export function nativeFrameEdit(source: string, base: string, input: FilePatch |
     : { from: start, to: start, text: '', equivalent: false }
 }
 
+export function matchPatchItems<T, R>(items: readonly T[], match: (item: T) => R): R[] {
+  const failed: number[] = [], matches: R[] = []
+  let reason = ''
+  items.forEach((item, index) => {
+    try { matches.push(match(item)) }
+    catch (error) {
+      failed.push(index + 1)
+      if (!reason) reason = error instanceof Error ? error.message : String(error)
+    }
+  })
+  if (failed.length) throw new UnmatchedPatchEdit(failed[0]!, reason, failed)
+  return matches
+}
+
 /** Resolve every literal against the same source, before any replacements can
  * introduce another match. The planner and its diagnostics keep input order. */
 export function matchTextPatches(source: string, patch: FilePatch, html: boolean, base = source): (LocatedEdit & { equivalent: boolean })[] {
@@ -135,26 +149,17 @@ export function matchTextPatches(source: string, patch: FilePatch, html: boolean
   if (frame) return [frame]
   const edits = 'edits' in patch ? patch.edits : [patch]
   let view: ReturnType<typeof htmlAuthorRead> | undefined
-  const failed: number[] = []
-  let reason = ''
-  const matches = edits.map(({ oldText, newText, range }, index) => {
-    try {
-      // A versioned range already names the live source. Other locations
-      // must follow the author's original occurrence across any human edits.
-      if (patch.expectedVersion && range) return matchTextPatch(source, oldText, newText, range)
-      if (html && !range) view ??= htmlAuthorRead(base)
-      const match = html ? matchHtmlTextPatch(base, oldText, newText, range, view)
-        : matchTextPatch(base, oldText, newText, range)
-      if (base === source) return match
-      const target = mapMarkdownRange(base, source, { kind: 'markdown-range', from: match.from, to: match.to })
-      return matchTextPatch(source, oldText, newText, target)
-    } catch (error) {
-      if (edits.length === 1) throw error
-      failed.push(index + 1)
-      if (!reason) reason = error instanceof Error ? error.message : String(error)
-    }
-  }).filter(match => match !== undefined)
-  if (failed.length) throw new UnmatchedPatchEdit(failed[0]!, reason, failed)
+  const matches = matchPatchItems(edits, ({ oldText, newText, range }) => {
+    // A versioned range already names the live source. Other locations
+    // must follow the author's original occurrence across any human edits.
+    if (patch.expectedVersion && range) return matchTextPatch(source, oldText, newText, range)
+    if (html && !range) view ??= htmlAuthorRead(base)
+    const match = html ? matchHtmlTextPatch(base, oldText, newText, range, view)
+      : matchTextPatch(base, oldText, newText, range)
+    if (base === source) return match
+    const target = mapMarkdownRange(base, source, { kind: 'markdown-range', from: match.from, to: match.to })
+    return matchTextPatch(source, oldText, newText, target)
+  })
   const ordered = [...matches].sort((a, b) => a.from - b.from)
   for (let i = 1; i < ordered.length; i++) {
     const prev = ordered[i - 1]!, next = ordered[i]!

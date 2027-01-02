@@ -1,11 +1,12 @@
 import type { DocumentSession } from '../documents/DocumentSession'
 import { isSourceDocumentModel, type DocumentSnapshot } from '../../shared/workbench/document'
-import { mergedDocumentSource, planDocumentSourceMerge, sequenceSourceEditRanges, splitsSurrogate } from '../../shared/document/sourceMerge'
+import { documentSourceEdits, mergedDocumentSource, planDocumentSourceMerge, planSourceEditMerge,
+  sequenceSourceEditRanges, sourceEditsFromChanges, splitsSurrogate } from '../../shared/document/sourceMerge'
 import { HTML_AUTHORING_DATA_ID } from '../../shared/html/htmlAuthoringRecords'
 import { hasHtmlTextOverrides } from '../../shared/html/liveEdit'
 import { reconcileHtmlRewrite } from '../../shared/html/htmlRewrite'
 import { indexHtmlElements } from '../../shared/html/htmlSourceScanner'
-import { applyTextPatches, matchTextPatch, mergeAuthorSource, nativeFrameEdit, type FilePatch, type LocatedEdit } from './textPatchMatch'
+import { applyTextPatches, matchPatchItems, matchTextPatch, mergeAuthorSource, nativeFrameEdit, type FilePatch, type LocatedEdit } from './textPatchMatch'
 import { mapMarkdownRange } from './ToolTargets'
 import { planVersionedPatch } from './patchCorrection'
 import { mapAcknowledgedRange, type SourceSplice } from './ToolReadCoverage'
@@ -22,7 +23,7 @@ export function observedPatch(file: ObservedBaseline | undefined, doc: DocumentS
   const source = doc.model.source
   const conflict = () => new Error('已读原文与当前稿重叠或存在歧义，请重读目标并补充唯一上下文。')
   const normalize = (text: string) => text.replace(/\r\n/g, '\n')
-  const edits = changes.map(({ old: oldText, text: newText }) => {
+  const edits = matchPatchItems(changes, ({ old: oldText, text: newText }) => {
     const edit = { oldText, newText }
     if (!file?.fragments || file.text === source) return edit
     const quote = normalize(oldText)
@@ -71,6 +72,18 @@ export function observedPatch(file: ObservedBaseline | undefined, doc: DocumentS
     return { ...edit, range }
   })
   return { edits, expectedVersion: String(doc.revision) }
+}
+
+/** Preserve the entire matched span when resolving a rejected patch against
+ * later human edits. A character diff of the proposed text loses that scope. */
+export function mergeCorrectedPatch(base: string, current: string, patch: ReturnType<typeof applySourceEdits>) {
+  const edits = sourceEditsFromChanges(base, patch.source, patch.changes)
+  if (!edits) throw new Error('无法还原补丁基稿，未提交。')
+  const plan = planSourceEditMerge(base, documentSourceEdits(base, current), edits)
+  if (plan.conflicts.length) throw new Error('当前稿同处已修改，未覆盖。请先读当前内容。')
+  const source = mergedDocumentSource(plan)
+  const changes = documentSourceEdits(patch.source, source).reverse().map(e => ({ ...e, inserted: e.text.length }))
+  return { source, ranges: patch.ranges.map(range => mapAcknowledgedRange(range, changes, 'literal')) }
 }
 
 /** Only advance a complete manuscript the caller actually delivered. Project

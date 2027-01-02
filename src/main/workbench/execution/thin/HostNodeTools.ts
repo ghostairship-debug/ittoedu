@@ -6,7 +6,9 @@ import { z } from 'zod'
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
 import type { ImageContent } from '@earendil-works/pi-ai'
 import { assertToolAdmitted, projectNodeTools, type GuolingToolProjection } from '../../../../core/tools/GuolingToolProjection'
-import { advanceAuthorSource, applySourceEdits, planSourceEdit } from '../../../../core/tools/sourceEdit'
+import { correctAuthorPatch, PatchMismatch, type RejectedPatch } from '../../../../core/tools/patchCorrection'
+import { UnmatchedPatchEdit } from '../../../../core/tools/textPatchMatch'
+import { advanceAuthorSource, applySourceEdits, mergeCorrectedPatch, planSourceEdit } from '../../../../core/tools/sourceEdit'
 import { documentDigest } from '../../../../core/documents/documentDigest'
 import { javascriptKind } from '../../../../core/htmlImport/extractHtmlResources'
 import { htmlBaseHref, readHtmlSourceDocument } from '../../../../shared/html/htmlSourceParser'
@@ -29,26 +31,26 @@ import { readFilmAudio } from '../filmRead'
 import { completeSoloAudio, timedAudioSources, type SoloAudio } from '../soloAudio'
 import { authorFile, observedPatch, rememberFragment, type AuthorSession } from './AuthorSessionStore'
 import { imageContent, imageUrl } from './GuolingStreamBridge'
-import { authorizedFile, projectPath, readSource, validateDeliveryPaths } from './HostDeliveryCoordinator'
+import { authorizedFile, matchesCommit, projectPath, readSource, validateDeliveryPaths } from './HostDeliveryCoordinator'
 import type { AuthorStep, Handoff, NativeAuthor, Produce, RecordedClip, SourceCommit, ThinHost, VisualReview } from './types'
 
 export type { GuolingToolProjection, BrainToolExecutor }
 
 const authorBrief = `你是作品的独立作者。按用户要求直接创作，保留当前稿里的手改。所有路径相对工程根目录。
-常规单文件一次 write(done: true) 完整交稿，局改用 patch(done: true)。分步制作仅最后一次设 done: true。宿主负责保存和交付。
-离线单页 HTML 导出时宿主自动内联并压缩本地图片。视觉丰富的网页或动画按需用 image 生图，无依赖的图可并行，不必强行全手写 Canvas 代替插画。
+用 write 写入文件，patch 局改。仅在交稿的最后一次调用设 write(done: true) 或 patch(done: true)。宿主负责保存和交付。
+image 可生成或编辑图片。离线单页 HTML 导出时宿主自动内联并压缩本地图片。
 ${inlineThreeGuide}`
 const checkGuide = '完成后会集中核查一次。请在最后一次 write 或 patch 随 done:true 附 check，一批选齐关键画面，省略时自动取样。'
 const observeGuide = '只核查指定作品。集中查看所问时刻，按时间和位置报告白屏、截断、遮挡、错位或音画脱节等客观问题，区分未核实项。只回报结论，不改稿。'
 export const AUTHOR_SYSTEM_PROMPT = `${authorBrief}
-先完成所需素材。独立音效可并行，配音尽量一次 speak 传齐全部台词。
+speak 支持批量配音，sound 提供配乐和音效。
 纯代码动画必须按宿主统一时钟绘制：import { film } from 'guoling/film'; film(duration, (t, progress) => { ... })
 音轨使用 audio[src][data-at]，宿主补入本轮录音实长和类别。按实测秒数同步对白、口型和动作。绝不自写播放控件，宿主提供画面点播、暂停和底部自动隐藏时间轴。`
 
 export const MAIN_SYSTEM_PROMPT = `直接答复，按需用 research 查资料。按当前稿保存或导出直接用 deliver，无需保存原稿时传 save:false。
 创作和续改按 produce.workflow 选择预置流程，默认快速交稿，可同时指定导出。仅复看已有作品时用 review_visual。
 凡新建或修改作品内容（含 HTML、动画、文本文件），直接调用 produce(action: 'create' | 'edit') 委派作者。作者自带已有稿的完整会话上下文，禁止委派前先 read 源码替作者找位置。明确指定 mode。${produceModeGuide}
-作者没有主会话历史，依赖前文结论或资料时在 produce.instruction 简写依据及来源。离线单页 HTML 导出时宿主自动内联并压缩本地图片，切勿在 produce.instruction 要求手写插画或禁止生成本地图片。
+作者没有主会话历史，依赖前文结论或资料时在 produce.instruction 简写依据及来源。离线单页 HTML 导出时宿主自动内联并压缩本地图片。
 交接即结束，不在同批追加操作。只有还需额外答复时才设 needReply。`
 const selectionBrief = '仅处理本次授权目标，选区已有 content 可直接用，保留人工修改。根据工具回执区分已改草稿、已保存和未应用。'
 
@@ -56,6 +58,16 @@ const { main_session: { read: mainRead, produce, deliver, review_visual },
   author: { read, patch, speak, sound, image }, visual_review: { observe } } = nodeSchemas
 
 type Result = AgentToolResult<unknown>
+type Edit = z.infer<typeof nodeSchemas.author_check.write | typeof nodeSchemas.author_check.patch>
+// Pi converts thrown errors to plain text. Preserve typed rejections at both model boundaries.
+export async function modelToolResult(run: () => Promise<Result>) {
+  try { return await run() }
+  catch (error) {
+    if (!(error instanceof PatchMismatch)) throw error
+    const receipt = error.receipt()
+    return { ...result(receipt), isError: true, details: { receipt } }
+  }
+}
 type AudioInput = MediaGenerateInput & Pick<RecordedClip, 'kind'>
 export const result = (data: unknown, images: ImageContent[] = []): Result => ({
   content: [{ type: 'text', text: typeof data === 'string' ? data : JSON.stringify(data) }, ...images], details: {},
@@ -142,6 +154,10 @@ export class HostNodeTools {
   observationsLeft = 1
   reviewComplete = false
   samples?: AuthorCheck
+  private readonly rejected = new Map<string, RejectedPatch>()
+  // Pi can serialize a mixed batch. Finalize referenced assets at its actual turn boundary.
+  batchChecks?: Map<string, () => Promise<void>>
+  private readonly editing = new Map<string, Promise<void>>()
   private readonly pendingFiles = new Map<string, AuthorSession['files'][string]>()
   private readonly activeAssets = new Set<string>()
   private readonly inFlightImages = new Set<Promise<unknown>>()
@@ -157,7 +173,7 @@ export class HostNodeTools {
       drafts?: Map<string, string>; observation?: VisualReview; priorCommits?: SourceCommit[]
       step?: AuthorStep
     } = {},
-    private readonly recordings: SoloAudio[] = [], private readonly generatedImages = new Set<string>()) {
+    private readonly generatedImages = new Set<string>()) {
     this.files = session?.files ?? {}
     this.mediaAliases = session ? session.mediaAliases ??= {} : {}
     for (const commit of options.priorCommits ?? []) if (commit.untitled) this.priorDrafts.set(normalizeWorkspacePath(commit.path), commit)
@@ -187,10 +203,12 @@ export class HostNodeTools {
       const step = options.step ?? { kind: 'draft' }
       if (step.kind === 'repair') {
         this.systemPrompt = '你是原作者。依据画面核查用户关注的问题。有明确问题才用一次 patch 集中修完，保留手改。没有问题直接结束。'
-        let patched = false
-        this.tools = [tool('patch', '一次集中修复本次核查发现的问题，提交后结束。', patch, async (p, signal) => {
+        let patched = false, attempted = false
+        this.tools = [tool('patch', '一次集中修复本次核查发现的问题，提交后结束。匹配失败仅可用 retry 更正 failed 项的 old，保持 text 不变。', patch, async (p, signal, id) => {
           if (patched) return result('已提交本轮修复。')
-          const response = await this.edit({ ...p, done: true }, signal)
+          if (attempted && !p.retry) throw new Error('本轮仅可用 retry 更正失败项。')
+          attempted = true
+          const response = await this.edit(id, { ...p, done: true }, signal, true)
           patched = true
           return { ...response, terminate: true }
         })]
@@ -227,7 +245,7 @@ export class HostNodeTools {
         const selected = this.tools.find(t => t.name === call.name)!
         const execute = async () => {
           if (transferred) throw new Error('已交接')
-          const response = await selected.execute(call.callId, call.input, signal)
+          const response = await modelToolResult(() => selected.execute(call.callId, call.input, signal))
           if (response.terminate) transferred = true
           return response
         }
@@ -294,15 +312,15 @@ export class HostNodeTools {
 
   private reader(drafts?: Map<string, string>) {
     return tool('read', '读当前稿。from 默认入口，start/end 是从零开始的字符区间，find 查词，directory 列目录，audio 给起止秒查音轨与时间线索。' + this.referenceHint(),
-      read, (p, s) => this.read(p, s, drafts), drafts ? 'sequential' : 'parallel')
+      read, (p, s) => this.read(p, s, drafts), drafts || this.node === 'author' ? 'sequential' : 'parallel')
   }
 
   private authorTools(simple: boolean, submit: boolean) {
     const schemas = submit ? nodeSchemas.author_check : nodeSchemas.author
     const editing = [
       this.reader(),
-      tool('write', '常规单文件一次完整写入并设 done: true。已有稿未随上下文提供时先读，局改用 patch。', schemas.write, (p, s) => this.edit(p, s)),
-      tool('patch', '在同一当前稿上用唯一 old 一次精确替换多处。冲突时整批不写。', schemas.patch, (p, s) => this.edit(p, s)),
+      tool('write', '写入指定文件的完整内容。已有稿未随上下文提供时先读，局改用 patch。', schemas.write, (p, s, id) => this.edit(id, p, s), 'parallel'),
+      tool('patch', '用 changes 在同一稿件上按唯一 old 替换一处或多处。整组未提交时可按回执更正。', schemas.patch, (p, s, id) => this.edit(id, p, s), 'parallel'),
     ]
     const picture = tool('image', '生成图片，或用 references 中的工程内图片改图。无参考图依赖的多张图片可同批并行调用。返回文件和图像。', image, async (p, s) => {
       try { return await this.image(p, s) }
@@ -328,7 +346,7 @@ export class HostNodeTools {
       ? '默认在线使用 OpenAI Sound（Codex Sound）。text 只写台词（需明显笑声或叹气可在台词中加极短 [laughs]）。instructions 写该角色整体语气与节奏，绝不写性别、年龄、口音或音色描述，以免与声线冲突。同角色多句由宿主自动合批长录，保持音色连贯。voice 可选女1、男1、女2、男2，按需传 durationSeconds（单句含留白最多 170 秒）。'
       : engine === 'remote' ? '默认使用已配置的在线语音 API，按通道能力提供 instructions，省略 durationSeconds。' : ''
     return [...editing,
-      tool('speak', '批量配音，每句给独立 WAV 路径 to、固定角色 role 和语言 language，返回实测秒数。尽量一次传齐全部台词以便并发合成。' + speechGuide
+      tool('speak', '批量配音，每句给独立 WAV 路径 to、固定角色 role 和语言 language，返回实测秒数。支持多句并发合成。' + speechGuide
         + '不要猜测 voice 名称。通常省略 voice，传固定角色 role 和 language，由宿主自动分配不同声线。仅使用已明确列出的声线时才填 voice。'
         + '仅用户要求离线或未配置在线通道时使用本机 Kokoro，指定 engine:local 并省略 instructions 和 durationSeconds。',
         speak, async ({ lines }, signal) => {
@@ -511,9 +529,8 @@ export class HostNodeTools {
   }
 
   private async prepareSource(name: string, source: string, signal: AbortSignal, slots?: Map<string, string>, ranges?: { from: number; to: number }[]) {
-    if (!/\.html?$/i.test(name)) return source
-    if (this.host.attachments) source = await this.host.attachments.bind(source, signal, { aliases: this.mediaAliases, slots, ranges })
-    const recordings = [...this.recordings]
+    if (!/\.html?$/i.test(name)) return { source, ranges, tags: [], next: source }
+    const recordings = new Map<string, SoloAudio>()
     // A later edit can refer to an already published clip without invoking speak
     // again. Only host-timed WAVs and confirmed takes belong to this pass.
     const { workspaceRoot, priorAudio } = this.host
@@ -530,34 +547,67 @@ export class HostNodeTools {
           if (!exists) continue
           const durationSeconds = wavDuration(await readFile(file, { signal }))
           const track = prior?.kind ?? kind
-          if (durationSeconds && track !== 'other') recordings.push({ kind: track,
-            result: { kind: 'read', data: { status: 'written', relativePath: src, durationSeconds } } })
+          if (durationSeconds && track !== 'other') recordings.set(src, { kind: track, duration: durationSeconds })
         } catch { signal.throwIfAborted() } // Preserve timing if the asset is unavailable.
       }
     }
-    return recordings.length ? completeSoloAudio(source, name, recordings) : source
+    const prepared = completeSoloAudio(source, name, recordings, ranges)
+    const next = await this.host.attachments?.bind(prepared.source, signal,
+      { aliases: this.mediaAliases, slots, ranges: prepared.ranges }) ?? prepared.source
+    return { ...prepared, next }
   }
 
-  private async edit(input: z.infer<typeof nodeSchemas.author_check.write | typeof nodeSchemas.author_check.patch>, signal: AbortSignal) {
-    if (this.node === 'main_session') throw new Error('主会话禁止直接写稿，请用 produce')
-    const { to } = input
-    const changes = 'changes' in input ? input.changes : undefined
-    const name = this.baselineName(this.relative(to))
+  private async edit(id: string, input: Edit, signal: AbortSignal, repair = false) {
+    const key = normalizeWorkspacePath(projectPath(this.host.workspaceRoot, input.to))
+    const pending = (this.editing.get(key) ?? Promise.resolve()).then(() => this.commitEdit(input, signal, repair))
+    const tail = pending.then(() => {}, () => {})
+    this.editing.set(key, tail)
+    try {
+      const { receipt, details, assets, syntaxErrors } = await pending
+      const checks = { syntaxErrors, missingAssets: [] as string[] }
+      const response = { ...result({ ...receipt, checks: syntaxErrors.length ? checks : undefined }), details }
+      if (assets.size) {
+        const check = async () => {
+          const references = [...assets]
+          const present = await Promise.all(references.map(asset =>
+            this.commits.get(normalizeWorkspacePath(path.resolve(this.host.workspaceRoot, asset)))?.untitled
+              || authorizedFile(this.host, this.runId, asset, 'read').then(ref => ref.exists, () => false)))
+          checks.missingAssets = references.filter((_, i) => !present[i])
+          if (checks.missingAssets.length) response.content[0] = { type: 'text', text: JSON.stringify({ ...receipt, checks }) }
+        }
+        if (this.batchChecks) this.batchChecks.set(id, check)
+        else {
+          await Promise.all(this.editing.values())
+          await check()
+        }
+      }
+      return response
+    } finally {
+      if (this.editing.get(key) === tail) this.editing.delete(key)
+    }
+  }
+
+  private async commitEdit(input: Edit, signal: AbortSignal, repair: boolean) {
+    signal.throwIfAborted()
+    const name = this.baselineName(this.relative(input.to))
     const { file } = await authorizedFile(this.host, this.runId, name, 'write')
     const docs = this.host.documents
     const key = normalizeWorkspacePath(file)
     const current = await readSource(this.host, this.runId, file, signal, this.commits.get(key) ?? this.priorDrafts.get(key))
     const previous = this.files[name]?.text
+    const { changes, correction } = 'text' in input ? { changes: undefined, correction: undefined }
+      : correctAuthorPatch(input, current, this.rejected.get(key), repair)
     let next = 'text' in input ? input.text : ''
     let before: string | undefined
-    let patch: ReturnType<typeof applySourceEdits> | undefined
+    let prepared: Awaited<ReturnType<HostNodeTools['prepareSource']>>
     let notice: string | undefined
     const operationId = randomUUID()
     let committed: DocumentSnapshot
     let modified = true
     if (!current) {
       if (changes) throw new Error('未找到待改文件 ' + name)
-      next = await this.prepareSource(name, next, signal)
+      prepared = await this.prepareSource(name, next, signal)
+      next = prepared.next
       const active = () => signal.throwIfAborted()
       if (this.draftOnly) {
         const kind = /\.html?$/i.test(name) ? 'html' : fileCapabilities(name).sourceKind === 'markdown' ? 'markdown' : 'text'
@@ -575,19 +625,29 @@ export class HostNodeTools {
       const { doc, slots } = this.authorView(name, current)
       const source = doc.model.source
       before = source
+      const revision = correction?.revision ?? doc.revision
+      const readRevision = (version: number) => {
+        const prior = docs.registry.get(doc.documentId).readRevision(version)
+        return prior && this.authorView(name, prior).doc
+      }
+      const basis = revision === doc.revision ? doc : readRevision(revision)
+      if (!basis) throw new Error('无法取得失败时的补丁基稿，未提交。')
+      const observed = correction ? correction.observed : this.files[name]
       try {
-        const plan = await planSourceEdit({ filename: name, operationId, version: String(doc.revision),
-          source, base: previous, edit: changes
-            ? observedPatch(this.files[name], doc, changes, revision => {
-              const prior = docs.registry.get(doc.documentId).readRevision(revision)
-              return prior && this.authorView(name, prior).doc.model.source
-            })
-            : { content: next } })
-        const applied = applySourceEdits(source, plan)
-        next = await this.prepareSource(name, applied.source, signal, slots, changes ? applied.ranges : undefined)
-        if (changes) patch = applied
+        const edit = changes ? { ...observedPatch(observed, basis, changes, v => readRevision(v)?.model.source),
+          expectedFrame: correction?.error.expectedFrame } : { content: next }
+        const plan = await planSourceEdit({ filename: name, operationId, version: String(revision),
+          source: basis.model.source, base: observed?.text, edit })
+        const applied = applySourceEdits(basis.model.source, plan)
+        const merged = revision === doc.revision ? applied : mergeCorrectedPatch(basis.model.source, source, applied)
+        prepared = await this.prepareSource(name, merged.source, signal, slots, changes ? merged.ranges : undefined)
+        next = prepared.next
         notice = applied.advisories.map(a => a.message).join('\n') || undefined
-      } catch (e) {
+      } catch (error) {
+        const e = error instanceof UnmatchedPatchEdit
+          ? new PatchMismatch(error, operationId, String(revision), correction?.error.expectedFrame) : error
+        if (changes && e instanceof PatchMismatch) this.rejected.set(key, { documentId: doc.documentId,
+          epoch: doc.epoch, revision, observed: observed && { ...observed }, changes, error: e })
         this.conflicts.set(name, name + ' ' + errorMessage(e))
         throw e
       }
@@ -610,12 +670,10 @@ export class HostNodeTools {
     this.conflicts.delete(name)
     const committedAt = Date.now()
     const { syntaxErrors, assets } = sourceChecks(name, committed.model.source)
-    const references = [...assets]
-    const present = await Promise.all(references.map(asset =>
-      authorizedFile(this.host, this.runId, asset, 'read').then(ref => ref.exists, () => false)))
-    const missingAssets = references.filter((_, i) => !present[i])
-    const checks = syntaxErrors.length || missingAssets.length ? { syntaxErrors, missingAssets } : undefined
-    const receipt = { file: name, revision, dirty, operationId, notice, checks }
+    this.rejected.delete(key)
+    const audioTags = modified && prepared.tags.length
+      ? prepared.tags.map(({ from, to }) => prepared.source.slice(from, to)) : undefined
+    const receipt = { file: name, revision, dirty, operationId, notice, audioTags }
     const details = { done: input.done === true && !syntaxErrors.length, modified, ...(syntaxErrors.length && { syntaxError: true }) }
     if (details.done) this.samples = input.check
     this.pendingFiles.delete(name)
@@ -623,7 +681,7 @@ export class HostNodeTools {
     const commit = { path: file, documentId, revision, savedVersion, operationId, untitled: committed.binding.kind === 'untitled' }
     if (!modified) {
       if (!this.commits.has(key)) this.confirmed.set(key, { ...commit, unchanged: true })
-      return { ...result(receipt), details }
+      return { receipt, details, assets, syntaxErrors }
     }
     this.confirmed.delete(key)
     this.commits.set(key, commit)
@@ -639,17 +697,17 @@ export class HostNodeTools {
       this.files[name] = authorFile(acknowledged, revision)
       if (fragments && acknowledged !== view.model.source) this.files[name].fragments = fragments
     }
-    if (this.files[name]?.fragments && patch && patch.source === view.model.source) {
-      for (const range of patch.ranges) rememberFragment(this.files[name], view, range.from, range.to)
+    if (this.files[name]?.fragments && prepared.ranges && prepared.source === view.model.source) {
+      for (const range of prepared.ranges) rememberFragment(this.files[name], view, range.from, range.to)
     }
     await this.host.onCommit?.({ ...commit, usableAt: syntaxErrors.length ? undefined : committedAt })
-    return { ...result(receipt), details }
+    return { receipt, details, assets, syntaxErrors }
   }
 
   async contactSheets(plan: Produce, check: AuthorCheck, commit: SourceCommit | undefined, signal: AbortSignal) {
     if (this.node !== 'author' || this.host.canObserve === false) throw new Error('当前无法核查成稿画面')
     const snapshot = await readSource(this.host, this.runId, plan.to, signal, commit)
-    if (!snapshot || commit && (commit.revision !== snapshot.revision || commit.documentId !== snapshot.documentId))
+    if (!snapshot || commit && !matchesCommit(snapshot, commit))
       throw new Error('未取得交稿版本，已跳过视觉核查')
     const { observeWork } = await import('../hostObserveService.js')
     const duration = check.duration ?? plan.video?.duration
@@ -788,7 +846,6 @@ export class HostNodeTools {
     const durationSeconds = written.durationSeconds ?? ready.durationSeconds
     if (durationSeconds === undefined) throw new Error('录音已写入但未取得时长 ' + written.path)
     const path = this.relative(written.path)
-    this.recordings.push({ kind, result: { kind: 'read', data: { status: written.status, relativePath: path, durationSeconds } } })
     const clip = { path, durationSeconds, role: input.role, voice, model, version: written.version,
       requestDigest, kind, speechSpans, clippedAtEnd, ...(collapsedTake ? { collapsedTake } : {}) }
     this.host.priorAudio!.set(mediaKey(this.host.workspaceRoot, kind === 'speech' ? 'speak' : 'sound', file), clip)

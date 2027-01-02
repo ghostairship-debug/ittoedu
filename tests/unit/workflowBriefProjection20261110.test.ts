@@ -14,6 +14,29 @@ const record = (runId: string, instruction: string): ExecutionRunRecord => ({ sc
   input: input(instruction), status: 'completed', createdAt: 1, updatedAt: 2, messages: [], initialMessageCount: 0, requests: [], tools: [] })
 
 describe('isolated dependency projection', () => {
+  it('projects only duplicate worker manuscripts and retains the exact reply for explicit references', () => {
+    const parent = record('parent', '合稿'), sources = new Map([[parent.runId, parent]])
+    const worker: Extract<WorkflowNode, { kind: 'worker' }> = { id: 'join', kind: 'worker', task: '合稿',
+      needs: ['draft'], inputs: { $ref: { node: 'draft', path: ['data', 'text'] } } }
+    parent.workflow = createWorkflow({ schemaVersion: 2, name: '合稿', nodes: [
+      { id: 'draft', kind: 'worker', task: '正文' }, worker,
+    ] })
+    const text = '<main>唯一正文</main>', fenced = '~~~html\n' + text + '\n~~~', candidate = { name: 'index.html', text }
+    for (const [reply, candidates, omit] of [[text, [candidate], true], [fenced, [candidate], true],
+      ['另有说明\n' + fenced, [candidate], false], [fenced, [{ ...candidate, text: '不同稿' }], false],
+      [text, [candidate, candidate], false]] as const) {
+      const output = { kind: 'read', data: { text: reply, candidates } }
+      parent.workflow.nodes.draft = { status: 'succeeded', output }
+      const { dependencies, provided } = isolatedWorkflowHandoff(parent, worker, sources).current.inputs
+      for (const actual of [dependencies.draft.output, workflowContextData(parent, sources)!.results.draft.output]) {
+        expect(actual).toEqual(omit ? { kind: 'read', data: { candidates } } : output)
+        if (omit) expect(JSON.stringify(actual).match(/唯一正文/g)).toHaveLength(1)
+      }
+      expect(provided).toBe(reply)
+      expect(output.data.text).toBe(reply)
+    }
+  })
+
   it('also limits explicit search selectors to evidence without altering the parent receipt', () => {
     const parent = record('parent', 'PRIVATE_PARENT')
     const worker: Extract<WorkflowNode, { kind: 'worker' }> = { id: 'join', kind: 'worker', task: 'Read search results',

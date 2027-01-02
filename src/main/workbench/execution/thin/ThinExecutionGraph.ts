@@ -8,12 +8,11 @@ import { committedFact, serviceToolOutcome } from '../../../../core/tools/modelT
 import type { ToolResult } from '../../../../shared/workbench/tools'
 import { Annotation, Command, END, START, StateGraph, interrupt, isInterrupted } from '../langGraphRuntime'
 import { RunStoreCheckpointSaver } from '../RunStoreCheckpointSaver'
-import type { SoloAudio } from '../soloAudio'
 import { errorMessage, isObject } from '../executors/types'
 import { humanChanges, type AuthorSession } from './AuthorSessionStore'
 import { createGuolingStreamFn, imageContent, piModel, piUsage, providerMessages, providerStopReason } from './GuolingStreamBridge'
 import { HostDeliveryCoordinator, projectPath, validateDeliveryPaths } from './HostDeliveryCoordinator'
-import { HostNodeTools } from './HostNodeTools'
+import { HostNodeTools, modelToolResult } from './HostNodeTools'
 import type { AuthorCheck } from './nodeSchemas'
 import type { AuthorStep, DeliveryResult, GuolingAssistant, Handoff, ModelChannel, NodeName, Produce, SourceCommit,
   ThinResult, ThinRun, ThinRuntimeOptions } from './types'
@@ -180,13 +179,19 @@ export class ThinExecutionGraph {
     const pendingSteer: string[] = []
     const inject = (text: string) => { pendingSteer.push(text) }
     const journal = this.options.journal
-    const bind = (list: HostNodeTools['tools']) => journal ? list.map(tool => ({ ...tool,
-      execute: (...args: Parameters<typeof tool.execute>) => journal.bindTool(args[0], () => tool.execute(...args)),
-    })) : list
+    const bind = (list: HostNodeTools['tools']) => list.map(tool => ({ ...tool,
+      execute: (...args: Parameters<typeof tool.execute>) => modelToolResult(() =>
+        journal ? journal.bindTool(args[0], () => tool.execute(...args)) : tool.execute(...args)),
+    }))
+    const pendingChecks: ((aborted: boolean) => Promise<void>)[] = []
+    const flushChecks = async (aborted = false) => {
+      for (const finalize of pendingChecks.splice(0)) await finalize(aborted)
+    }
+    if (tools.node === 'author') tools.batchChecks = new Map()
     const agent = new Agent({
       initialState: { model: piModel(channel.selection), tools: bind(tools.tools), messages: session?.messages,
         systemPrompt: tools.systemPrompt },
-      sessionId: key, streamFn: createGuolingStreamFn(channel, { key }),
+      sessionId: key, streamFn: createGuolingStreamFn(channel, { key }, tools.node === 'author'),
       // Pi serializes the entire batch if any tool declares sequential execution.
       toolExecution: main && this.options.host.selectionOnly ? 'sequential' : 'parallel',
       prepareNextTurnWithContext: main && this.options.host.mainTools ? ({ context }) => {
@@ -207,11 +212,12 @@ export class ThinExecutionGraph {
           handoff = result.details.handoff as Handoff
         return undefined
       },
-      finishTurn: ({ message, toolResults }) => {
+      finishTurn: async ({ message, toolResults }) => {
+        await flushChecks()
         // A handoff ends Pi before it polls steering. Transfer unconsumed input
         // in graph state, and let a normal turn consume it exactly once here.
         this.active.delete(inject)
-        if (handoff || tools.hasUnknownEffect || message.stopReason === 'length') return { action: 'end' }
+        if (handoff || tools.hasUnknownEffect || message.rawStopReason === 'length') return { action: 'end' }
         if (pendingSteer.length) agent.steer(user(pendingSteer.splice(0).join('\n')))
         else if (!main && !tools.conflicts?.size
           && !toolResults.some(r => r.toolName === 'observe' && r.content.some(part => part.type === 'image'))
@@ -226,6 +232,18 @@ export class ThinExecutionGraph {
     agent.subscribe(event => {
       if (event.type === 'turn_end') tools.commitReadBaselines()
       if (event.type === 'turn_start') this.active.add(inject)
+      if (event.type === 'tool_execution_end') {
+        const check = tools.batchChecks?.get(event.toolCallId)
+        // Preserve commit order when a later patch of the same file fails.
+        if (check || pendingChecks.length && (event.toolName === 'patch' || event.toolName === 'write')) {
+          tools.batchChecks?.delete(event.toolCallId)
+          pendingChecks.push(async aborted => {
+            if (!aborted) await check?.()
+            await outcomes.record(event)
+          })
+          return
+        }
+      }
       if (event.type === 'tool_execution_start' || event.type === 'tool_execution_end') return outcomes.record(event, !!handoff)
     })
     if (session) agent.subscribe(async event => {
@@ -238,11 +256,17 @@ export class ThinExecutionGraph {
       await agent.prompt(prompt)
       signal.throwIfAborted()
       const last = agent.state.messages.filter(m => m.role === 'assistant').at(-1)
+      if (last?.rawStopReason === 'length' && tools.node === 'author') {
+        const message = '作者输出达到长度上限，未完成交稿。已保留成功写入，截断调用未执行。请依据回执接续未完成部分。'
+        return { reply: '', truncated: true, pendingSteer, handoff: undefined,
+          unresolved: [...outcomes.unresolved, { target: '', unknown: false, message }] }
+      }
       if (!last || last.stopReason === 'error' || last.stopReason === 'aborted' || last.stopReason === 'length')
         throw Object.assign(new Error(last?.errorMessage ?? '模型未完整交稿'), { failure: (last as GuolingAssistant | undefined)?.guolingFailure })
       const reply = last.content.filter(c => c.type === 'text').map(c => c.text).join('')
       return { handoff, reply, pendingSteer, unresolved: outcomes.unresolved }
     } finally {
+      await flushChecks(true).catch(() => {})
       this.active.delete(inject)
       signal.removeEventListener('abort', abort)
     }
@@ -320,7 +344,6 @@ export class ThinExecutionGraph {
     let mainTools: HostNodeTools | undefined
     if (direct) validateDeliveryPaths(direct, host.workspaceRoot)
     const thread = 'thin:' + runId
-    const recordings: SoloAudio[] = []
     const generatedImages = new Set<string>()
     const saver = new RunStoreCheckpointSaver(store, runId, thread, 1)
     const config = { configurable: { thread_id: thread }, durability: 'sync' as const }
@@ -382,7 +405,7 @@ export class ThinExecutionGraph {
         const step = repairRounds || native || host.canObserve === false
           ? { kind: 'draft' as const } : authorStep(handoff, !!reviewing)
         const tools = new HostNodeTools(host, runId, 'author', handoff.to, session,
-          { ...plan, native, priorCommits: state.commits, step }, recordings, generatedImages)
+          { ...plan, native, priorCommits: state.commits, step }, generatedImages)
         const diff = native ? '' : await humanChanges(session, name => tools.snapshot(name, signal))
         let prompt: UserMessage
         if (reviewing) {
@@ -403,7 +426,10 @@ export class ThinExecutionGraph {
           prompt = user([brief + diff, facts, ...state.pendingSteer].filter(Boolean).join('\n'),
             repairRounds ? undefined : images, repairRounds ? undefined : input.userParts)
         }
-        const { reply, unresolved, pendingSteer } = await this.invoke(authorModel, key, tools, prompt, signal, executor, session, persist, state.unresolved)
+        const response = await this.invoke(authorModel, key, tools, prompt, signal, executor, session, persist, state.unresolved)
+        const { reply, unresolved, pendingSteer } = response
+        if ('truncated' in response) return new Command({ goto: END, update: { reply, unresolved, pendingSteer,
+          commits: [...state.commits, ...tools.commits.values()] } })
         const hasUnknownEffect = tools.hasUnknownEffect || unresolved.some(issue => issue.unknown)
         const exporting = handoff.offline || handoff.playback || handoff.mp4
         if (native) {

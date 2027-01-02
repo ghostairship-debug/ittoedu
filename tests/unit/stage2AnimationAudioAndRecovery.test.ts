@@ -14,7 +14,11 @@ import type { ModelToolCall } from '../../src/shared/workbench/tools'
 import { playbackSourceVersion } from '../../src/main/workbench/delivery/DocumentDeliveryService'
 import { readDocumentFileVersion } from '../../src/main/workbench/documentJournal'
 import { wavDuration } from '../../src/main/workbench/admittedMediaResource'
-import { completeSoloAudioSource, completeSoloAudioEdits, recordSoloAudio, type SoloAudio } from '../../src/main/workbench/execution/soloAudio'
+import { documentDigest } from '../../src/core/documents/documentDigest'
+import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { HostNodeTools, mediaKey, type ThinHost } from '../../src/main/workbench/execution/thin'
+import { MediaSubmissionError } from '../../src/main/workbench/media/MediaCapabilityService'
+import { completeSoloAudio } from '../../src/main/workbench/execution/soloAudio'
 import { currentRecording, HostArtifactDeliveryService, recordedAudio } from '../../src/main/workbench/execution/HostArtifactDeliveryService'
 import { speechCastSources } from '../../src/main/workbench/execution/speechCast'
 import { movieObservation } from '../../src/main/workbench/execution/movieChange'
@@ -74,20 +78,37 @@ async function history(record: ExecutionRunRecord) {
   return conversationHistoryIndex(conversation, async () => record)
 }
 
-it('measures a hand-replaced WAV at the same URL, refreshes only owned durations and composes one undo', async () => {
-  const root = await workspace(), file = join(root, 'film.html'), record = await recording(root)
+function audioHost(root: string) {
+  const start = vi.fn(), readResource = vi.fn(async () => ({ bytes: wav(1), mimeType: 'audio/wav', filename: 'line.wav' }))
+  const host: ThinHost = { workspaceRoot: root, documents: new DocumentHostService(join(root, 'documents')),
+    delivery: { save: vi.fn(), export: vi.fn() }, authorize: async () => {}, media: { start, readResource },
+    priorAudio: new Map(), priorUnknownMedia: new Set() }
+  const key = mediaKey(root, 'speak', take.path)
+  const tools = new HostNodeTools(host, 'next', 'author', 'film.html')
+  const clip = { kind: 'speech' as const, path: take.path, durationSeconds: 1, requestDigest: documentDigest({
+    kind: 'speech', prompt: take.content, role: take.role, engine: 'local', format: 'wav' }) }
+  const speak = () => tools.brain.execute({ callId: randomUUID(), name: 'speak',
+    input: { lines: [{ to: take.path, text: take.content, role: take.role, engine: 'local' }] } }, new AbortController().signal)
+  return { host, tools, start, readResource, key, clip, speak }
+}
+
+it('measures a hand-replaced WAV at the same URL and refreshes only owned durations', async () => {
+  const root = await workspace(), record = await recording(root)
   const html = '<audio src="line.wav" data-at="0"></audio><audio src="line.wav" data-at="5" data-duration="7"></audio>'
-  const initial = await completeSoloAudioSource(record, file, html)
+  const data = recordedAudio(record.tools, root)[0]!.data
+  const measure = async () => new Map([[take.path, { kind: 'speech' as const, duration: (await currentRecording(data))!.durationSeconds! }]])
+  const initial = completeSoloAudio(html, 'film.html', await measure()).source
   expect(initial).toContain('data-duration="1" data-recorded-duration="1"')
   const manual = initial.replace('data-at="5"', 'data-at="5" data-recorded-duration="1"')
   await writeFile(join(root, 'line.wav'), wav(3))
-  const refreshed = await completeSoloAudioSource(record, file, manual)
+  const refreshed = completeSoloAudio(manual, 'film.html', await measure()).source
   expect(refreshed).toContain('data-duration="3" data-recorded-duration="3"')
   expect(refreshed).toContain('data-recorded-duration="1" data-duration="7"')
-  expect(await currentRecording(recordedAudio(record.tools, root)[0]!.data)).toMatchObject({ original: false, durationSeconds: 3 })
+  expect(await currentRecording(data)).toMatchObject({ original: false, durationSeconds: 3 })
   const edits: LocatedEdit[] = [{ from: 0, to: 0, text: '<title>手改</title>' }]
-  await completeSoloAudioEdits(record, file, manual, edits)
-  expect(applyTextPatches(manual, edits)).toBe('<title>手改</title>' + refreshed)
+  const composed = completeSoloAudio(applyTextPatches(manual, edits), 'film.html', await measure(), [{ from: 0, to: edits[0]!.text.length }])
+  expect(composed.source).toBe('<title>手改</title>' + refreshed)
+  expect(composed.tags).toHaveLength(1)
 })
 
 it('reuses graph receipts across an interrupted author handoff and invalidates stale speech after a file swap', async () => {
@@ -100,20 +121,20 @@ it('reuses graph receipts across an interrupted author handoff and invalidates s
   expect(readHistoryOperation(prior.context, prior.context[0]!.provenance.id, 0)).toMatchObject({ callId: 'graph-node-57d1' })
   const cast = speechCastSources(input, 'film.html', '<audio src="line.wav"></audio>')
   expect((await cast.resolve([record])).hint).toContain('voice-a')
-  const synthesize = vi.fn()
-  const result = await recordSoloAudio('speak', take, 'different-node', [], synthesize, { record })
-  expect(JSON.parse(result).data).toMatchObject({ relativePath: 'line.wav', durationSeconds: 1 })
+  const { host, key, clip, speak, tools, start } = audioHost(root)
+  const { data } = [...cast.referenced([record])][0]!
+  host.priorAudio!.set(key, { ...clip, version: data.version })
+  expect(JSON.parse((await speak()).text)[0]).toMatchObject({ path: 'line.wav', durationSeconds: 1 })
   const changed = wav(1)
   changed[47] = 2
   await writeFile(join(root, 'line.wav'), changed)
   expect((await cast.resolve([record])).hint).toBe('')
-  await expect(recordSoloAudio('speak', take, 'new-node', [], synthesize, { record })).rejects.toThrow('未重录')
-  expect(synthesize).not.toHaveBeenCalled()
+  expect((await speak()).text).toContain('未重录')
+  expect(start).not.toHaveBeenCalled()
   await writeFile(join(root, 'line.wav'), wav(3))
-  const next = graph(root)
-  next.input.inputContext = input.inputContext
-  const refreshed = await completeSoloAudioSource(next, join(root, 'film.html'),
-    '<audio src="line.wav" data-at="0" data-recorded-duration="1" data-duration="1"></audio>', async () => record)
+  const text = '<audio src="line.wav" data-at="0" data-recorded-duration="1" data-duration="1"></audio>'
+  await tools.brain.execute({ callId: randomUUID(), name: 'write', input: { to: 'film.html', text } }, new AbortController().signal)
+  const refreshed = await readFile(join(root, 'film.html'), 'utf8')
   expect(refreshed).toContain('data-duration="3"')
 })
 
@@ -123,11 +144,13 @@ it('preserves a ready media resource and never resynthesizes or republishes unkn
   const start = tool('task-a', { name: 'media.start', input: { kind: 'speech', prompt: take.content } },
     { kind: 'read', data: { status: 'started', kind: 'speech', job: { status: 'ready', voice: 'Pat', resources: [resource] } } })
   record.tools.push(start)
-  const write = vi.fn(), saveResource = vi.fn().mockResolvedValue({ kind: 'read',
-    data: { status: 'written', relativePath: take.path, durationSeconds: 1 } })
-  const resume = () => recordSoloAudio('speak', take, 'node', [], write, { record, jobCallIds: [start.callId], saveResource })
-  await resume()
-  expect(saveResource).toHaveBeenCalledWith(expect.objectContaining({ path: take.path }), resource, 0)
+  const { host, key, clip, speak, start: synthesize, readResource } = audioHost(root)
+  const ready = { ...clip, resourceId: resource.resourceId, runId: record.runId }
+  host.priorAudio!.set(key, ready)
+  expect((await speak()).isError).toBeFalsy()
+  expect(readResource).toHaveBeenCalledWith('next', resource.resourceId, record.runId)
+  expect(await readFile(join(root, take.path))).toEqual(wav(1))
+  await rm(join(root, take.path))
   const service = new HostArtifactDeliveryService({ journalDirectory: join(root, 'native'), withFileOperation: work => work() })
   const data = await service.deliver({ runId: record.runId, operationId: randomUUID(), workspaceRoot: root,
     permission: 'workspace', destination: take.path, sourceKind: 'media', sourceId: resource.source, bytes: wav(1), assertActive() {} })
@@ -136,25 +159,22 @@ it('preserves a ready media resource and never resynthesizes or republishes unkn
     { kind: 'read', data })
   record.tools.push(save)
   expect(recordedAudio(record.tools, root)[0]).toMatchObject({ kind: 'speech', data: { voice: 'Pat' } })
-  save.result = { kind: 'read', data: { status: 'unknown' } }
-  await expect(resume()).rejects.toThrow('待核对')
-  record.tools.pop()
-  start.state = 'executing'
-  await expect(resume()).rejects.toThrow('待核对')
-  start.state = 'returned'
-  start.result = { kind: 'error', code: 'media-outcome-unknown', message: '断流' }
-  await expect(resume()).rejects.toThrow('待核对')
-  expect(saveResource).toHaveBeenCalledOnce()
-  await expect(recordSoloAudio('speak', take, 'node', [], write, { record })).rejects.toThrow('未重发')
-  expect(write).not.toHaveBeenCalled()
+  // An unknown publication takes precedence even over a ready recording.
+  host.priorUnknownMedia!.add(key)
+  host.priorAudio!.set(key, ready)
+  expect((await speak()).text).toContain('待核对')
+  host.priorAudio!.delete(key)
+  expect((await speak()).text).toContain('待核对')
+  expect(readResource).toHaveBeenCalledOnce()
+  expect(synthesize).not.toHaveBeenCalled()
 })
 
 it('does not repeat a take after a thrown transport failure, even with no file receipt', async () => {
-  const recordings: SoloAudio[] = []
-  const synthesize = vi.fn().mockRejectedValue(new Error('stream lost'))
-  await expect(recordSoloAudio('speak', take, 'node', recordings, synthesize)).rejects.toThrow('stream lost')
-  await expect(recordSoloAudio('speak', take, 'node', recordings, synthesize)).rejects.toThrow('未重发')
-  expect(synthesize).toHaveBeenCalledOnce()
+  const { speak, start } = audioHost(await workspace())
+  start.mockRejectedValue(new MediaSubmissionError('unknown', 'stream lost'))
+  expect((await speak()).text).toContain('stream lost')
+  expect((await speak()).text).toContain('未重发')
+  expect(start).toHaveBeenCalledOnce()
 })
 
 it('locates only explicit tracks, selected seconds, quotes or committed ranges, ignoring JS numeric conditions', async () => {
