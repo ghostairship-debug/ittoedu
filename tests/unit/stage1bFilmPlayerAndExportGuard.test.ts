@@ -252,6 +252,9 @@ vi.mock('../../src/main/workbench/video/videoEncoder', () => ({
 
 async function captureWindow(html: string, capture: (win: unknown, load: () => void, issues: string[]) => Promise<unknown>) {
   const { win, doc, film } = page(html)
+  // jsdom has no layout viewport or scroll implementation.
+  Object.defineProperty(doc, 'scrollingElement', { value: doc.documentElement })
+  win.scrollTo = vi.fn()
   const client = Object.assign(new EventEmitter(), {
     attach() {},
     async sendCommand(name: string, params?: { source?: string }) {
@@ -363,6 +366,14 @@ it('画面异常保留已取帧和失败时间，普通页面零秒观察不虚�
   const ordinary = await observe('<p>no-clock</p>')
   expect(ordinary.frames[0].seconds).toBe(0)
   expect(ordinary.duration).toBeUndefined()
+  const draft = { host, width: 8, height: 4, selectTimes: () => [1, 2],
+    snapshot: { ...snapshot, model: { ...snapshot.model, source: '<canvas id="no-clock"></canvas>' } } }
+  expect((await observeWork(draft)).frames.map(f => f.seconds)).toEqual([0])
+  const fallbackViews = ['top', 'mid', 'bottom']
+  expect((await observeWork({ ...draft, fallbackViews })).frames.map(f => f.label)).toEqual(fallbackViews)
+  const film = await observeWork({ ...draft, fallbackViews,
+    snapshot: { ...snapshot, model: { ...snapshot.model, source: '<canvas id="portrait"></canvas>' } } })
+  expect(film.frames.map(f => f.seconds)).toEqual([1, 2])
 })
 
 it('实测 PCM 能量与时间窗，静音和未测到声音分别报告', async () => {

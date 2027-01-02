@@ -29,13 +29,15 @@ const authorSchema = z.strictObject({
 })
 export const studioNodeSchema = z.object({
   id: nodeId, label: z.string().max(100), task: z.string().max(16000),
-  kind: z.enum(studioKinds), needs: z.array(nodeId).max(100),
+  kind: z.enum(studioKinds), needs: z.array(nodeId).max(100), inputNeeds: z.array(nodeId).max(100).optional(),
   deliver: z.boolean().optional(),
   targetFile: studioTargetFileSchema.optional(),
   singlePass: z.literal(true).optional(), author: authorSchema.optional(),
   materials: z.array(materialRequestSchema).min(1).optional(),
   context: z.string().max(16000).optional(), origin: studioOriginSchema.optional(),
-}).strict().refine(matchesStudioTarget, '交付文件扩展名与节点类型不一致。')
+}).strict().refine(n => !n.inputNeeds || new Set(n.inputNeeds).size === n.inputNeeds.length
+  && n.inputNeeds.every(id => n.needs.includes(id)), 'inputNeeds 必须是 needs 的无重复子集')
+  .refine(matchesStudioTarget, '交付文件扩展名与节点类型不一致。')
 export const studioBoardPlanSchema = z.object({
   libraryRef: libraryRefSchema.optional(), name: z.string().max(120), brief: z.string().max(16000),
   nodes: z.array(studioNodeSchema).min(1).max(100),
@@ -62,7 +64,7 @@ export function studioSinglePass(node: StudioNode, nodes: StudioNode[]) {
   if (node.materials) return node.kind === 'html' && !node.needs.length
   if (node.materialHandoff) return node.kind === 'html' && node.materialHandoff.allowed && !node.needs.length
   return !!node.singlePass && (node.kind === 'worker' || node.kind === 'html')
-    && !nodes.some(n => node.needs.includes(n.id) && (n.kind === 'files' || n.kind === 'image' || isStudioFile(n.kind)))
+    && !nodes.some(n => (node.inputNeeds ?? node.needs).includes(n.id) && (n.kind === 'files' || n.kind === 'image' || isStudioFile(n.kind)))
 }
 
 export function acceptsStudioInput(kind: StudioKind, upstream: StudioKind): boolean {
@@ -157,7 +159,7 @@ export function compileStudioPlan(value: StudioPlan, bindings?: ReadonlyMap<stri
   const images = new Set(plan.nodes.filter(node => node.kind === 'image').map(node => node.id))
   const nodes = plan.nodes.map((node, index): WorkflowNode => {
     const { task, label } = studioTask(node, index)
-    const common = { id: node.id, label, needs: node.needs }
+    const common = { id: node.id, label, needs: node.needs, ...(node.inputNeeds && { inputNeeds: node.inputNeeds }) }
     const bound = node.materials && bindings?.get(node.id)
     if (node.materials && (node.kind !== 'html' || node.materialHandoff || bound?.length !== node.materials.length))
       throw new Error('请从当前授权的素材重新组合 HTML 候选。')
@@ -177,7 +179,7 @@ export function compileStudioPlan(value: StudioPlan, bindings?: ReadonlyMap<stri
       ...common, kind: 'tool', call: { name: node.kind === 'search' ? 'web.search' : 'file.list', input: { query: task } },
     }
     // Only direct image edges select the first result. The canvas carries no resource handles.
-    const references = node.needs.filter(id => images.has(id))
+    const references = (node.inputNeeds ?? node.needs).filter(id => images.has(id))
       .map(id => ({ $ref: { node: id, path: ['data', 'snapshot', 'resources', '0', 'source'] } }))
     const shared = [!materialPlan || node.materialHandoff ? plan.brief.trim() : '', node.context?.trim()].filter(Boolean).join('\n')
     if (node.kind === 'image') {
@@ -239,6 +241,7 @@ export function studioInstruction(plan: StudioPlan): string {
       (node.author ? '，连续作者 · ' + ({ none: '不观察', single: '成稿核查一次', multi: '按需观察' })[node.author.observation]
         + (node.author.reportOnly ? '，只报告' : '') : studioSinglePass(node, plan.nodes) ? '，直接生成' : '') +
       (node.needs.length ? '，依赖 ' + node.needs.map(id => order.get(id)).join('、') : '') +
+      (node.inputNeeds ? node.inputNeeds.length ? '，仅接收 ' + node.inputNeeds.map(id => order.get(id)).join('、') + ' 的结果' : '，仅等待完成' : '') +
       (plan.delivery && isStudioFile(node.kind) ? plan.delivery.nodes.includes(node.id)
         ? '，交付文件 ' + studioDeliveryName(node, i, plan.delivery.key) : '，仅作候选' : '') + '）\n' +
       (node.context?.trim() ? node.context.trim() + '\n' : '') + node.task.trim()),

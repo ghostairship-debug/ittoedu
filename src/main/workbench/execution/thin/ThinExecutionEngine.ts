@@ -46,6 +46,7 @@ export interface ThinExecutionEngineOptions {
   documents: DocumentHostService
   gateway: DocumentToolGateway
   provider: ModelProvider
+  authorModel?: import('./types').ModelChannel
   runs: ExecutionRunStore
   events: ExecutionEventStore
   workflowLibrary?: Pick<import('../../WorkflowLibraryStore').WorkflowLibraryStore, 'enabled' | 'list'>
@@ -635,6 +636,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
       delivery: this.delivery, media: this.options.media, samplePageFrames: this.options.samplePageFrames,
       nativeAuthor: (plan, kind) => prepareNativeAuthor(this.options, desktop, log, plan, kind, signal, host),
       imageFor: op => this.options.imageFor?.(input, op), mainTools: desktop.tools,
+      projectReferences: desktop.projectReferences,
       mediaTools: () => desktop.referenceMedia?.tools() ?? [],
       missingToolError: name => {
         const card = input.fileContext?.officeCard
@@ -644,6 +646,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
       selectionOnly: desktop.selectionOnly, onCommit: commit => log.commit(commit),
       readOnly: input.permission === 'read-only',
       canObserve: !!turn.controlled || modelAcceptsImages(input.selection.connection.capabilities.vision),
+      authorCanObserve: !!turn.controlled || modelAcceptsImages((this.options.authorModel?.selection ?? input.selection).connection.capabilities.vision),
       ...(record.taskContinuedFrom && await this.priorEffects(record.taskContinuedFrom)),
       onAudioReady: async clip => {
         (log.currentTool.readyAudio ??= []).push(clip)
@@ -660,6 +663,8 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
     }
     const graph = active.graph = new ThinExecutionGraph({
       host, store: this.options.runs, authors: this.authors, model: { provider, selection: input.selection },
+      authorModel: this.options.authorModel && { ...this.options.authorModel,
+        provider: log.provider(this.options.authorModel.provider, this.options.initialCompiler) },
       codex, controlled: turn.controlled, journal: log,
       allowOpenAgent: input.brainExecutor?.openAgentExecutor === 'codex-cli' && input.permission === 'full',
       onNode: async node => {

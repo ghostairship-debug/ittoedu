@@ -376,7 +376,7 @@ it.each([false, true])('returns the edited animation to its author for a check a
   expect(run.status, report(run)).toBe('completed')
   expect(observed).toEqual([{ epoch: page.epoch, revision: page.revision + 1, source: scene.replace('朝霞', '暮色'), times: [0.4] }])
   expect(JSON.stringify(f.requests[2].messages)).toContain('data:image/jpeg')
-  expect(f.requests[2].tools?.map(t => t.name)).toEqual(['patch'])
+  expect(f.requests[2].tools?.map(t => t.name)).toEqual(['read', 'patch'])
   expect(f.requests).toHaveLength(3)
   expect(await readFile(f.file(to), 'utf8')).toBe(scene.replace('朝霞', repair ? '暮景' : '暮色'))
   expect(f.renders).toEqual([])

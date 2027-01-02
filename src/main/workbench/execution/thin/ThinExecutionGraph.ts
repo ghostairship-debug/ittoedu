@@ -138,10 +138,15 @@ export class ThinExecutionGraph {
   }
 
   async worker(key: string, text: string, prompt: string, tools: HostNodeTools['tools'], signal: AbortSignal,
-    turn?: ThinRun, role: 'worker' | 'main_session' = 'worker') {
-    const channel = this.options.authorModel ?? this.options.model
+    turn?: ThinRun, role: 'worker' | 'main_session' = 'worker', scope?: ThinRuntimeOptions['host']['attachments']) {
+    const { host, model, authorModel = model } = this.options
+    const channel = role === 'main_session' ? model : authorModel
     return this.scoped(role, key, async () => {
-      const request = user(text, turn?.images, turn?.userParts)
+      const refs = turn && await host.projectReferences?.(channel.selection, scope)
+      const parts = refs ? refs.userParts : scope ? undefined : turn?.userParts
+      const images = scope ? undefined : turn?.images
+      if (refs?.tools.length) tools = [...tools, ...refs.tools]
+      const request = user(text, images, parts)
       if (!tools.length) {
         // Only an explicit user adjustment can extend a direct request.
         const notes: string[] = []
@@ -152,7 +157,7 @@ export class ThinExecutionGraph {
           for (;;) {
             const reply = await this.direct(channel, key, prompt, current, signal, turn?.controlled)
             if (!notes.length) return reply
-            current = user([text, reply, ...notes.splice(0)].join('\n'), turn?.images, turn?.userParts)
+            current = user([text, reply, ...notes.splice(0)].join('\n'), images, parts)
           }
         } finally { this.active.delete(inject) }
       }
@@ -358,6 +363,7 @@ export class ThinExecutionGraph {
 
   private async authorTurn(input: ThinRun, state: AuthorState, signal: AbortSignal): Promise<Transition> {
     const { host, authors, model, authorModel = model } = this.options
+    const refs = !state.authorCheck ? await host.projectReferences?.(authorModel.selection) : undefined
     const { runId, conversationId, images } = input
     const promptText = input.userParts ? input.context ?? '' : input.instruction
     const executor = input.controlled ?? this.options.controlled
@@ -373,17 +379,18 @@ export class ThinExecutionGraph {
     if (kind && !native) throw new Error('没有接入原生作者 ' + kind)
     const { workflow, rounds, reportOnly, ...plan } = handoff
     const reviewing = state.authorCheck
-    const step = repairRounds || native || host.canObserve === false
+    const step = repairRounds || native || (host.authorCanObserve ?? host.canObserve) === false
       ? { kind: 'draft' as const } : authorStep(handoff, !!reviewing)
     const tools = new HostNodeTools(host, runId, 'author', handoff.to, session,
-      { ...plan, native, priorCommits: state.commits, step, checkOnDelivery: handoff.save !== false && (workflow === 'create' || reportOnly) }, this.generatedImages)
+      { ...plan, native, referenceTools: refs?.tools, priorCommits: state.commits, step,
+        checkOnDelivery: handoff.save !== false && (workflow === 'create' || reportOnly) }, this.generatedImages)
     const diff = native ? '' : await humanChanges(session, name => tools.snapshot(name, signal))
     let prompt: UserMessage
     if (reviewing) {
       const entry = state.commits.find(c => sameWorkspacePath(c.path, projectPath(host.workspaceRoot, handoff.to)))
       try {
-        const sheets = await tools.contactSheets(plan, reviewing, entry, signal)
-        prompt = Object.assign(user(['本轮稿件画面' + diff, ...state.pendingSteer].join('\n'), sheets), { draftFrames: true })
+        const { images, facts } = await tools.contactSheets(plan, reviewing, entry, signal)
+        prompt = Object.assign(user(['本轮稿件画面' + diff, JSON.stringify(facts), ...state.pendingSteer].join('\n'), images), { draftFrames: true })
       } catch (error) {
         signal.throwIfAborted()
         const message = '成稿视觉核查未完成：' + errorMessage(error)
@@ -395,7 +402,7 @@ export class ThinExecutionGraph {
       const brief = repairRounds ? '按宿主事实修复：' + JSON.stringify(delivery?.targets.filter(t => t.error))
         : [promptText, JSON.stringify(plan)].filter(Boolean).join('\n')
       prompt = user([brief + diff, facts, ...state.pendingSteer].filter(Boolean).join('\n'),
-        repairRounds ? undefined : images, repairRounds ? undefined : input.userParts)
+        repairRounds ? undefined : images, repairRounds ? undefined : refs?.userParts ?? input.userParts)
     }
     const response = await this.invoke(authorModel, key, tools, prompt, signal, executor, session, persist, state.unresolved)
     const { reply, unresolved, pendingSteer } = response
@@ -463,41 +470,44 @@ export class ThinExecutionGraph {
     return ({ goto: END, update })
   }
 
-  // Studio schedules the two phases. Only the original author can amend a failed delivery.
-  async studioAuthor(input: ThinRun, handoff: Produce, signal: AbortSignal,
-    repair?: Pick<AuthorState, 'commits' | 'delivery' | 'repairRounds'>) {
+  // Chat and Studio share these exact transitions. Studio checkpoints its
+  // author receipt on the outer DAG before admitting the delivery node.
+  private production(input: ThinRun, signal: AbortSignal, studio?: { author: string; deliver?: string }) {
+    const step = <T>(node: NodeName, run: (state: GraphState) => Promise<T>) =>
+      (state: GraphState) => this.scoped(node, (node === 'author' ? studio?.author : studio?.deliver) ?? node, async () => {
+        signal.throwIfAborted()
+        if (state.pauseBefore === node) interrupt({ node })
+        await this.options.onNode?.(node)
+        signal.throwIfAborted()
+        return run(state)
+      })
+    const route = ({ goto, update }: Transition) => new Command({
+      goto: studio && (goto === 'final_reply' || goto === 'host_deliver' && !studio.deliver) ? END : goto, update,
+    })
+    const ends = ['author', 'host_deliver', END, ...(studio ? [] : ['final_reply'])]
+    const graph = new StateGraph(State)
+      .addNode('author', step('author', async state => route(await this.authorTurn(input, state, signal))), { ends })
+      .addNode('host_deliver', step('host_deliver', async state => route(await this.deliverTurn(input.runId, state, signal))), { ends })
+    return { graph, step }
+  }
+
+  async workflowProduction(input: ThinRun, handoff: Produce, signal: AbortSignal, author: string,
+    delivery?: { id: string; commits: SourceCommit[] }) {
     validateDeliveryPaths(handoff, this.options.host.workspaceRoot)
-    const state: AuthorState = { ...initialAuthor(), handoff, ...repair }
-    const first = await this.authorTurn(input, state, signal)
-    Object.assign(state, first.update)
-    if (first.goto === 'author') Object.assign(state, (await this.authorTurn(input, state, signal)).update)
+    const { graph } = this.production(input, signal, { author, deliver: delivery?.id })
+    const state = await graph.addEdge(START, delivery ? 'host_deliver' : 'author').compile({ checkpointer: false })
+      .invoke({ ...initialAuthor(), handoff, commits: delivery?.commits ?? [] })
     const problem = [...state.conflicts, ...state.unresolved.map(issue => issue.message)].join('\n')
     if (problem || state.hasUnknownEffect) throw new Error(problem || '原操作结果未知，未重放')
     const target = projectPath(this.options.host.workspaceRoot, handoff.to)
     if (!state.commits.some(c => sameWorkspacePath(c.path, target)))
       throw new Error('作者未提交指定原稿 ' + handoff.to)
-    return { commits: state.commits, text: handoff.save === false
+    return { commits: state.commits, delivery: state.delivery, text: handoff.save === false
       ? [state.reply, '已生成可编辑草稿，未保存到工作区。'].filter(Boolean).join('\n') : state.reply }
   }
 
-  async studioDeliver(input: ThinRun, authorId: string, handoff: Produce, commits: SourceCommit[], signal: AbortSignal) {
-    const state: AuthorState = { ...initialAuthor(), handoff, commits }
-    for (;;) {
-      const { goto, update } = await this.deliverTurn(input.runId, state, signal)
-      if (goto !== 'author') return update.delivery!
-      Object.assign(state, update)
-      const repaired = await this.scoped('author', authorId, async () => {
-        await this.options.onNode?.('author')
-        return this.studioAuthor(input, handoff, signal, state)
-      })
-      if (repaired.commits === state.commits) return update.delivery!
-      state.commits = repaired.commits
-      state.delivery = undefined
-    }
-  }
-
   async run(input: ThinRun): Promise<ThinResult> {
-    const { host, store, authors, model, allowOpenAgent, codex, onNode } = this.options
+    const { host, store, authors, model, allowOpenAgent, codex } = this.options
     const { runId, conversationId, direct, instruction, images, signal = new AbortController().signal } = input
     signal.throwIfAborted()
     const promptText = input.userParts ? input.context ?? '' : instruction
@@ -508,15 +518,8 @@ export class ThinExecutionGraph {
     const thread = 'thin:' + runId
     const saver = new RunStoreCheckpointSaver(store, runId, thread, 1)
     const config = { configurable: { thread_id: thread }, durability: 'sync' as const }
-    const step = <T>(node: NodeName, run: (state: GraphState) => Promise<T>) =>
-      (state: GraphState) => this.scoped(node, node, async () => {
-        signal.throwIfAborted()
-        if (state.pauseBefore === node) interrupt({ node })
-        await onNode?.(node)
-        signal.throwIfAborted()
-        return run(state)
-      })
-    const graph = new StateGraph(State)
+    const { graph: production, step } = this.production(input, signal)
+    const graph = production
       .addNode('main_session', step('main_session', async state => {
         const tools = mainTools ??= new HostNodeTools(host, runId, 'main_session', undefined, mainSession, { allowOpenAgent: allowOpenAgent && !!codex })
         tools.reviewComplete = state.review !== undefined
@@ -550,10 +553,6 @@ export class ThinExecutionGraph {
         if (!tools.observed && !unresolved.length) unresolved.push({ target: observation.from, unknown: false, message: review })
         return new Command({ goto: 'main_session', update: { review, unresolved, pendingSteer: [] } })
       }), { ends: ['main_session'] })
-      .addNode('author', step('author', async state => new Command(await this.authorTurn(input, state, signal))),
-        { ends: ['host_deliver', 'author', 'final_reply', END] })
-      .addNode('host_deliver', step('host_deliver', async state => new Command(await this.deliverTurn(runId, state, signal))),
-        { ends: ['author', 'final_reply', END] })
       .addNode('final_reply', step('final_reply', async state => {
         const text = [instruction, JSON.stringify(state.delivery), 'workflow' in state.handoff && state.reply].filter(Boolean).join('\n')
         try {

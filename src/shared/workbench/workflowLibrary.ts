@@ -6,6 +6,7 @@ const version = z.object({ id, revision: z.int().positive() }).strict()
 const previous = version.extend({ updatedAt: z.int().optional() })
 const port = z.object({
   id, label: z.string(), kind: z.enum(studioKinds), targets: z.array(id),
+  inputTargets: z.array(id).optional(),
   positions: z.array(z.int().nonnegative()).optional(),
   source: studioOriginSchema.optional(),
 }).strict()

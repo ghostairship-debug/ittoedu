@@ -23,6 +23,7 @@ export function libraryDraft(plan: StudioPlan, selected?: string[]): WorkflowLib
     const input: WorkflowLibraryInput = inputs.get(id) ?? { id, label: source.label, kind: source.kind,
       targets: [], positions: [], ...(source.origin && { source: source.origin }) }
     input.targets.push(node.id)
+    if (node.inputNeeds?.includes(id)) (input.inputTargets ??= []).push(node.id)
     input.positions!.push(position)
     inputs.set(id, input)
   })
@@ -35,6 +36,7 @@ export function libraryDraft(plan: StudioPlan, selected?: string[]): WorkflowLib
     plan: {
       name: nodes.length === 1 && nodes.length !== plan.nodes.length ? nodes[0].label : plan.name, brief: plan.brief,
       nodes: nodes.map(({ origin, ...n }) => ({ ...n, needs: n.needs.filter(id => chosen.has(id)),
+        ...(n.inputNeeds && { inputNeeds: n.inputNeeds.filter(id => chosen.has(id)) }),
         ...(isStudioFile(n.kind) && { deliver: delivery.has(n.id) }) })),
     },
   }
@@ -44,18 +46,21 @@ function instantiate(item: WorkflowLibraryItem, bindings: Map<string, StudioNode
   nodes = item.plan.nodes, prior?: Map<string, StudioNode>, replacement = brief, intermediate = false, standalone = false) {
   const ids = new Map(nodes.map(n => [n.id, standalone ? n.id : fresh()]))
   return nodes.map(node => {
-    const needs = node.needs.map(id => ids.get(id) ?? prior!.get(id)!.id)
+    const mapped = (id: string) => ids.get(id) ?? prior!.get(id)!.id
+    const needs = node.needs.map(mapped)
+    const inputNeeds = node.inputNeeds?.map(mapped)
     const connections = item.inputs.flatMap(input => {
       const pos = input.targets.indexOf(node.id)
       if (pos < 0) return []
       const source = bindings.get(input.id)
       if (!source || source.kind !== input.kind) throw new Error('需要匹配的上游材料「' + input.label + '」')
+      if (input.inputTargets?.includes(node.id)) inputNeeds?.push(source.id)
       return [{ id: source.id, at: input.positions?.[pos] ?? Infinity }]
     })
     for (const edge of connections.sort((a, b) => a.at - b.at)) needs.splice(edge.at, 0, edge.id)
     const context = join(brief, node.context)
     if (node.task.includes('{{需求}}') && !replacement.trim()) throw new Error('请先填写本次需求')
-    return { ...node, id: ids.get(node.id)!, needs, task: node.task.replaceAll('{{需求}}', () => replacement),
+    return { ...node, id: ids.get(node.id)!, needs, ...(inputNeeds && { inputNeeds }), task: node.task.replaceAll('{{需求}}', () => replacement),
       ...(context && !isStudioSource(node.kind) && { context }),
       ...(intermediate && isStudioFile(node.kind) && { deliver: false }),
       origin: { id: item.id, revision: item.revision, node: node.id } }

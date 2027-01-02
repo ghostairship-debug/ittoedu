@@ -137,6 +137,18 @@ function clipSummary({ version, requestDigest, kind, ...clip }: RecordedClip) {
   return clip
 }
 
+type Observation = z.infer<typeof nodeSchemas.author_repeat.observe>
+function normalizeObservation({ from, ...p }: Observation) {
+  const span = p.range && p.range[1]! - p.range[0]!
+  return {
+    times: p.times && [...new Set(p.times)].sort((a, b) => a - b),
+    range: p.range as [number, number] | undefined,
+    count: span && span > 0 ? Math.min(p.count ?? contactSheetFrameBudget(span), Math.ceil(span * (p.fps ?? 30)) + 1) : undefined,
+    views: p.views && [...new Set(p.views)], region: p.region, width: p.width, height: p.height,
+    duration: p.duration, fps: p.fps ?? 30, includeAudio: !!p.includeAudio,
+  }
+}
+
 function sampleDraftTimes(duration: number) {
   const count = contactSheetFrameBudget(duration)
   return Array.from({ length: count }, (_, i) => duration * (i + 0.5) / count)
@@ -156,12 +168,13 @@ export class HostNodeTools {
   reviewComplete = false
   samples?: AuthorCheck
   private readonly rejected = new Map<string, RejectedPatch>()
-  // Pi can serialize a mixed batch. Finalize referenced assets at its actual turn boundary.
+  // Finalize asset checks after all sibling edits have settled.
   batchChecks?: Map<string, () => Promise<void>>
   private readonly editing = new Map<string, Promise<void>>()
   private readonly pendingFiles = new Map<string, AuthorSession['files'][string]>()
   private readonly activeAssets = new Set<string>()
-  private readonly inFlightImages = new Set<Promise<unknown>>()
+  private readonly inFlightImages = new Map<string, Promise<void>>()
+  private readonly imageDependencies = new Map<string, string[]>()
   private readonly files: AuthorSession['files']
   private readonly mediaAliases: Record<string, string>
   private readonly draftOnly: boolean
@@ -173,6 +186,7 @@ export class HostNodeTools {
       allowOpenAgent?: boolean; native?: Pick<NativeAuthor, 'tools' | 'systemPrompt'>
       drafts?: Map<string, string>; observation?: VisualReview; priorCommits?: SourceCommit[]
       step?: AuthorStep; checkOnDelivery?: boolean
+      referenceTools?: ThinHost['mainTools']
     } = {},
     private readonly generatedImages = new Set<string>()) {
     this.checkOnDelivery = !!options.checkOnDelivery
@@ -186,8 +200,8 @@ export class HostNodeTools {
       this.observationsLeft = rounds === 'auto' ? Infinity : rounds
       this.systemPrompt = observeGuide + (rounds === 1 ? '只调用一次 observe。'
         : (rounds === 'auto' ? '用户明确授权多次查看。' : '用户允许最多查看 ' + rounds + ' 批。') + '只在证据不足时追加所需时刻，结论明确就停止。')
-      this.tools = [this.reader(), tool('observe', '按用户关注的 times 秒或 range 起止秒集中抽帧。默认 640×360，按需最高 1280×720，region 按视口像素裁剪，includeAudio 返回音轨和能量。',
-        observe, (p, s) => this.observe({ ...options.observation, ...(p.times || p.range ? { times: undefined, range: undefined } : {}), ...p }, s))]
+      this.tools = [this.reader(), tool('observe', '按用户关注的 times 秒或 range 起止秒集中抽帧。默认跟随注册舞台，按需可指定视口，region 按视口像素裁剪，includeAudio 返回音轨和能量。',
+        observe, (p, s) => this.observe({ ...options.observation, ...(p.times || p.range ? { times: undefined, range: undefined } : {}), ...p }, s), 'parallel')]
     } else if (node === 'main_session') {
       this.systemPrompt = host.selectionOnly ? selectionBrief : host.readOnly
         ? '只读会话。按需读取或查资料。仅用户明确要求时核查画面，根据实际结果答复。' : MAIN_SYSTEM_PROMPT
@@ -197,37 +211,35 @@ export class HostNodeTools {
       this.tools = []
     } else if (options.native) {
       this.systemPrompt = options.native.systemPrompt
-      this.tools = options.native.tools.length ? [...options.native.tools, ...this.host.mediaTools?.(this.runId) ?? []] : []
+      this.tools = node === 'worker' || !options.native.tools.length ? options.native.tools
+        : [...options.native.tools, ...options.referenceTools ?? host.mediaTools?.(runId) ?? []]
     } else if (node === 'worker') {
       this.systemPrompt = simple ? authorBrief : AUTHOR_SYSTEM_PROMPT
       this.tools = [this.reader(options.drafts)]
     } else {
       const step = options.step ?? { kind: 'draft' }
       if (step.kind === 'repair') {
-        this.systemPrompt = '你是原作者。依据画面核查用户关注的问题。有明确问题才用一次 patch 集中修完，保留手改。没有问题直接结束。'
-        let patched = false, attempted = false
-        this.tools = [tool('patch', '一次集中修复本次核查发现的问题，提交后结束。匹配失败仅可用 retry 更正 failed 项的 old，保持 text 不变。', patch, async (p, signal, id) => {
-          if (patched) return result('已提交本轮修复。')
-          if (attempted && !p.retry) throw new Error('本轮仅可用 retry 更正失败项。')
-          attempted = true
-          const response = await this.edit(id, { ...p, done: true }, signal, true)
-          patched = true
-          return { ...response, terminate: true }
-        })]
+        this.systemPrompt = '你是原作者。依据画面核查，按需 read。有明确问题才集中修复一次，每个相关文件一次 patch，最后一项传 done:true。保留手改，无问题直接结束。'
+        let closed = false
+        this.tools = [this.reader(), tool('patch', '集中修复本轮问题。匹配失败仅可用 retry 更正 failed 项的 old，保持 text 不变。', patch, async (p, signal, id) => {
+          if (closed && !p.retry) return result('已提交本轮修复。')
+          if (p.done) closed = true
+          return this.edit(id, p, signal, true)
+        }, 'parallel')]
       } else if (step.kind === 'report') {
         this.systemPrompt = observeGuide
-        this.tools = []
+        this.tools = [this.reader()]
       } else {
         this.systemPrompt = (simple ? authorBrief : AUTHOR_SYSTEM_PROMPT)
           + (step.kind === 'submit' ? '\n' + checkGuide : step.kind === 'refine' ? '\n可以分步写入、观察当前稿并按需修改。' : '')
-        this.tools = [...this.authorTools(simple, step.kind === 'submit'), ...this.host.mediaTools?.(this.runId) ?? []]
+        this.tools = [...this.authorTools(simple, step.kind === 'submit'), ...options.referenceTools ?? host.mediaTools?.(runId) ?? []]
       }
       if ('observations' in step && step.observations > 0) {
         this.observationsLeft = step.observations
         this.systemPrompt += '\n仅在需要新证据时用 observe，集中取样，问题已解决或不再有进展就停。'
           + (Number.isFinite(step.observations) ? '可查看 ' + step.observations + ' 批。' : '')
         this.tools.push(tool('observe', '按需查看当前入口最新稿的关键时刻、范围或网页视口 views。',
-          nodeSchemas.author_repeat.observe, (p, s) => this.observe(p, s)))
+          nodeSchemas.author_repeat.observe, (p, s) => this.observe(p, s), 'parallel'))
       }
     }
     this.projection = projectNodeTools(this.tools.map(({ name, description, parameters }) =>
@@ -305,7 +317,7 @@ export class HostNodeTools {
     if (this.host.readOnly) return reading
     return [...reading,
       tool('produce', '委托独立作者首创或续改。原稿和导出路径须分开。',
-        this.host.canObserve === false ? produce.omit({ workflow: true, rounds: true, reportOnly: true }) : produce, p => transfer(p)),
+        (this.host.authorCanObserve ?? this.host.canObserve) === false ? produce.omit({ workflow: true, rounds: true, reportOnly: true }) : produce, p => transfer(p)),
       tool('deliver', '原稿直接保存或导出，无需作者。', deliver, p => transfer({ action: 'deliver', ...p })),
       ...(allowOpenAgent ? [tool('open_task', '移交获准的开放任务。', z.strictObject({ instruction: z.string().min(1) }),
         p => transfer({ action: 'open_task', ...p }))] : []),
@@ -314,7 +326,7 @@ export class HostNodeTools {
 
   private reader(drafts?: Map<string, string>) {
     return tool('read', '读当前稿。from 默认入口，start/end 是从零开始的字符区间，find 查词，directory 列目录，audio 给起止秒查音轨与时间线索。' + this.referenceHint(),
-      read, (p, s) => this.read(p, s, drafts), drafts || this.node === 'author' ? 'sequential' : 'parallel')
+      read, (p, s) => this.read(p, s, drafts), drafts ? 'sequential' : 'parallel')
   }
 
   private authorTools(simple: boolean, submit: boolean) {
@@ -396,7 +408,7 @@ export class HostNodeTools {
             clips, unknownFailures.map(f => f.to))
           signal.throwIfAborted()
           return this.mediaFailure('speak', failures[0]!.error, failures[0]!.to, clips)
-        }),
+        }, 'parallel'),
       tool('sound', soundGuide,
         sound, async ({ to, ...input }, s) => {
           try {
@@ -481,13 +493,16 @@ export class HostNodeTools {
     if (p.directory) return result((await this.directory(p.directory)).map(e => e.name + (e.isDirectory() ? '/' : '')))
     const name = p.from ?? this.target
     if (!name) throw new Error('请提供 from 文件路径')
+    // Capture only earlier writes, before attachment lookup yields to a later sibling.
+    const requested = path.resolve(this.host.workspaceRoot, name)
+    const pending = this.editing.get(normalizeWorkspacePath(requested))
+    if (pending) await pending
     const attachments = this.host.attachments
     const entry = p.from && await attachments?.resolve(p.from)
     if (entry && attachments) {
       const { data, images } = await attachments.read(entry, p, signal)
       return result(data, images)
     }
-    const requested = path.resolve(this.host.workspaceRoot, name)
     const image = /\.(?:png|jpe?g|webp|gif)$/i.test(requested)
     const reference = await this.host.documents.agentFiles?.readHostReference(this.runId, requested, image ? 'image' : 'source', signal)
     const file = reference?.file ?? this.baselineName(this.relative(name))
@@ -598,6 +613,10 @@ export class HostNodeTools {
     const docs = this.host.documents
     const key = normalizeWorkspacePath(file)
     const current = await readSource(this.host, this.runId, file, signal, this.commits.get(key) ?? this.priorDrafts.get(key))
+    if (repair && !('text' in input) && !input.retry) {
+      if (this.rejected.has(key)) throw new Error('此文件仅可用 retry 更正失败项。')
+      if (this.commits.has(key) || this.confirmed.has(key)) throw new Error('已提交此文件的集中修复。')
+    }
     const previous = this.files[name]?.text
     const { changes, correction } = 'text' in input ? { changes: undefined, correction: undefined }
       : correctAuthorPatch(input, current, this.rejected.get(key), repair)
@@ -689,7 +708,9 @@ export class HostNodeTools {
     if (details.done) this.samples = input.check
     this.pendingFiles.delete(name)
     const savedVersion = !dirty && committed.binding.kind === 'file' ? committed.binding.version ?? undefined : undefined
-    const commit = { path: file, documentId, revision, savedVersion, operationId, untitled: committed.binding.kind === 'untitled' }
+    const recentTags = audioTags ?? this.commits.get(key)?.audioTags
+    const commit = { path: file, documentId, revision, savedVersion, operationId,
+      ...(recentTags && { audioTags: recentTags.slice(-8).map(tag => tag.slice(0, 300)) }), untitled: committed.binding.kind === 'untitled' }
     if (!modified) {
       if (!this.commits.has(key)) this.confirmed.set(key, { ...commit, unchanged: true })
       return { receipt, details, assets, syntaxErrors }
@@ -716,26 +737,37 @@ export class HostNodeTools {
   }
 
   async contactSheets(plan: Produce, check: AuthorCheck, commit: SourceCommit | undefined, signal: AbortSignal) {
-    if (this.node !== 'author' || this.host.canObserve === false) throw new Error('当前无法核查成稿画面')
+    if (this.node !== 'author' || (this.host.authorCanObserve ?? this.host.canObserve) === false) throw new Error('当前无法核查成稿画面')
     const snapshot = await readSource(this.host, this.runId, plan.to, signal, commit)
     if (!snapshot || commit && !matchesCommit(snapshot, commit))
       throw new Error('未取得交稿版本，已跳过视觉核查')
+    const { width, height, fps, duration } = plan.video ?? {}
+    const params = normalizeObservation({ width: check.views ? 1280 : width, height: check.views ? 720 : height, fps, duration, ...check })
+    const review = await this.capture(snapshot, params, signal, commit, plan)
+    if (!review.images.length) throw new Error(review.facts.errors.join('\n') || '未取得观察帧')
+    return review
+  }
+
+  private readonly observations = new Map<string, ReturnType<HostNodeTools['capture']>>()
+
+  private async capture(snapshot: DocumentSnapshot, p: ReturnType<typeof normalizeObservation>,
+    signal: AbortSignal, commit?: SourceCommit, sheet?: Produce) {
     const { observeWork } = await import('../hostObserveService.js')
-    const duration = check.duration ?? plan.video?.duration
-    const views = check.views?.length ? [...new Set(check.views)]
-      : !check.times && !duration && plan.mode === 'html' ? ['top', 'mid', 'bottom'] : undefined
-    const times = !views && check.times ? [...new Set(check.times)].sort((a, b) => a - b) : undefined
-    const ratio = plan.video?.height && plan.video.width ? plan.video.width / plan.video.height : undefined
-    const width = views ? 1280 : ratio && Math.max(2, Math.round(640 * Math.min(1, ratio)))
-    const height = views ? 720 : ratio && Math.max(2, Math.round(640 / Math.max(1, ratio)))
-    const { frames, errors } = await observeWork({ host: this.host.documents, snapshot, signal,
-      samplePageFrames: this.host.samplePageFrames, width, height, times, views, duration, fps: plan.video?.fps,
-      selectTimes: !views && !times ? sampleDraftTimes : undefined })
-    if (!frames.length) throw new Error(errors.join('\n') || '未取得观察帧')
-    return this.stitch(frames, views)
+    const { views, times } = p
+    const automatic = sheet && !views && !times && !p.range
+    const { frames, ...info } = await observeWork({ ...p,
+      autoSize: sheet ? true : undefined, selectTimes: automatic ? sampleDraftTimes : undefined,
+      fallbackViews: automatic && sheet.mode === 'html' ? ['top', 'mid', 'bottom'] : undefined,
+      host: this.host.documents, snapshot, signal, samplePageFrames: this.host.samplePageFrames })
+    const facts = { ...info, audioTags: commit?.audioTags ?? [], times: frames.map(f => f.seconds),
+      frames: frames.map(({ url, pixelHash, ...facts }) => facts) }
+    const images = sheet || this.node === 'author' && frames.length > 1 && !p.region
+      ? await this.stitch(frames, views) : frames.map(f => imageContent(f.url))
+    return { facts, images }
   }
 
   private async stitch(frames: { label?: string; seconds: number; url: string; width: number; height: number }[], views?: string[]) {
+    if (!frames.length) return []
     const { height, width } = frames[0]!
     const sheets = await stitchContactSheets(frames.map((frame, i) => ({
       label: frame.label ?? views?.[i] ?? `t=${Number(frame.seconds.toFixed(3))}s`,
@@ -744,21 +776,24 @@ export class HostNodeTools {
     return sheets.map(({ mimeType, bytes }): ImageContent => ({ type: 'image', mimeType, data: Buffer.from(bytes).toString('base64') }))
   }
 
-  private async observe(p: z.infer<typeof nodeSchemas.author_repeat.observe>, signal: AbortSignal) {
+  private async observe(p: Observation, signal: AbortSignal) {
     if (p.from && this.relative(p.from) !== this.relative(this.target!)) throw new Error('只能核查指定作品')
-    if (this.observationsLeft <= 0) return result('已完成获准的观察轮次，请根据已取得的画面直接报告。')
-    this.observationsLeft--
+    const key = normalizeWorkspacePath(projectPath(this.host.workspaceRoot, this.target!))
+    await this.editing.get(key)
     const snapshot = await this.current(p.from, signal)
-    const { observeWork } = await import('../hostObserveService.js')
-    const span = p.range && p.range[1]! - p.range[0]!
-    const count = span && span > 0 ? Math.min(p.count ?? contactSheetFrameBudget(span), Math.ceil(span * (p.fps ?? 30)) + 1) : undefined
-    const { frames, ...info } = await observeWork({ ...p, range: p.range as [number, number] | undefined, count,
-      times: p.times && [...new Set(p.times)],
-      host: this.host.documents, snapshot, signal, samplePageFrames: this.host.samplePageFrames })
-    this.observed ||= !!frames.length
-    const images = this.node === 'author' && frames.length > 1 && !p.region
-      ? await this.stitch(frames, p.views) : frames.map(f => imageContent(f.url))
-    return result({ ...info, frames: frames.map(({ url, ...facts }) => facts) }, images)
+    const params = normalizeObservation(p)
+    const cacheKey = JSON.stringify([snapshot.documentId, snapshot.revision, params])
+    let pending = this.observations.get(cacheKey)
+    if (!pending) {
+      if (this.observationsLeft <= 0) return result('已完成获准的观察轮次，请根据已取得的画面直接报告。')
+      this.observationsLeft--
+      pending = this.capture(snapshot, params, signal, this.commits.get(key) ?? this.priorDrafts.get(key))
+        .catch(error => { this.observations.delete(cacheKey); throw error })
+      this.observations.set(cacheKey, pending)
+    }
+    const { facts, images } = await pending
+    this.observed ||= !!images.length
+    return result(facts, images)
   }
 
   private async newAsset(tool: string, to: string, signal: AbortSignal) {
@@ -864,63 +899,88 @@ export class HostNodeTools {
   }
 
   private async image(p: z.infer<typeof image>, signal: AbortSignal) {
+    const root = this.host.workspaceRoot
+    const key = normalizeWorkspacePath(projectPath(root, p.to))
+    if (this.inFlightImages.has(key)) throw new Error('同一批不能重复写入相同目标 ' + p.to)
+    const refs = (p.references ?? []).map(name => normalizeWorkspacePath(path.resolve(root, name)))
+    this.imageDependencies.set(key, refs)
+    // Defer execution until every sibling (including edits) has registered its destination.
+    const run = Promise.resolve().then(async () => {
+      if (refs.length) {
+        const seen = new Set<string>()
+        const reachesSelf = (ref: string): boolean => {
+          if (ref === key) return true
+          if (seen.has(ref)) return false
+          seen.add(ref)
+          return !!this.imageDependencies.get(ref)?.some(reachesSelf)
+        }
+        if (refs.some(reachesSelf)) throw new Error('参考图存在循环依赖 ' + p.to)
+        await Promise.all(refs.map(ref => this.inFlightImages.get(ref))).catch(error => {
+          throw new Error('参考图未生成，未提交改图：' + errorMessage(error))
+        })
+      }
+      return this.generateImage(p, signal)
+    })
+    const ready = run.then(() => {})
+    this.inFlightImages.set(key, ready)
+    try {
+      await ready
+      return await run
+    } finally {
+      this.inFlightImages.delete(key)
+      this.imageDependencies.delete(key)
+    }
+  }
+
+  private async generateImage(p: z.infer<typeof image>, signal: AbortSignal) {
     const channel = this.host.imageFor?.(p.references?.length ? 'edit' : 'generate') ?? this.host.image
     if (!channel) throw new Error('未配置图像通道')
-    if (p.references?.length && this.inFlightImages.size) await Promise.allSettled([...this.inFlightImages])
-    const run = (async () => {
-      const { file, release } = await this.newAsset('image', p.to, signal)
+    const { file, release } = await this.newAsset('image', p.to, signal)
+    try {
+      const format = /\.png$/i.test(file) ? 'png' : /\.webp$/i.test(file) ? 'webp' : /\.jpe?g$/i.test(file) ? 'jpeg' : undefined
+      if (!format) throw new Error('图片目标须为 PNG、JPEG 或 WebP')
+      const transcode = channel.selection.connection?.protocol === 'chatgpt-responses' && format !== 'png'
+      const references = []
+      for (const name of p.references ?? []) {
+        const entry = await this.host.attachments?.resolve(name)
+        if (entry) {
+          const { bytes, snapshot } = await this.host.attachments!.original(entry)
+          await this.host.authorizeImageReference?.(snapshot.name)
+          references.push({ ...mediaFileInput({ name: snapshot.name, bytes }), referenceId: snapshot.digest })
+          continue
+        }
+        const { file } = await authorizedFile(this.host, this.runId, name, 'read')
+        if (!this.generatedImages.has(file)) {
+          if (this.host.authorizeImageReference) await this.host.authorizeImageReference(file)
+          else await this.host.authorize(file, 'write', this.runId)
+        }
+        const { bytes, version } = await this.host.documents.readCurrentMediaMaterial(file, undefined, () => signal.throwIfAborted())
+        references.push({ ...mediaFileInput({ name: path.basename(file), bytes }), referenceId: version })
+      }
+      signal.throwIfAborted()
+      const jobId = randomUUID()
       try {
-        const format = /\.png$/i.test(file) ? 'png' : /\.webp$/i.test(file) ? 'webp' : /\.jpe?g$/i.test(file) ? 'jpeg' : undefined
-        if (!format) throw new Error('图片目标须为 PNG、JPEG 或 WebP')
-        const transcode = channel.selection.connection?.protocol === 'chatgpt-responses' && format !== 'png'
-        const references = []
-        for (const name of p.references ?? []) {
-          const entry = await this.host.attachments?.resolve(name)
-          if (entry) {
-            const { bytes, snapshot } = await this.host.attachments!.original(entry)
-            await this.host.authorizeImageReference?.(snapshot.name)
-            references.push({ ...mediaFileInput({ name: snapshot.name, bytes }), referenceId: snapshot.digest })
-            continue
-          }
-          const { file } = await authorizedFile(this.host, this.runId, name, 'read')
-          if (!this.generatedImages.has(file)) {
-            if (this.host.authorizeImageReference) await this.host.authorizeImageReference(file)
-            else await this.host.authorize(file, 'write', this.runId)
-          }
-          const { bytes, version } = await this.host.documents.readCurrentMediaMaterial(file, undefined, () => signal.throwIfAborted())
-          references.push({ ...mediaFileInput({ name: path.basename(file), bytes }), referenceId: version })
+        const response = await channel.provider.generate({ runId: this.runId, jobId,
+          documentId: this.commits.values().next().value?.documentId ?? this.runId,
+          selection: channel.selection, operation: references.length ? 'edit' : 'generate', prompt: p.prompt,
+          referenceIds: references.map(r => r.referenceId),
+          output: { format: transcode ? 'png' : format, size: p.size, quality: p.quality, background: p.background } }, references, { signal })
+        if (response.status === 'failed') {
+          const reason = jobId + ' ' + response.failure.message
+          if (response.failure.outcome === 'unknown') throw new MediaSubmissionError('unknown', reason)
+          throw new Error(reason)
         }
-        signal.throwIfAborted()
-        const jobId = randomUUID()
-        try {
-          const response = await channel.provider.generate({ runId: this.runId, jobId,
-            documentId: this.commits.values().next().value?.documentId ?? this.runId,
-            selection: channel.selection, operation: references.length ? 'edit' : 'generate', prompt: p.prompt,
-            referenceIds: references.map(r => r.referenceId),
-            output: { format: transcode ? 'png' : format, size: p.size, quality: p.quality, background: p.background } }, references, { signal })
-          if (response.status === 'failed') {
-            const reason = jobId + ' ' + response.failure.message
-            if (response.failure.outcome === 'unknown') throw new MediaSubmissionError('unknown', reason)
-            throw new Error(reason)
-          }
-          const generated = response.images[0]
-          const { bytes, mimeType } = transcode
-            ? await transcodeGeneratedImage(generated.bytes, generated.mimeType, format)
-            : generated
-          const written = await this.publish(file, 'image', jobId, bytes, signal)
-          this.generatedImages.add(written.path)
-          return result({ path: this.relative(written.path), jobId }, [{ type: 'image', mimeType, data: Buffer.from(bytes).toString('base64') }])
-        } catch (error) {
-          if (signal.aborted && !(error instanceof MediaSubmissionError)) throw new MediaSubmissionError('unknown', errorMessage(error))
-          throw error
-        }
-      } finally { release() }
-    })()
-    if (!p.references?.length) {
-      this.inFlightImages.add(run)
-      try { return await run }
-      finally { this.inFlightImages.delete(run) }
-    }
-    return run
+        const generated = response.images[0]
+        const { bytes, mimeType } = transcode
+          ? await transcodeGeneratedImage(generated.bytes, generated.mimeType, format)
+          : generated
+        const written = await this.publish(file, 'image', jobId, bytes, signal)
+        this.generatedImages.add(written.path)
+        return result({ path: this.relative(written.path), jobId }, [{ type: 'image', mimeType, data: Buffer.from(bytes).toString('base64') }])
+      } catch (error) {
+        if (signal.aborted && !(error instanceof MediaSubmissionError)) throw new MediaSubmissionError('unknown', errorMessage(error))
+        throw error
+      }
+    } finally { release() }
   }
 }

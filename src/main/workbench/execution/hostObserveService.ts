@@ -8,6 +8,8 @@ export type FrameSampler = (snapshot: DocumentSnapshot, seconds: number[], signa
 
 export type ObserveWorkInput = ObservationSelection & {
   views?: string[]
+  fallbackViews?: string[]
+  autoSize?: boolean
   selectTimes?: (duration: number) => number[]
   samplePageFrames?: FrameSampler
   host: DocumentHostService
@@ -30,13 +32,14 @@ export async function observeWork(input: ObserveWorkInput) {
   const seconds = input.views?.length ? [0] : observationTimes(input)
   if (![width, height].every(v => Number.isInteger(v) && v >= 2 && v <= 1920) ||
     !Number.isFinite(fps) || fps <= 0 || fps > 60) throw new Error('观察视口尺寸或帧率无效。')
-  const autoSize = input.width === undefined && input.height === undefined
+  const autoSize = input.autoSize ?? (input.width === undefined && input.height === undefined)
   if (region) {
     const { x, y, width: w, height: h } = region
     if (![x, y, w, h].every(Number.isInteger) || x < 0 || y < 0 || w <= 0 || h <= 0 || !autoSize && (x + w > width || y + h > height))
       throw new Error('region 必须是观察视口内的整数像素矩形。')
   }
-  const options = { width, height, autoSize, duration, fps, region, includeAudio, views: input.views, selectTimes: input.selectTimes }
+  const options = { width, height, autoSize, duration, fps, region, includeAudio, views: input.views,
+    fallbackViews: input.fallbackViews, selectTimes: input.selectTimes }
   const result = input.samplePageFrames
     ? await input.samplePageFrames(snapshot, seconds, signal, undefined, options)
     : await (await import('../video/exportVideo.js')).samplePageFrames(host, snapshot, seconds, signal, undefined, options)
@@ -50,6 +53,10 @@ export async function observeWork(input: ObserveWorkInput) {
   })
   return { revision: snapshot.revision, duration: result.stage?.duration ?? result.duration, fps: result.stage?.fps ?? fps, frames,
     ...(result.stage && { stage: result.stage, width: result.stage.width, height: result.stage.height, renderMode: result.stage.renderMode }),
+    viewport: result.viewport ?? { width: !region && frames[0]?.width || result.stage?.width || width,
+      height: !region && frames[0]?.height || result.stage?.height || height },
+    region, coordinates: '视口像素，原点在左上，x 向右，y 向下。region 为裁剪前的视口坐标。',
     errors: result.errors ?? [], warnings: result.warnings,
-    ...(includeAudio && { audio: { tracks: result.tracks, levels: result.levels } }) }
+    ...(includeAudio && { audio: { tracks: result.tracks, levels: result.levels,
+      notice: '未听取真实音频，仅提供音轨元数据与能量统计' } }) }
 }

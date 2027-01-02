@@ -76,6 +76,7 @@ export interface SourceCommit {
   revision: number
   untitled?: boolean
   unchanged?: boolean
+  audioTags?: string[]
   usableAt?: number
   savedVersion?: string
   operationId?: string
@@ -111,11 +112,15 @@ export interface ThinHost {
   authorizeImageReference?(file: string): Promise<void>
   samplePageFrames?: import('../hostObserveService').FrameSampler
   mainTools?: import('@earendil-works/pi-agent-core').AgentTool<object, unknown>[]
+  projectReferences?(selection: ModelSelection, scope?: ThinHost['attachments']): Promise<{
+    userParts: ThinRun['userParts']; tools: NonNullable<ThinHost['mainTools']>
+  }>
   mediaTools?(runId: string): import('@earendil-works/pi-agent-core').AgentTool<object, unknown>[]
   missingToolError?(name: string): Extract<ToolResult, { kind: 'error' }> | undefined
   selectionOnly?: boolean
   readOnly?: boolean
   canObserve?: boolean
+  authorCanObserve?: boolean
   priorUnknownMedia?: Set<string>
   priorAudio?: Map<string, RecordedClip | (import('../../../../shared/workbench/execution').ReadyAudio & { runId: string })>
   onAudioReady?(clip: import('../../../../shared/workbench/execution').ReadyAudio): Promise<void>

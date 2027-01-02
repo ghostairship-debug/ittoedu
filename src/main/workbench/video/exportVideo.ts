@@ -174,6 +174,7 @@ type Stage = Pick<VideoExportRequest, 'stageSelector' | 'hideSelector' | 'framin
 type ObservationOptions = Pick<ObservationSelection, 'region'> & {
   autoSize?: boolean
   views?: string[]
+  fallbackViews?: string[]
   selectTimes?: (duration: number) => number[]
   duration?: number; fps?: number; width?: number; height?: number; includeAudio?: boolean
 }
@@ -214,7 +215,7 @@ export async function samplePageFrames(host: DocumentHostService, snapshot: Docu
   timing?: Stage & { duration: number; fps?: number; width?: number; height?: number; dialogue?: boolean; motion?: boolean; audio?: boolean },
   observation?: ObservationOptions) {
   if (!isHtmlDocument(snapshot)) throw new Error('需要 HTML 原稿才能核对动画。')
-  const views = observation?.views
+  let views = observation?.views
   if (views?.length) seconds = [0]
   if (!seconds.every(second => Number.isFinite(second) && second >= 0))
     throw new Error('动画核对时间点无效。')
@@ -248,6 +249,7 @@ export async function samplePageFrames(host: DocumentHostService, snapshot: Docu
       const duration = stage?.duration ?? (views?.length ? undefined
         : await runFrameScript(main, "window[Symbol.for('guoling.playback.duration')]", signal) ?? observation.duration)
       if (duration === undefined && seconds.every(t => t === 0)) {
+        views ??= observation.fallbackViews
         // An ordinary page (including a failed startup) has a frame zero
         // even without a declared movie duration. Don't invent a film length.
         timing = { duration: listenRadius, fps: observation.fps, audio }
@@ -350,7 +352,7 @@ export async function samplePageFrames(host: DocumentHostService, snapshot: Docu
     }
     return { frames, warnings: [...new Set([...warnings, ...issues])],
       ...(stage && { stage }),
-      ...(observation && { duration: observedDuration, errors: [...errors], tracks, levels }) }
+      ...(observation && { viewport: { width, height }, duration: observedDuration, errors: [...errors], tracks, levels }) }
   })
 }
 

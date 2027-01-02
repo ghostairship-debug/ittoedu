@@ -376,7 +376,7 @@ export function isolatedWorkflowHandoff(record: ExecutionRunRecord, definition: 
   const state = record.workflow!
   const textProduct = workflowTextProduct(definition)
   const materialHandoff = isolatedMaterials(record, definition)
-  const dependencies = Object.fromEntries((definition.needs ?? []).map(id => [id, {
+  const dependencies = Object.fromEntries((definition.inputNeeds ?? definition.needs ?? []).map(id => [id, {
     status: state.nodes[id].status, sourceId: workflowOutputSource(state.nodes[id]),
     output: isolatedDependencyOutput(state, id, sources, definition.id),
   }]))

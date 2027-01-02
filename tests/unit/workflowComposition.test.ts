@@ -190,3 +190,13 @@ it('keeps a fixed model schema and bounded differences even among hundreds of va
   const copies = variants.map(v => ({ ...slides, id: v.id }))
   expect(composeWorkflows([source, brief, ...copies], batch, '').status).toBe('ready')
 })
+
+it('keeps wait-only and selected edges distinct across library cuts and new node IDs', () => {
+  const left = node('na', '左', 'worker'), middle = node('nb', '中', 'worker'), right = node('nc', '右', 'worker')
+  const joined = { ...node('nj', '汇总', 'worker', ['na', 'nb', 'nc']), inputNeeds: ['nb', 'nc'] }
+  const fragment = entry('piece', [left, middle, right, joined], ['nb', 'nj'])
+  const board: StudioPlan = { name: '已有', brief: '', nodes: [left, right] }
+  const inserted = insertLibraryItem(board, fragment, { na: 'na', nc: 'nc' })
+  const graph = validateWorkflowDefinition(compileStudioPlan(inserted))
+  expect(graph.nodes.at(-1)).toMatchObject({ needs: ['na', inserted.nodes[2].id, 'nc'], inputNeeds: [inserted.nodes[2].id, 'nc'] })
+})

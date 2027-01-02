@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { path as ffmpeg } from '@seankit/ffmpeg'
-import { afterAll, afterEach, beforeAll, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
@@ -13,6 +13,10 @@ import { AuthorSessionStore, ThinExecutionGraph, providerMessages } from '../../
 import { ReferenceMediaInput } from '../../src/main/workbench/execution/thin/ReferenceMediaInput'
 import { CHATGPT_RESPONSES_BASE_URL, OpenAIResponsesProvider } from '../../src/main/workbench/providers/ChatGPTResponsesProvider'
 import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
+import * as decoder from '../../src/main/workbench/video/referenceMedia'
+import { creationWorkspace } from '../fixtures/ordinaryCreation'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
+import { compileStudioPlan } from '../../src/shared/workbench/studioPlan'
 import { referenceMetadata } from '../../src/main/workbench/video/referenceMedia'
 import type { AttachmentSnapshot, MediaClip } from '../../src/shared/workbench/attachments'
 import type { ModelJsonObject, ModelSelection } from '../../src/shared/workbench/modelProvider'
@@ -25,7 +29,7 @@ const oauth: ModelSelection = { ...api, connection: { ...api.connection, protoco
   baseURL: CHATGPT_RESPONSES_BASE_URL, auth: { kind: 'oauth', credentialRef: 'test' }, billing: { kind: 'subscription' } } }
 let dir: string, snapshot: AttachmentSnapshot, compiler: PayloadCompiler, attachments: AttachmentService
 const inputs: ReferenceMediaInput[] = []
-afterEach(async () => { for (const input of inputs.splice(0)) await input.dispose() })
+afterEach(async () => { vi.restoreAllMocks(); for (const input of inputs.splice(0)) await input.dispose() })
 beforeAll(async () => {
   dir = await mkdtemp(path.join(tmpdir(), 'reference-input-'))
   const file = path.join(dir, 'sample.mp4')
@@ -75,7 +79,7 @@ it('sends native MP4 only on an advertised video route and never includes the mu
   const { body, input } = await compile(selection, { start: .6, end: 1.3, audio: false })
   const url = body.messages.at(-1).content.at(-1).video_url.url
   expect(url).toMatch(/^data:video\/mp4;base64,/)
-  expect(input.tools()).toEqual([])
+  expect(input.tools()[0]).toMatchObject({ name: 'read_reference_media', executionMode: 'parallel' })
   const metadata = await referenceMetadata({ bytes: Buffer.from(url.split(',')[1], 'base64'), mimeType: 'video/mp4' })
   expect(metadata.hasAudio).toBe(false)
   expect(metadata.duration).toBeCloseTo(.7, 1)
@@ -130,6 +134,7 @@ it('covers long video and standalone audio through the tail, then follows the re
     const { input, parts } = await compile(oauth, undefined, 1, 'inline', media)
     expect(parts.filter(p => p.type === 'input_audio').length).toBeGreaterThan(1)
     expect(parts.some(p => String(p.text).includes('–183 秒'))).toBe(true)
+    expect(parts.map(p => p.text).join('')).toContain('未听区间：20–32.6 秒、52.6–65.2 秒')
     if (file === video) expect(parts.filter(p => p.type === 'image_url').length).toBeGreaterThan(12)
     const reader = input.tools()[0]!
     for (const start of [0, 60, 120, 180]) {
@@ -160,4 +165,86 @@ it('rolls older media out of the model request while keeping prior observations 
   expect(input[0]!.content).toContain('notes 1')
   expect(JSON.stringify(input)).not.toContain('clip-1')
   expect(input.at(-1)?.content).toEqual([{ type: 'input_audio', audio_url: 'clip-2' }, { type: 'input_audio', audio_url: 'clip-3' }])
+})
+
+const mp4Model: ModelSelection = { ...api, model: 'google/gemini-3.1-pro-preview', videoInput: true,
+  connection: { ...api.connection, provider: 'openrouter', protocol: 'openai-chat', baseURL: 'https://openrouter.ai/api/v1' } }
+
+it('keeps full MP4 detail reads and shares pending and completed decodes across model projections', async () => {
+  const read = vi.spyOn(decoder, 'readReferenceMedia')
+  const encode = vi.spyOn(decoder, 'referenceMp4')
+  const { input, parts } = await compile(mp4Model)
+  expect(parts.at(-1)?.type).toBe('video_url')
+  expect(parts.map(part => part.text).join('')).toContain('read_reference_media')
+  const bytes = await readFile(path.join(dir, 'sample.mp4'))
+  const sampled = input.forConsumer({ ...oauth, audioInput: undefined })
+  const ref = { attachmentId: snapshot.id, representationId: 'original-file', delivery: 'inline' as const }
+  const overview = await sampled.project(ref, snapshot, bytes)
+  expect(overview.map(part => part.type)).toEqual(['text', 'image_url', 'image_url', 'image_url', 'image_url'])
+  const detail = { source: 'm1', times: [.5] }
+  const requests = await Promise.all([sampled, input].map(reader => reader.tools()[0].execute('same', detail)))
+  for (const request of requests) expect(request.details).toHaveProperty('pictures')
+  expect(read).toHaveBeenCalledTimes(2)
+  const segment = { source: 'm1', start: .4, end: 1, audio: false }
+  for (const id of ['main', 'author']) expect((await input.tools()[0].execute(id, segment)).details).toHaveProperty('pictures')
+  expect(encode).toHaveBeenCalledOnce()
+  await input.dispose()
+  await input.project(ref, snapshot, bytes)
+  await input.tools()[0].execute('again', detail)
+  expect(read).toHaveBeenCalledTimes(3)
+})
+
+it('projects the actual workflow author and scoped workers without leaking references to unrelated nodes', async () => {
+  const read = vi.spyOn(decoder, 'readReferenceMedia')
+  const f = await creationWorkspace(n => {
+    if (n === 1 || n === 3) return { name: 'read_reference_media', input: { source: 'm1', times: [.4] } }
+    if (n === 2) return '已读片段'
+    if (n === 4) return { name: 'write', input: { to: 'work.html', text: '<main>已交稿</main>', done: true } }
+    return '无引用'
+  })
+  const video = await f.materials.receiveBytes({ name: 'film.mp4', bytes: await readFile(path.join(dir, 'sample.mp4')), source: { kind: 'drop' } })
+  const hidden = await f.materials.receiveBytes({ name: '另一份.mp4', bytes: await readFile(path.join(dir, 'sample.mp4')), source: { kind: 'drop' } })
+  const workflow = compileStudioPlan({ name: '媒体', brief: '参考视频', delivery: { key: 'a'.repeat(12), nodes: ['na'] },
+    nodes: [{ id: 'na', label: '作者', task: '制作', kind: 'html', needs: [], targetFile: 'work.html',
+      author: { observation: 'none', memory: 'work', action: 'create', mode: 'html' } }] })
+  workflow.nodes[0].needs = ['select']
+  workflow.nodes.unshift({ id: 'select', kind: 'worker', task: '读取指定视频', delegation: { sources: [video.id], delivery: 'text' } })
+  workflow.nodes.push({ id: 'isolated', kind: 'worker', task: '单独回复', needs: ['na:save'], inputNeeds: [] })
+  const run = await f.send('制作', [], [], [video, hidden].map(file => ({ attachmentId: file.id,
+    representationId: 'original-file', delivery: 'inline' })), [], undefined, workflow, { vision: 'supported' })
+  expect(run.status, JSON.stringify([run.failure, run.remainingGoal])).toBe('completed')
+  for (const index of [0, 2]) {
+    expect(f.requests[index].tools?.map(t => t.name)).toContain('read_reference_media')
+    expect(JSON.stringify(f.requests[index].messages)).toContain('data:image/jpeg')
+    expect(JSON.stringify(f.requests[index + 1].messages)).toContain('参考片 m1')
+  }
+  expect(JSON.stringify(f.requests[0].messages)).not.toContain('另一份.mp4')
+  expect(JSON.stringify(f.requests[2].messages)).toContain('另一份.mp4')
+  expect(JSON.stringify(f.requests[4].messages)).not.toContain('film.mp4')
+  expect(f.requests[4].tools).toEqual([])
+  expect(read).toHaveBeenCalledTimes(2)
+})
+
+it('reprojects chat MP4 to the actual author protocol and reuses the same detail decode', async () => {
+  const read = vi.spyOn(decoder, 'readReferenceMedia')
+  const f = await creationWorkspace(n => n === 2 ? { name: 'produce', input: { action: 'create', mode: 'html', to: 'a.html' } }
+    : n === 4 ? { name: 'write', input: { to: 'a.html', text: '<main>完成</main>', done: true } }
+    : { name: 'read_reference_media', input: { source: 'm1', times: [.5] } })
+  const engine = new ThinExecutionEngine({ documents: f.host, gateway: f.host.tools, provider: f.provider, runs: f.runs,
+    events: f.events, materials: attachments, initialCompiler: compiler, authorModel: { provider: f.provider, selection: oauth } })
+  try {
+    const start = await engine.start({ conversationId: 'different', taskId: 'create', instruction: '制作', selection: mp4Model,
+      workspaceId: 'local', workspaceRoot: f.workspaceRoot, permission: 'workspace', documents: [],
+      selectionSource: { role: 'conversation', reason: 'fixture' }, inputContext: { id: 'media', capturedAt: 1,
+        instruction: '制作', context: [], attachments: [{ attachmentId: snapshot.id, representationId: 'original-file', delivery: 'inline' }] } })
+    const run = await engine.wait(start.runId)
+    expect(run.status, JSON.stringify([run.failure, run.remainingGoal])).toBe('completed')
+    expect(JSON.stringify(f.requests[0].messages)).toContain('data:video/mp4')
+    const author = JSON.stringify(f.requests[2].messages)
+    expect(author).not.toContain('data:video/mp4')
+    expect(author).toContain('data:image/jpeg')
+    expect(author).toContain('data:audio/wav')
+    expect(f.requests[2].tools?.map(t => t.name)).toContain('read_reference_media')
+    expect(read).toHaveBeenCalledTimes(2)
+  } finally { await engine.shutdown() }
 })

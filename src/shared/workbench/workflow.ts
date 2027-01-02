@@ -15,6 +15,8 @@ interface WorkflowNodeBase {
   id: string
   label?: string
   needs?: string[]
+  /** Only these dependencies supply context. Scheduling always waits for all needs. */
+  inputNeeds?: string[]
   when?: WorkflowCondition
   /** V2 candidate for a delivery target, not a publication receipt. */
   reviewFor?: string

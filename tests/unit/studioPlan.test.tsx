@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import type { WorkflowLibraryAPI, WorkflowLibraryItem } from '../../src/shared/workbench/workflowLibrary'
 import { compileStudioPlan, freezeStudioPlan, studioDeliverySelection, studioInstruction, type StudioPlan } from '../../src/shared/workbench/studioPlan'
 import { plannedWorkflowProduct } from '../../src/core/tools/WorkflowIntent'
-import { blankBoard, connect, readBoard, removeSelection, researchPlan } from '../../src/renderer/workbench/studio/board'
+import { blankBoard, connect, copyNodes, readBoard, removeSelection, researchPlan } from '../../src/renderer/workbench/studio/board'
 import { legacyBoard, restoreLegacyBoard } from '../fixtures/legacyStudioBoards'
 import WorkflowStudio from '../../src/renderer/workbench/studio/WorkflowStudio'
 import { createWorkflow, resolveWorkflowInput, validateWorkflowDefinition } from '../../src/main/workbench/execution/workflowGraph'
@@ -264,4 +264,14 @@ it('keeps a legacy graph stable after reopening and does not overwrite another w
   fireEvent.click(screen.getByText('运行流程'))
   expect(screen.getByText('确认运行')).toBeDisabled()
   expect(screen.getByText(/只读权限只支持/)).toBeInTheDocument()
+})
+
+it('preserves selected inputs when copying a board and drops them on disconnection', () => {
+  const board = researchPlan(['left', 'right'])
+  const [left, , join] = board.plan.nodes
+  join.inputNeeds = [left.id]
+  const { board: copied, ids } = copyNodes(board, board.plan.nodes)
+  expect(readBoard(copied).plan.nodes.at(-1)?.inputNeeds).toEqual([ids[0]])
+  expect(readBoard(connect(board, left.id, join.id)).plan.nodes.at(-1)?.inputNeeds).toEqual([])
+  expect(readBoard(removeSelection(board, [left.id])).plan.nodes.at(-1)?.inputNeeds).toEqual([])
 })

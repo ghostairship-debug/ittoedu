@@ -48,6 +48,10 @@ export class RunAttachments {
     }))
   }
 
+  includes(ref: Reference) {
+    return this.entries.some(e => e.attachmentId === ref.attachmentId && e.representationId === ref.representationId)
+  }
+
   forSources(sources: unknown[]) {
     const selected = this.entries.filter(e => sources.includes(e.attachmentId) || sources.includes(e.name)
       || sources.includes(materialImageSource(e.attachmentId, e.representationId)))

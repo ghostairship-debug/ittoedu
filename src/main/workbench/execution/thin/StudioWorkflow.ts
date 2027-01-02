@@ -104,7 +104,7 @@ function workerAttachments(host: ThinHost, node: WorkflowNode) {
 // Office candidates are sealed artifacts. Never write a worker's prose into
 // an Office file or infer completion from a successful job submission.
 async function officeCandidate(node: Worker, file: string, brief: unknown, graph: ThinExecutionGraph,
-  host: ThinHost, runId: string, signal: AbortSignal) {
+  host: ThinHost, runId: string, signal: AbortSignal, turn?: ThinRun, scope?: ThinHost['attachments']) {
   let candidate: ToolResult | undefined
   const jobs = new Set<string>()
   const execute = async (name: string, input: object) => {
@@ -129,7 +129,7 @@ async function officeCandidate(node: Worker, file: string, brief: unknown, graph
     }),
   ]
   await graph.worker(runId + ':' + node.id, JSON.stringify({ brief, file }),
-    '调用 compute.run 生成指定文件。作业仍在执行时用 file.read 等待同一作业，取得成果后简答。', tools, signal)
+    '调用 compute.run 生成指定文件。作业仍在执行时用 file.read 等待同一作业，取得成果后简答。', tools, signal, turn, 'worker', scope)
   if (!candidate) throw new Error('未产出指定文件 ' + file)
   return candidate
 }
@@ -140,12 +140,17 @@ async function produce(node: Worker, brief: unknown, graph: ThinExecutionGraph, 
   const delegation = isObject(node.delegation) ? node.delegation : undefined
   const outputs = Array.isArray(delegation?.outputs) ? delegation.outputs.map(String) : []
   const file = node.product?.file ?? outputs[0]
-  if (file && /\.(docx|xlsx|pptx)$/i.test(file)) return officeCandidate(node, file, brief, graph, host, runId, signal)
   const direct = node.singlePass || !!workflowTextProduct(node)
+  const scoped = Array.isArray(delegation?.sources)
+  const attachments = workerAttachments(host, node)
+  const scope = scoped ? attachments : undefined
+  const input = !node.materialHandoff && (scoped ? scope : direct) ? turn : undefined
+  if (file && /\.(docx|xlsx|pptx)$/i.test(file))
+    return officeCandidate(node, file, brief, graph, host, runId, signal, input, scope)
   const tools: HostNodeTools['tools'] = []
   const drafts = new Map<string, string>()
   if (!direct && (file || Array.isArray(delegation?.sources) && delegation.sources.length)) {
-    const reader = new HostNodeTools({ ...host, attachments: workerAttachments(host, node) }, runId, 'worker', file, undefined, { drafts })
+    const reader = new HostNodeTools({ ...host, attachments }, runId, 'worker', file, undefined, { drafts })
     tools.push(...reader.tools)
   }
   if (file && !direct) {
@@ -167,7 +172,7 @@ async function produce(node: Worker, brief: unknown, graph: ThinExecutionGraph, 
   const guide = !file ? '根据本节点任务和上游材料直接回复正文。'
     : direct ? '直接返回指定文件的完整原文。' : '用 write 写入指定候选文件，完成时传 done:true。宿主负责保存。'
   const reply = await graph.worker(runId + ':' + node.id, JSON.stringify({ brief, file, outputs }), guide, tools, signal,
-    direct && !node.materialHandoff ? turn : undefined)
+    input, 'worker', scope)
   if (!file && !reply.trim()) throw new Error('工作流节点未返回正文 ' + node.id)
   if (file && direct) drafts.set(file, /\.html?$/i.test(file) ? pageSource(reply) : reply)
   const candidates: Candidate[] = []
@@ -182,7 +187,7 @@ async function produce(node: Worker, brief: unknown, graph: ThinExecutionGraph, 
 
 function delegateCall(node: Worker, resolve: (id: string) => unknown) {
   const delegation = isObject(node.delegation) ? node.delegation : {}
-  const inputs = (node.needs ?? []).flatMap(id => workflowDependencySources(resolve(id)))
+  const inputs = (node.inputNeeds ?? node.needs ?? []).flatMap(id => workflowDependencySources(resolve(id)))
   const sources = [...new Set([...inputs, ...(Array.isArray(delegation.sources) ? delegation.sources : [])])]
   return { name: node.executor ? 'delegate.acp' : 'delegate.agent', input: {
     ...delegation, goal: node.task, sources,
@@ -309,9 +314,9 @@ export async function runStudioWorkflow(options: ThinExecutionEngineOptions, gra
           const brief = isolatedWorkflowHandoff(record, node, sources)
           receipt = await produce(node, brief, graph, host, runId, local, turn)
         } else if (node.kind === 'host' && node.hostKind === 'author') {
-          const dependencies = node.needs?.map(resolveOutput) ?? []
+          const dependencies = (node.inputNeeds ?? node.needs)?.map(resolveOutput) ?? []
           const context = [turn.context, dependencies.length ? JSON.stringify(dependencies) : ''].filter(Boolean).join('\n')
-          const data = await graph.studioAuthor({ ...turn, instruction: context, context }, authorPlan(node), local)
+          const data = await graph.workflowProduction({ ...turn, instruction: context, context }, authorPlan(node), local, node.id)
           receipt = { kind: 'read', data }
         } else if (node.kind === 'host' && node.hostKind === 'deliver' && 'author' in node.payload) {
           const authorId = node.payload.author
@@ -319,12 +324,15 @@ export async function runStudioWorkflow(options: ThinExecutionEngineOptions, gra
           const source = resolveOutput(authorId) as { data?: { commits: SourceCommit[]; text?: string } } | undefined
           if (!author || !node.needs?.includes(authorId) || !source?.data?.commits)
             throw new Error('未取得上游作者交稿回执')
-          const delivery = await graph.studioDeliver(turn, authorId, authorPlan(author), source.data.commits, local)
+          const { delivery } = await graph.workflowProduction(turn, authorPlan(author), local, authorId,
+            { id: node.id, commits: source.data.commits })
+          if (!delivery) throw new Error('未取得原稿交付回执')
           const saved = delivery.targets.find(t => t.kind === 'source' && !t.related && t.status === 'delivered')
           receipt = delivery.status === 'completed' && saved
             ? { kind: 'read', data: { delivery, text: [source.data.text, '已保存 ' + saved.destination].filter(Boolean).join('\n') } }
             : { kind: 'error', code: 'delivery-failed', data: delivery,
-                message: delivery.targets.flatMap(t => t.error ?? []).join('\n') || '未取得原稿交付回执' }
+                message: [author.payload.reportOnly && source.data.text,
+                  delivery.targets.flatMap(t => t.error ?? []).join('\n') || '未取得原稿交付回执'].filter(Boolean).join('\n') }
         } else if (product) {
           const parent = resolveOutput(node.needs![0]) as { data?: { candidates?: Candidate[] } } | undefined
           const candidates = parent?.data?.candidates ?? []

@@ -5,6 +5,8 @@ import { expect, it, vi } from 'vitest'
 import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
 import { HostDeliveryCoordinator } from '../../src/main/workbench/execution/thin/HostDeliveryCoordinator'
 import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
+import { validateWorkflowDefinition } from '../../src/main/workbench/execution/workflowGraph'
+import type { FrameSampler } from '../../src/main/workbench/execution/hostObserveService'
 import { TurnJournal } from '../../src/main/workbench/execution/thin/TurnJournal'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { RunStoreCheckpointSaver } from '../../src/main/workbench/execution/RunStoreCheckpointSaver'
@@ -222,4 +224,127 @@ it('leaves a discussion on the one-request main session', async () => {
   expect(run.workflow).toBeUndefined()
   expect(run.requests.map(r => r.role)).toEqual(['main_session'])
   expect(run.tools).toEqual([])
+})
+
+const stage = { width: 360, height: 640, fps: 24, duration: 8, renderMode: 'absolute', assetsReady: true }
+const region = { x: 10, y: 400, width: 120, height: 80 }
+const portraitFrames = () => vi.fn<FrameSampler>(async (_, times, _signal, _timing, options) => {
+  const url = 'data:image/png;base64,' + Buffer.from(diagramPng()).toString('base64')
+  const selected = options?.selectTimes?.(stage.duration) ?? times
+  return { stage, warnings: ['字体延迟'], errors: ['示例运行异常'],
+    frames: selected.map(seconds => ({ seconds, width: options?.region?.width ?? stage.width,
+      height: options?.region?.height ?? stage.height, url, pixelHash: 'same' })),
+    tracks: [{ id: 'voice', track: 'speech', at: 0, duration: 1, loop: false, playbackRate: 1 }],
+    levels: [{ seconds: 1, from: .9, to: 1.1, sound: '对白', measurement: { rms: .15, peak: .3, sound: '对白', partial: false } }] }
+})
+
+async function reviewPlan(root: string, mode: 'single' | 'multi') {
+  const item = (await new WorkflowLibraryStore(root).list('local', true)).find(item => item.id === 'builtin:' + mode)!
+  const plan = libraryPlan(item, goal)
+  plan.nodes[0].targetFile = 'work.html'
+  return plan
+}
+
+it('runs builtin:single through a portrait range, author read, one multi-file repair and delivery', async () => {
+  const sample = portraitFrames()
+  const f = await creationWorkspace(n => {
+    if (n === 1) return [{ name: 'write', input: { to: 'detail.txt', text: '说明一' } },
+      { name: 'write', input: { to: 'work.html', text: html, done: true,
+        check: { range: [1, 3], count: 3, region, duration: 10, fps: 25, includeAudio: true } } }]
+    if (n === 2) return { name: 'read', input: { from: 'detail.txt', start: 0, end: 3 } }
+    if (n === 3) return [{ name: 'patch', input: { to: 'detail.txt', changes: [{ old: '说明一', text: '说明二' }] } },
+      { name: 'patch', input: { to: 'work.html', changes: [{ old: '投票', text: '举手' }], done: true } }]
+    throw Error('不应再次核查')
+  }, undefined, true, undefined, true, sample)
+  const plan = await reviewPlan(f.workspaceRoot, 'single')
+  const run = await f.send(goal, [], [], [], [], undefined, freeze(plan), { vision: 'supported' })
+  expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
+  expect(run.workflow?.runtime?.kind).toBe('langgraph')
+  expect(run.workflow?.nodes).toMatchObject({ nauthor: { status: 'succeeded' }, 'nauthor:save': { status: 'succeeded' } })
+  expect(sample).toHaveBeenCalledOnce()
+  expect(sample.mock.calls[0][1]).toEqual([1, 2, 3])
+  expect(sample.mock.calls[0][4]).toMatchObject({ autoSize: true, region, fps: 25, duration: 10, includeAudio: true })
+  expect(f.requests[1].tools?.map(t => t.name)).toEqual(['read', 'patch'])
+  const message = f.requests[1].messages.at(-1)!.content as { text?: string; type: string }[]
+  const facts = JSON.parse(message.find(p => p.text?.includes('本轮稿件画面'))!.text!.split('\n').at(-1)!)
+  expect(facts).toMatchObject({ revision: sample.mock.calls[0][0].revision, stage, region, times: [1, 2, 3],
+    coordinates: expect.stringContaining('左上'), errors: ['示例运行异常'], warnings: ['字体延迟'], audioTags: [],
+    audio: { notice: expect.stringContaining('未听取真实音频'), tracks: [{ track: 'speech' }], levels: [{ measurement: { rms: .15 } }] } })
+  expect(facts.frames[2].duplicateOf).toBe(1)
+  expect(JSON.stringify(message)).toContain('data:image/jpeg')
+  expect(JSON.stringify(f.requests[2].messages.at(-1))).toContain('说明一')
+  expect(await readFile(join(f.workspaceRoot, 'detail.txt'), 'utf8')).toBe('说明二')
+  expect(await readFile(join(f.workspaceRoot, 'work.html'), 'utf8')).toContain('举手')
+})
+
+it('runs builtin:multi with normalized cache hits and re-observes a new revision', async () => {
+  const sample = portraitFrames()
+  const f = await creationWorkspace(n => {
+    if (n === 1) return { name: 'write', input: { to: 'work.html', text: html } }
+    if (n === 4) return { name: 'patch', input: { to: 'work.html', changes: [{ old: '投票', text: '举手' }] } }
+    if (n === 6) return '已复看'
+    return { name: 'observe', input: { times: n === 2 ? [3, 1, 3] : [1, 3], includeAudio: true } }
+  }, undefined, true, undefined, true, sample)
+  const plan = await reviewPlan(f.workspaceRoot, 'multi')
+  plan.nodes[0].author!.rounds = 2
+  const run = await f.send(goal, [], [], [], [], undefined, freeze(plan), { vision: 'supported' })
+  expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
+  expect(sample.mock.calls.map(([doc]) => doc.model.source)).toEqual([html, html.replace('投票', '举手')])
+  expect(f.requests[2].messages.filter(m => m.role === 'tool').at(-1)?.content).toContain('未听取真实音频')
+  expect(f.requests[3].messages.filter(m => m.role === 'tool').at(-1)?.content)
+    .toEqual(f.requests[2].messages.filter(m => m.role === 'tool').at(-1)?.content)
+  expect(await readFile(join(f.workspaceRoot, 'work.html'), 'utf8')).toContain('举手')
+})
+
+it.each(['single', 'multi'] as const)('keeps builtin:%s reportOnly read-only after submission, including failed delivery', async mode => {
+  const sample = portraitFrames()
+  const f = await creationWorkspace(n => n === 1 ? write('work.html', html + '<img src="missing.png">')
+    : n === 2 ? { name: 'read', input: { start: 0, end: 20 } } : '缺少图片', undefined, true, undefined, true, sample)
+  const plan = await reviewPlan(f.workspaceRoot, mode)
+  Object.assign(plan.nodes[0].author!, { reportOnly: true, rounds: 2 })
+  const run = await f.send(goal, [], [], [], [], undefined, freeze(plan), { vision: 'supported' })
+  expect(run.status).toBe('partial')
+  expect(run.workflow?.nodes.nauthor.status).toBe('succeeded')
+  expect(run.workflow?.nodes['nauthor:save'].status).toBe('failed')
+  expect(run.remainingGoal?.join()).toContain('缺少图片')
+  expect(sample).toHaveBeenCalledOnce()
+  expect(sample.mock.calls[0][4]?.views).toBeUndefined()
+  expect(sample.mock.calls[0][4]?.selectTimes?.(8)).toEqual([1, 3, 5, 7])
+  expect(f.requests).toHaveLength(3)
+  for (const req of f.requests.slice(1))
+    expect(req.tools?.map(t => t.name)).toEqual(mode === 'multi' ? ['read', 'observe'] : ['read'])
+  expect(run.tools.filter(t => ['patch', 'write'].includes(t.call.name))).toHaveLength(1)
+})
+
+it.each([[], ['n1'], undefined].map(inputNeeds => ({ inputNeeds })))('waits for both dependencies and selects worker and author context $inputNeeds', async ({ inputNeeds }) => {
+  const f = await creationWorkspace((_n, req) => {
+    const body = JSON.stringify(req.messages)
+    if (body.includes('左侧任务')) return 'LEFT-PAYLOAD'
+    if (body.includes('右侧任务')) return 'RIGHT-PAYLOAD'
+    return body.includes('下游作者') ? write('work.html', html) : '汇总完成'
+  })
+  const plan = await reviewPlan(f.workspaceRoot, 'single')
+  const author = plan.nodes[0]
+  author.author!.observation = 'none'
+  const edges = { needs: ['n1', 'n2'], ...(inputNeeds && { inputNeeds }) }
+  plan.nodes = [{ id: 'n1', label: '左', task: '左侧任务', kind: 'worker', needs: [] },
+    { id: 'n2', label: '右', task: '右侧任务', kind: 'worker', needs: [] },
+    { id: 'n3', label: '汇总', task: '下游汇总', kind: 'worker', ...edges },
+    { ...author, task: '下游作者', ...edges }]
+  const run = await f.send(goal, [], [], [], [], undefined, freeze(plan))
+  expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
+  const nodes = run.workflow!.nodes
+  for (const id of ['n3', 'nauthor']) expect(nodes[id].startedAt!).toBeGreaterThanOrEqual(Math.max(nodes.n1.finishedAt!, nodes.n2.finishedAt!))
+  const requests = f.requests.map(req => JSON.stringify(req.messages)).filter(text => text.includes('下游'))
+  expect(requests).toHaveLength(2)
+  for (const body of requests) {
+    expect(body.includes('LEFT-PAYLOAD')).toBe(inputNeeds === undefined || inputNeeds.includes('n1'))
+    expect(body.includes('RIGHT-PAYLOAD')).toBe(inputNeeds === undefined)
+  }
+})
+
+it('rejects invalid inputNeeds at both plan and workflow boundaries', () => {
+  const node = { id: 'n1', label: '任务', task: goal, kind: 'worker' as const, needs: [], inputNeeds: ['n2'] }
+  expect(() => compileStudioPlan({ name: goal, brief: '', nodes: [node] })).toThrow(/inputNeeds/)
+  expect(() => validateWorkflowDefinition({ schemaVersion: 2, name: goal, nodes: [node] })).toThrow(/inputNeeds/)
 })

@@ -7,7 +7,9 @@ import { containsTarget, readEditableTargetContent, readTarget } from '../../../
 import { ToolError } from '../../../../core/tools/ToolError'
 import { htmlElementDetails } from '../../../../shared/html/htmlSourceEdits'
 import { isSourceDocumentModel } from '../../../../shared/workbench/document'
-import type { ModelJsonObject, ModelProvider } from '../../../../shared/workbench/modelProvider'
+import { effectiveModelProtocol } from '../../../../shared/workbench/modelRouting'
+import { supportsWavInput, videoInputRoute } from '../../../../shared/workbench/executionSettings'
+import type { ModelJsonObject, ModelProvider, ModelSelection } from '../../../../shared/workbench/modelProvider'
 import type { ExecutionRunRecord } from '../../../../shared/workbench/execution'
 import { formatExecutionFileContext } from '../../../../shared/workbench/fileContext'
 import { storyboardChatContext } from '../../../../shared/workbench/storyboardChat'
@@ -20,7 +22,7 @@ import { hasTextAlternatives } from '../ordinaryReply'
 import { textDeliveryBody } from '../executionOutcome'
 import { directReply, imageContent, piModel, piUsage } from './GuolingStreamBridge'
 import type { ThinExecutionEngineOptions } from './ThinExecutionEngine'
-import type { ThinRun, ThinRuntimeOptions } from './types'
+import type { ThinHost, ThinRun, ThinRuntimeOptions } from './types'
 import { tool, result, sourceChecks } from './HostNodeTools'
 import type { TurnJournal } from './TurnJournal'
 import { installOfficeTools } from './DesktopOfficeTools'
@@ -46,6 +48,7 @@ export class DesktopInput {
   selectionOnly = false
   singlePass = false
   referenceMedia?: ReferenceMediaInput
+  projectReferences?: ThinHost['projectReferences']
   private allowAll = false
   private handle?: string
   private original?: string
@@ -316,31 +319,57 @@ export class DesktopInput {
       .filter(Boolean).join('\n')
     // Compile explicit references for the consuming node, never the canvas transcript.
     const frozen = !!(workflow || input.pendingStudioPlan)
-    const consumers = workflow?.nodes.filter(n => n.kind === 'host' && n.hostKind === 'author'
-      || n.kind === 'worker' && n.singlePass && !n.materialHandoff)
-    const references = !!inputContext?.attachments.length && !!consumers?.length
-    const mediaCount = inputContext?.attachments.filter(ref => ref.delivery === 'inline' && ref.representationId === 'original-file').length
-    this.referenceMedia = new ReferenceMediaInput(selection, this.signal,
-      !directOutput && !this.singlePass && !this.selectionOnly && !base.controlled &&
-        (!frozen || !!consumers?.length && consumers.every(n => n.kind === 'host')), !!base.controlled, mediaCount || 1)
-    const compiled = inputContext && this.options.initialCompiler && !singlePass && (!frozen || references)
-      ? await this.options.initialCompiler.compile({ input: frozen ? { ...inputContext, instruction: '', context: [] } : { ...inputContext, instruction }, selection, tools: [],
+    const compiler = this.options.initialCompiler
+    const initial = frozen ? this.options.authorModel?.selection ?? selection : selection
+    const mediaCount = (refs: NonNullable<typeof inputContext>['attachments']) =>
+      refs.filter(ref => ref.delivery === 'inline' && ref.representationId === 'original-file').length || 1
+    const media = this.referenceMedia = new ReferenceMediaInput(initial, this.signal,
+      !directOutput && !this.singlePass && !this.selectionOnly, !!base.controlled, mediaCount(inputContext?.attachments ?? []))
+    const compile = async (consumer: ModelSelection, reader: ReferenceMediaInput, attachments = inputContext!.attachments) => {
+      const compiled = await compiler!.compile({ input: { ...inputContext!, attachments,
+        ...(frozen ? { instruction: '', context: [] } : { instruction }) }, selection: consumer, tools: [],
         documents: input.documents.flatMap(d => d.revision === undefined ? [] : [{ ...d, revision: d.revision }]),
-        ordinaryMaterials: true }, { signal: this.signal, projectMedia: this.referenceMedia.project }) : undefined
+        ordinaryMaterials: true }, { signal: this.signal, projectMedia: reader.project })
+      // Mark just the contiguous sampled frames, without changing the frozen provider payload.
+      const userParts = (compiled.messages.at(-1)!.content as ModelJsonObject[]).slice()
+      for (const ref of compiled.manifest.explicitAttachments) {
+        if (!ref.mediaType.startsWith('video/')) continue
+        for (let i = ref.contentIndex; userParts[i]?.type === 'image_url'; i++)
+          userParts[i] = { type: 'video_frame', image_url: userParts[i]!.image_url! }
+      }
+      return { compiled, userParts, reader }
+    }
+    const unscoped = workflow?.nodes.some(n => n.kind === 'host' && n.hostKind === 'author'
+      || n.kind === 'worker' && n.singlePass && !n.materialHandoff && !(n.delegation && typeof n.delegation === 'object' && 'sources' in n.delegation))
+    const first = inputContext && compiler && !singlePass && (!frozen || unscoped && inputContext.attachments.length)
+      ? await compile(initial, media) : undefined
+    const { compiled, userParts } = first ?? {}
+    if (inputContext?.attachments.length && compiler && !singlePass) {
+      const key = (model: ModelSelection, refs: typeof inputContext.attachments) => JSON.stringify([
+        effectiveModelProtocol(model), videoInputRoute(model), supportsWavInput(model), model.connection.capabilities.vision,
+        model.connection.capabilities.tools, model.contextWindow, refs.map(ref => inputContext.attachments.indexOf(ref)),
+      ])
+      const projections = new Map<string, ReturnType<typeof compile>>()
+      if (first) projections.set(key(initial, inputContext.attachments), Promise.resolve(first))
+      this.projectReferences = async (consumer, scope) => {
+        const refs = scope ? inputContext.attachments.filter(ref => scope.includes(ref)) : inputContext.attachments
+        if (!refs.length) return { userParts: undefined, tools: [] }
+        const id = key(consumer, refs)
+        let pending = projections.get(id)
+        if (!pending) {
+          pending = compile(consumer, media.forConsumer(consumer, mediaCount(refs)), refs)
+          projections.set(id, pending)
+        }
+        const projection = await pending
+        return { userParts: projection.userParts, tools: projection.reader.tools() }
+      }
+    }
     record.initialPayload = compiled?.manifest
     record.messages = compiled?.messages ?? [...input.context ?? [], { role: 'user', content: instruction }]
     record.initialMessageCount = record.messages.length
     record.initialUserMessageIndex = record.messages.length - 1
     const images = [], text: string[] = [], history: string[] = []
     const mainMessages: NonNullable<ThinRun['mainMessages']> = []
-    const userParts = (compiled?.messages.at(-1)?.content as ModelJsonObject[] | undefined)?.slice()
-    // Mark only the contiguous frame blocks of a video. Ordinary images retain
-    // their existing author history. The frozen provider payload stays untouched.
-    if (userParts && compiled) for (const ref of compiled.manifest.explicitAttachments) {
-      if (!ref.mediaType.startsWith('video/')) continue
-      for (let i = ref.contentIndex; userParts[i]?.type === 'image_url'; i++)
-        userParts[i] = { type: 'video_frame', image_url: userParts[i]!.image_url! }
-    }
     for (const [index, message] of record.messages.entries()) {
       if ((frozen || userParts) && index === record.initialUserMessageIndex) continue
       const sections = typeof message.content === 'string' ? [message.content] : Array.isArray(message.content) ? message.content : []

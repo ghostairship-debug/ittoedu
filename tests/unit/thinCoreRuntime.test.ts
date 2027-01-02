@@ -434,8 +434,8 @@ it.each([true, false])('returns the committed draft to its author for one concen
   expect(draftTools.map(t => t.name)).not.toContain('observe')
   for (const name of ['write', 'patch'])
     expect(draftTools.find(t => t.name === name)!.inputSchema.properties).toHaveProperty('check')
-  expect(model.requests[2]!.tools?.map(t => t.name)).toEqual(['patch'])
-  expect(model.requests[2]!.tools![0]!.inputSchema.properties).not.toHaveProperty('check')
+  expect(model.requests[2]!.tools?.map(t => t.name)).toEqual(['read', 'patch'])
+  expect(model.requests[2]!.tools![1]!.inputSchema.properties).not.toHaveProperty('check')
   expect(JSON.stringify(model.requests[2]!.messages)).toContain('data:image/jpeg')
   expect(JSON.stringify(model.requests[2]!.messages)).toContain('原文')
   expect(sample).toHaveBeenCalledTimes(1)
@@ -450,12 +450,14 @@ it.each([true, false])('returns the committed draft to its author for one concen
   }
 })
 
-it('uses automatic sampling on the same OAuth author session and allows one repair even in a mixed batch', async () => {
+it('uses one OAuth review with a multi-file repair and seals the round at done', async () => {
   const wire = responses(oauth, [call('produce', { ...create, mode: 'animation', workflow: 'create_review' })],
     [call('write', { to, text: source, done: true })],
     [call('patch', { to, changes: [{ old: '原文', text: '初修' }] }),
+      call('patch', { to: 'detail.txt', changes: [{ old: 'before', text: 'after' }], done: true }),
       call('patch', { to, changes: [{ old: '初修', text: '多改' }] })])
   const f = await fixture()
+  await fs.writeFile(f.file('detail.txt'), 'before')
   f.options.model = wire.model
   f.host.samplePageFrames = async (_, times, _signal, _timing, options) => {
     const selected = options?.selectTimes?.(30) ?? times
@@ -465,6 +467,7 @@ it('uses automatic sampling on the same OAuth author session and allows one repa
   const run = await f.graph().run(start({ instruction: '检查画面，修一下' }))
   expect(run.status).toBe('completed')
   expect(await fs.readFile(f.file(), 'utf8')).toBe(source.replace('原文', '初修'))
+  expect(await fs.readFile(f.file('detail.txt'), 'utf8')).toBe('after')
   expect(wire.payloads).toHaveLength(3)
   expect(wire.headers[1]!.get('session-id')).toBeTruthy()
   expect(wire.headers[2]!.get('session-id')).toBe(wire.headers[1]!.get('session-id'))
@@ -521,7 +524,7 @@ it.each([true, false])('finishes a reported draft without unnecessary repairs (r
   const run = await f.graph().run(start({ instruction }))
   expect(run).toMatchObject({ status: 'completed', reply: report })
   expect(f.nodes).toEqual(['main_session', 'author', 'author', 'host_deliver'])
-  if (reportOnly) expect(model.requests[2]!.tools ?? []).toHaveLength(0)
+  if (reportOnly) expect(model.requests[2]!.tools?.map(t => t.name)).toEqual(['read'])
   expect(await fs.readFile(f.file(), 'utf8')).toBe(source.replace('原文', '新版'))
 })
 
@@ -538,7 +541,7 @@ it('composes multi-round inspection with a read-only report and counts the first
   const run = await f.graph().run(start({ instruction: '做好后看两轮，只报告' }))
   expect(run).toMatchObject({ status: 'completed', reply: '第三秒有遮挡' })
   expect(model.requests[1]!.tools!.map(t => t.name)).not.toContain('observe')
-  expect(model.requests[2]!.tools!.map(t => t.name)).toEqual(['observe'])
+  expect(model.requests[2]!.tools!.map(t => t.name)).toEqual(['read', 'observe'])
   expect(seen).toEqual([[1], [3]])
   expect(await fs.readFile(f.file(), 'utf8')).toBe(source)
 })
@@ -1347,6 +1350,84 @@ it('marks empty-handed create as partial even when the entry file already exists
   expect(await fs.access(path.join(f.host.workspaceRoot, 'out.html')).then(() => true, () => false)).toBe(false)
 })
 
+const generatedImage = () => ({ status: 'completed' as const, provenance: {} as never,
+  images: [{ bytes: Buffer.from(png, 'base64'), mimeType: 'image/png' as const, filename: 'img.png' }] })
+
+it('starts a mixed Pi batch concurrently and reads a normalized sibling only after its write', async () => {
+  const model = script([write(), call('image', { to: 'b.png', prompt: 'b' }),
+    call('speak', { lines: [{ to: 'c.wav', text: 'c' }] }), call('read', { from: 'd.txt' }),
+    call('read', { from: './index.html' })], '完成')
+  const f = await fixture(model)
+  await fs.writeFile(f.file('d.txt'), '独立读取')
+  const started = new Set<string>()
+  let release!: () => void
+  const ready = new Promise<void>(resolve => { release = resolve })
+  const enter = (name: string) => {
+    started.add(name)
+    if (started.size === 4) release()
+    return ready
+  }
+  f.host.authorize = async (file, access) => {
+    if (file === f.file() && access === 'write') await enter('write')
+    if (file === f.file('d.txt') && access === 'read') await enter('read')
+  }
+  f.host.image = { selection: {} as never, provider: { generate: async () => {
+    await enter('image')
+    return generatedImage()
+  } } }
+  const bytes = wavFixture()
+  f.host.media = { start: async () => {
+    await enter('speak')
+    return { status: 'started', kind: 'speech', job: { jobId: 'c', status: 'ready',
+      resources: [{ resourceId: 'c', source: 'local', filename: 'c.wav', mimeType: 'audio/wav', byteLength: bytes.length }] } }
+  }, readResource: async () => ({ bytes, filename: 'c.wav', mimeType: 'audio/wav' }) }
+  const run = await f.graph().run(start({ direct: create }))
+  expect(run.status, JSON.stringify(run.unresolved)).toBe('completed')
+  expect([...started].sort()).toEqual(['image', 'read', 'speak', 'write'])
+  const replies = model.requests[1].messages.filter(m => m.role === 'tool')
+  expect(String(replies.at(-2)?.content)).toContain('独立读取')
+  expect(String(replies.at(-1)?.content)).toContain('原文')
+})
+
+it('unblocks a reversed image chain before an unrelated generation finishes', async () => {
+  const image = (name: string, ref?: string) => call('image', { to: name + '.png', prompt: name,
+    references: ref ? ['./' + ref + '.png'] : undefined })
+  const model = script([image('C', 'A'), image('A'), image('D'), image('E', 'C'), write()], '完成')
+  const f = await fixture(model)
+  const calls: string[] = []
+  let startedD!: () => void, finishedChain!: () => void
+  const d = new Promise<void>(resolve => { startedD = resolve })
+  const chain = new Promise<void>(resolve => { finishedChain = resolve })
+  f.host.image = { selection: {} as never, provider: { generate: async ({ prompt }, references) => {
+    calls.push(prompt)
+    if (prompt === 'A') await d
+    if (prompt === 'D') { startedD(); await chain }
+    if (prompt === 'E') finishedChain()
+    expect(references).toHaveLength(['C', 'E'].includes(prompt) ? 1 : 0)
+    return generatedImage()
+  } } }
+  const run = await f.graph().run(start({ direct: create }))
+  expect(run.status, JSON.stringify(run.unresolved)).toBe('completed')
+  expect(calls.slice(0, 2).sort()).toEqual(['A', 'D'])
+  expect(calls.slice(2)).toEqual(['C', 'E'])
+})
+
+it.each(['failed', 'unknown', 'cycle'])('never submits a dependent image on %s', async failure => {
+  const f = await fixture()
+  const generate = vi.fn(async (_request: { prompt: string }) => {
+    if (failure === 'unknown') throw new MediaSubmissionError('unknown', '上游状态未知')
+    throw new Error('上游失败')
+  })
+  f.host.image = { selection: {} as never, provider: { generate } }
+  const tools = new HostNodeTools(f.host, 'failed', 'author', to)
+  const make = (to: string, references?: string[]) => authorCall(tools, 'image', { to, prompt: to, references })
+  const [c, a] = await Promise.all([make('c.png', ['./a.png']), make('a.png', failure === 'cycle' ? ['c.png'] : [])])
+  expect([c.isError, a.isError]).toEqual([true, true])
+  expect(c.text).toContain(failure === 'cycle' ? '循环依赖' : '未提交改图')
+  expect(generate).toHaveBeenCalledTimes(failure === 'cycle' ? 0 : 1)
+  if (failure !== 'cycle') expect(generate.mock.calls[0][0]).toMatchObject({ prompt: 'a.png' })
+})
+
 it('runs independent image calls and online speak lines concurrently while waiting for referenced images', async () => {
   const f = await fixture()
   let activeImages = 0, maxImages = 0
@@ -1497,7 +1578,7 @@ it('limits a repair to reanchoring failed edits without new observations or a se
   const f = await fixture()
   await fs.writeFile(f.file(), source)
   const tools = new HostNodeTools(f.host, 'repair', 'author', to, undefined, { step: { kind: 'repair' } })
-  expect(tools.tools.map(tool => tool.name)).toEqual(['patch'])
+  expect(tools.tools.map(tool => tool.name)).toEqual(['read', 'patch'])
   const patch = (input: object) => authorCall(tools, 'patch', { to, ...input })
   const first = { old: '原文', text: '修正' }, fixed = { old: '<body>', text: '<body class="ok">' }
   const { retry } = JSON.parse((await patch({ changes: [first, { ...fixed, old: '错误' }] })).text).data
@@ -1517,7 +1598,7 @@ it('returns only changed audio tags and retains both partial patch spans through
   const content = '正文'.repeat(3000)
   const original = '<audio data-at="0" src="b.wav"></audio>甲' + content + timed + '</audio>' + tag + '</audio>'
   await fs.writeFile(f.file(), original)
-  const tools = new HostNodeTools(f.host, 'audio', 'author', to)
+  const tools = new HostNodeTools(f.host, 'audio', 'author', to, undefined, { step: { kind: 'refine', observations: 1 } })
   const write = await authorCall(tools, 'write', { to: 'new.html', text: tag + '</audio>' + content })
   expect(JSON.parse(write.text).audioTags).toEqual([timed])
   expect(write.text).not.toContain('正文')
@@ -1525,6 +1606,8 @@ it('returns only changed audio tags and retains both partial patch spans through
   const patch = (changes: object[]) => authorCall(tools, 'patch', { to, changes })
   const reply = await patch([{ old: 'b.wav', text: 'a.wav' }, { old: '甲', text: '改后' }])
   expect(JSON.parse(reply.text).audioTags).toEqual([timed])
+  f.host.samplePageFrames = async () => ({ warnings: [], frames: [{ seconds: 0, width: 4, height: 3, url: dataUrl, pixelHash: 'audio' }] })
+  expect(JSON.parse((await authorCall(tools, 'observe', { times: [0] })).text).audioTags).toEqual([timed])
   expect(reply.text).not.toContain('正文')
   const doc = (await f.host.documents.readOpenedSource(f.file()))!
   expect(doc.undoDepth).toBe(1)

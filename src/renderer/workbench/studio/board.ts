@@ -37,7 +37,8 @@ export function forgetEditedOrigins(before: Board, after: Board): Board {
   for (const n of after.plan.nodes) {
     const prev = old.get(n.id)
     if (prev && (before.plan.brief !== after.plan.brief || n.task !== prev.task || n.kind !== prev.kind ||
-      n.context !== prev.context || n.author !== prev.author || n.singlePass !== prev.singlePass || n.needs.join() !== prev.needs.join())) changed.add(n.id)
+      n.context !== prev.context || n.author !== prev.author || n.singlePass !== prev.singlePass ||
+      n.inputNeeds?.join() !== prev.inputNeeds?.join() || n.needs.join() !== prev.needs.join())) changed.add(n.id)
   }
   if (!changed.size) return after
   const levels = studioLevels(after.plan.nodes)
@@ -74,9 +75,13 @@ export function blankBoard(): Board {
   return makeBoard({ name: '新工作流', brief: '', nodes: [] })
 }
 
+function withNeeds(node: StudioNode, needs: string[]) {
+  return { ...node, needs, ...(node.inputNeeds && { inputNeeds: node.inputNeeds.filter(id => needs.includes(id)) }) }
+}
+
 export function connect(board: Board, from: string, to: string): Board {
-  const nodes = board.plan.nodes.map(node => node.id !== to ? node : { ...node,
-    needs: node.needs.includes(from) ? node.needs.filter(id => id !== from) : [...node.needs, from] })
+  const nodes = board.plan.nodes.map(node => node.id !== to ? node : withNeeds(node,
+    node.needs.includes(from) ? node.needs.filter(id => id !== from) : [...node.needs, from]))
   studioLevels(nodes)
   return { ...board, plan: { ...board.plan, nodes } }
 }
@@ -86,14 +91,14 @@ export type BoardSelection = string[] | { from: string; to: string }
 export function removeSelection(board: Board, selection: BoardSelection): Board {
   if (!Array.isArray(selection)) {
     const nodes = board.plan.nodes.map(node => node.id !== selection.to ? node :
-      { ...node, needs: node.needs.filter(id => id !== selection.from) })
+      withNeeds(node, node.needs.filter(id => id !== selection.from)))
     return { ...board, plan: { ...board.plan, nodes } }
   }
   const removed = new Set(selection)
   const positions = { ...board.positions }
   for (const id of removed) delete positions[id]
   const nodes = board.plan.nodes.filter(node => !removed.has(node.id))
-    .map(node => ({ ...node, needs: node.needs.filter(value => !removed.has(value)) }))
+    .map(node => withNeeds(node, node.needs.filter(value => !removed.has(value))))
   return { ...board, positions, plan: { ...board.plan, nodes } }
 }
 
@@ -106,7 +111,8 @@ export function copyNodes(board: Board, chosen: StudioNode[]) {
   const copies = chosen.map(node => {
     const id = ids.get(node.id)!, { x, y } = positions[node.id]
     positions[id] = { x, y: Math.min(60000, y + offset) }
-    return { ...node, id, origin: undefined, needs: node.needs.filter(source => ids.has(source)).map(source => ids.get(source)!) }
+    const remap = (edges: string[]) => edges.flatMap(source => ids.get(source) ?? [])
+    return { ...node, id, origin: undefined, needs: remap(node.needs), ...(node.inputNeeds && { inputNeeds: remap(node.inputNeeds) }) }
   })
   return { board: { ...board, positions, plan: { ...board.plan, nodes: [...board.plan.nodes, ...copies] } }, ids: [...ids.values()] }
 }

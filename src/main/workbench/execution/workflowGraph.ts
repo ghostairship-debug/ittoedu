@@ -103,7 +103,7 @@ export function validateWorkflowDefinition(value: unknown, purpose: 'execution' 
   if (!Array.isArray(definition.nodes) || !definition.nodes.length) fail('nodes must be a non-empty array')
   const byId = new Map<string, WorkflowNode>(), selectors = new Map<string, OutputSelector[]>()
   for (const raw of definition.nodes) {
-    const node = object(raw, 'node', ['id', 'label', 'kind', 'needs', 'when', 'task', 'call', 'shared', 'inputs', 'delegation', 'product', 'capabilityProfile', 'skills', 'executor', 'singlePass', 'materialHandoff', 'reviewFor', 'continuesFrom', 'hostKind', 'payload'])
+    const node = object(raw, 'node', ['id', 'label', 'kind', 'needs', 'inputNeeds', 'when', 'task', 'call', 'shared', 'inputs', 'delegation', 'product', 'capabilityProfile', 'skills', 'executor', 'singlePass', 'materialHandoff', 'reviewFor', 'continuesFrom', 'hostKind', 'payload'])
     if (node.kind !== 'host' && (own(node, 'hostKind') || own(node, 'payload'))) fail('host fields require a host node')
     for (const key of ['reviewFor', 'continuesFrom']) if (own(node, key)) {
       if (definition.schemaVersion !== 2) fail(`${key} requires schemaVersion 2`)
@@ -121,6 +121,8 @@ export function validateWorkflowDefinition(value: unknown, purpose: 'execution' 
     if (own(node, 'needs') && (!Array.isArray(node.needs) || node.needs.some(id => typeof id !== 'string' || !id.trim()))) fail(`${node.id}.needs must be node IDs`)
     const needs = (node.needs ?? []) as string[]
     if (new Set(needs).size !== needs.length) fail(`${node.id}.needs contains a duplicate dependency`)
+    if (own(node, 'inputNeeds') && (!Array.isArray(node.inputNeeds) || node.inputNeeds.some(id => typeof id !== 'string' || !needs.includes(id))
+      || new Set(node.inputNeeds).size !== node.inputNeeds.length)) fail(`${node.id}.inputNeeds must be a subset of needs without duplicates`)
     if (needs.includes(node.id)) fail(`${node.id} cannot depend on itself`)
     const refs: OutputSelector[] = []
     if (own(node, 'when')) refs.push(selector(node.when, `${node.id}.when`, true))
@@ -295,6 +297,7 @@ export function redirectWorkflowDependencies(node: WorkflowNode, replacements: R
     return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, rewrite(entry)]))
   }
   return { ...node,
+    ...(node.inputNeeds && { inputNeeds: [...new Set(node.inputNeeds.map(target))] }),
     ...(node.needs ? { needs: [...new Set(node.needs.map(target))] } : {}),
     ...(node.when ? { when: { ...node.when, node: target(node.when.node) } } : {}),
     ...(node.kind === 'tool' ? { call: { ...node.call, input: rewrite(node.call.input) } } : {}),
