@@ -104,7 +104,7 @@ export interface HostToolServices {
   }
   compute?: {
     readonly usesNativePython?: boolean
-    availability?(): Promise<{ available: boolean; reason?: string }> | { available: boolean; reason?: string }
+    availability?(language?: ComputeJobInput['language']): Promise<{ available: boolean; reason?: string }> | { available: boolean; reason?: string }
     start(input: ComputeJobInput, members?: readonly ComputeProgramMember[]): Promise<ComputeJobSnapshot>
     readProgramInput?(runId: string, jobId: string, member: ComputeProgramMember): Promise<string | undefined>
     readArtifact(runId: string, jobId: string, name: string): Promise<{ artifact: ComputeArtifact; bytes: Uint8Array }>
@@ -844,7 +844,7 @@ export class HostToolCoordinator {
     // Bind before asynchronous workspace reads. A project script must never fall back to a namesake on disk.
     const project = explicitProject ?? (projectSources.length ? await this.authority.currentComputeProject?.(runId) : undefined)
     if (projectSources.length && !project) return this.serviceUnavailable('当前宿主无法绑定计算所需的工程。')
-    const availability = await this.services.compute.availability?.()
+    const availability = await this.services.compute.availability?.(input.language)
     if (availability && !availability.available) return this.serviceUnavailable(availability.reason ?? '受限计算后端尚未配置')
     if (!operationId || operationId.length > 512) throw new Error('计算操作身份无效')
     const jobId = `compute-${documentDigest([runId, operationId])}`
@@ -889,7 +889,7 @@ export class HostToolCoordinator {
     const run = this.writableRun(runId)
     const approved = run.approvedCompute?.get(operationId)
     run.approvedCompute?.delete(operationId)
-    if (this.usesNativePython && run.grant.fileAccess?.permission !== 'full' && approved?.inputDigest !== documentDigest(input))
+    if (input.language !== 'javascript' && this.usesNativePython && run.grant.fileAccess?.permission !== 'full' && approved?.inputDigest !== documentDigest(input))
       throw new Error('本机 Python 需要本次运行的单独批准')
     const frozen = approved ?? await this.prepareCompute(runId, operationId, input)
     if ('kind' in frozen) return frozen

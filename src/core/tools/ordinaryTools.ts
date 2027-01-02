@@ -67,8 +67,8 @@ const definitions = [
       clip: fields({ x: number, y: number, ...dimensions }, 'x', 'y', 'width', 'height') }) },
   { name: 'view.check', description: `预览点击、输入、持续按键或鼠标/触摸拖动，1 至 ${MAX_VIEW_CHECK_STEPS} 步。持续动作默认看关键帧。detail=state 只取状态，final 中间步骤仅状态，末步保留画面及关键帧。优先完整 label，也可用唯一可见短名、可选 role，同名用 within 指定容器标题。仅第一步可改用当前 handle，此时省略页面目标和尺寸。后续步骤用 label。expect.text 短时等待新出现的完整可见文字。`, inputSchema:
     fields({ ...preview, detail: checkDetail, steps: viewCheckSteps }, 'steps') },
-  { name: 'compute.run', description: '运行 Python，code 或 script 二选一。sources 填工作区路径，不接受 target 句柄。工程文件填 projectSources。' + jobUsage, inputSchema:
-    fields({ ...job, code: text, script: text, dependencies: strings, project: text, projectSources: strings, sources: strings,
+  { name: 'compute.run', description: '默认 Python，code 或 script 二选一。language=javascript 用 code 运行受限 JS/Wasm，readInput(name) 读字节，writeOutput(name, 文本或字节) 输出。sources 填工作区路径，不接受 target 句柄。工程文件填 projectSources。' + jobUsage, inputSchema:
+    fields({ ...job, language: choice('python', 'javascript'), timeoutMs: number, code: text, script: text, dependencies: strings, project: text, projectSources: strings, sources: strings,
       inputArgs: bool, outputNames: strings }) },
   { name: 'local.run', description: '调用本机程序，参数逐项提供，需独立命令授权。' + jobUsage, inputSchema:
     fields({ ...job, command: text, args: strings, cwd: text, stdin: text, sources: strings, sourceVersion: choice('current', 'disk'), outputs: strings, timeoutMs: number }) },

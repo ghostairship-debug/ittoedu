@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
+import { cpus } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { app, dialog, screen, type BrowserWindow, type WebContents } from 'electron'
 import { isGlxV2Model } from '../../../core/drivers/GlxV2Driver'
@@ -29,7 +30,7 @@ import { reviewClockSteps, runFrameScript, videoClockFrame, videoClockSource, vi
 import type { RenderSamples, VideoRenderOptions } from '../delivery/DocumentDeliveryService'
 import { encode, encodePlayerAudio, encodeVideo, muxVideo } from './videoEncoder'
 import { picturePrefix, submittedPictures, type PicturePrefix } from './pictureReuse'
-import { splicePicture } from './videoSplice'
+import { concatSegments, splicePicture } from './videoSplice'
 import { captureVideoHtml, withCapturedVideo, withVideoSource } from './videoSource'
 import { videoStageSource } from './videoStage'
 import { checkPlaybackControls, playbackShell } from './playbackShell'
@@ -80,14 +81,14 @@ async function configure(win: BrowserWindow, input: Pick<VideoExportRequest, 'wi
 // Advance the host first. A GLX page change can replace its child frames.
 // Newly mounted frames start at zero, not at the elapsed time of the movie.
 async function sample(contents: WebContents, seconds: number, warnings: Set<string>, signal: AbortSignal,
-  glx: boolean, paint: boolean | 'inline' = true, absolute = false, mainStepped = false) {
+  glx: boolean, paint: boolean | 'inline' = true, absolute = false, mainStepped = false, origin?: number) {
   let painted = false
   const main = contents.mainFrame
   const advance = async (frame: Electron.WebFrameMain) => {
     try {
       const step = absolute && frame === main
         ? `${clock}.playbackRenderer()(${seconds}).then(() => ({time: ${clock}.time}))`
-        : videoClockFrame(seconds)
+        : videoClockFrame(seconds, frame === main ? origin : undefined)
       // On single-frame pages let Chromium begin compositing before the
       // main process has finished converting the preceding captured image.
       const script = paint === 'inline' && frame === main ? `(async () => {
@@ -204,8 +205,8 @@ async function readFilmStage(main: Electron.WebFrameMain, signal: AbortSignal) {
     const stage = window[Symbol.for('guoling.playback.stage')]
     if (!stage?.clockReady) return
     await stage.waitAssetsReady()
-    const { duration, width, height, fps, renderMode, assetsReady, fixedSize } = stage
-    return { duration, width, height, fps, renderMode, assetsReady, fixedSize }
+    const { duration, width, height, fps, renderMode, parallelAudio, assetsReady, fixedSize } = stage
+    return { duration, width, height, fps, renderMode, parallelAudio, assetsReady, fixedSize }
   })()`, signal)
   return filmStageSchema.safeParse(info).data
 }
@@ -402,11 +403,11 @@ function checkExportAudio(input: VideoExportRequest, hasAudio: boolean, warnings
 type Report = (progress: number, message: string) => void
 async function render(win: BrowserWindow, rect: Electron.Rectangle, input: VideoExportRequest, picture: string, audio: string,
   signal: AbortSignal, report: Report, warnings: Set<string>, glx: boolean, samples?: RenderSamples, prefix?: PicturePrefix,
-  pictures?: Awaited<ReturnType<typeof submittedPictures>>, pictureReady?: () => void) {
+  pictures?: Awaited<ReturnType<typeof submittedPictures>>, pictureReady?: () => void, range?: { from: number; to: number }) {
   const { width, height, mode, duration, fps } = input
   const realtime = mode === 'realtime'
   const contents = win.webContents
-  const total = videoFrameCount(duration, fps)
+  const total = range?.to ?? videoFrameCount(duration, fps)
   const targets = samples && new Set([...reviewClockSteps(samples.seconds, input, true)].map(step => Math.round(step.seconds * fps)))
   const startTime = input.format === 'gif' ? input.startTime ?? 0 : 0
   const { absolute, direct } = input.format === 'gif' && !glx
@@ -421,10 +422,10 @@ async function render(win: BrowserWindow, rect: Electron.Rectangle, input: Video
       await sample(contents, i / fps, warnings, signal, glx, false, absolute)
     }
   }
-  const first = prefix?.frames ?? 0
+  const first = range?.from ?? prefix?.frames ?? 0
   // Preserve all stateful drawing, input timers and the current soundtrack.
   // Only the approved prefix can skip compositing, readback and encoding.
-  if (first) await advanceSound(contents, first, fps, warnings, signal,
+  if (first && !range) await advanceSound(contents, first, fps, warnings, signal,
     index => report(0.05 + 0.85 * index / total, `正在采集原片画面对应的新声音 · ${index} / ${first} 帧`))
   let startedAt: number | undefined
   let index = first, lastUpdate = -Infinity
@@ -435,7 +436,7 @@ async function render(win: BrowserWindow, rect: Electron.Rectangle, input: Video
       const wait = start + index * 1000 / fps - performance.now()
       if (wait > 0) await delay(wait, undefined, { signal })
     } else if (!pipeline || index === first) {
-      await sample(contents, startTime + index / fps, warnings, signal, glx, pipeline || direct ? 'inline' : true, absolute)
+      await sample(contents, startTime + index / fps, warnings, signal, glx, pipeline || direct ? 'inline' : true, absolute, false, range ? 0 : undefined)
     }
     const captured = await captureFrame(contents, rect, signal, realtime)
     signal.throwIfAborted()
@@ -559,7 +560,7 @@ async function encodePlaybackTrack(pcm: string, signal: AbortSignal) {
 
 // Advance author code at the movie frame rate without screenshots or video encoding.
 async function collectAudio(page: CapturedPage, input: VideoExportRequest, pcm: string,
-  signal: AbortSignal, report: Report, warnings: Set<string>) {
+  signal: AbortSignal, report: Report, warnings: Set<string>, samples?: { seconds: number; sound?: string }[]) {
   return withCapturedVideo(page, signal, async (win, load, issues) => {
     await configure(win, input, false)
     await load({ encoding: true })
@@ -568,7 +569,7 @@ async function collectAudio(page: CapturedPage, input: VideoExportRequest, pcm: 
     const total = videoFrameCount(input.duration, input.fps)
     await advanceSound(win.webContents, total, input.fps, warnings, signal,
       i => report(0.1 + 0.6 * i / total, '正在采集作品声音…'))
-    const plan = await writeVideoAudio(win.webContents.mainFrame.framesInSubtree, pcm, input.duration, signal)
+    const plan = await writeVideoAudio(win.webContents.mainFrame.framesInSubtree, pcm, input.duration, signal, undefined, samples)
     for (const warning of [...issues, ...plan.warnings]) warnings.add(warning)
     return plan
   })
@@ -627,6 +628,28 @@ async function buildPlayer({ html: source, captured, sourcePaths, navigationPath
 // encoder. Keep one active stream, with editor previews outside the queue.
 const movieQueue = new FairWorkQueue(1)
 
+export function parallelSegmentCount(frames: number, cores = cpus().length) {
+  return Math.max(1, Math.min(Math.floor(frames / 30), Math.floor(cores / 2), 3))
+}
+
+export async function canRenderSegmentsInParallel(mode: string, probe: (sequential: boolean) => Promise<string>) {
+  if (mode === 'stateless') return true
+  if (mode !== 'absolute') return false
+  const reference = await probe(true)
+  return !!reference && reference === await probe(false)
+}
+
+// Cancel sibling windows/encoders on the first failure, but wait for their
+// finally blocks before releasing the movie slot or removing temporary files.
+async function together<T extends readonly unknown[]>(controller: AbortController, tasks: T) {
+  try { return await Promise.all(tasks) }
+  catch (error) {
+    controller.abort(error)
+    await Promise.allSettled(tasks)
+    throw error
+  }
+}
+
 /** The caller owns the completed movie until dispose(), including after a failed publish. */
 export async function prepareVideo(host: DocumentHostService, snapshot: DocumentSnapshot, input: VideoExportRequest,
   signal: AbortSignal, directory: string, report: Report = () => {}, options?: VideoRenderOptions) {
@@ -667,32 +690,98 @@ export async function prepareVideo(host: DocumentHostService, snapshot: Document
       ? await submittedPictures(input, temporary, rendering, options.previous) : undefined
     if (keepUntil !== undefined && !prefix) warnings.add('原片无法按指定位置无损拼接，已用当前稿重新渲染全部画面。')
     if (paired && !page) throw new Error('同时导出纯播放 HTML 需要逐帧导出独立网页的 MP4。')
-    const capture: Parameters<typeof withCapturedVideo<Awaited<ReturnType<typeof render>>>>[2] = async (win, load, issues) => {
-      const cancel = () => closed.abort(new RecordingCancelled('已取消实时录制。'))
-      const interrupted = () => closed.abort(new Error('视频渲染窗口意外关闭，请重新导出。'))
-      if (input.mode === 'realtime') win.once('close', cancel)
-      win.once('closed', interrupted)
-      try {
-        const glx = isGlxV2Model(snapshot.model)
-        const rect = await configure(win, input, glx)
-        await load({ encoding: true })
-        if (htmlFrames) {
-          const stage = await readFilmStage(win.webContents.mainFrame, rendering)
+    const count = videoFrameCount(input.duration, input.fps)
+    type WindowRender<T> = (win: BrowserWindow, rect: Electron.Rectangle, stage: Awaited<ReturnType<typeof readFilmStage>>) => Promise<T>
+    function prepared<T>(use: WindowRender<T>) {
+      return async (win: BrowserWindow, load: (options: { encoding: boolean }) => Promise<void>, issues: string[]) => {
+        const cancel = () => closed.abort(new RecordingCancelled('已取消实时录制。'))
+        const interrupted = () => closed.abort(new Error('视频渲染窗口意外关闭，请重新导出。'))
+        if (input.mode === 'realtime') win.once('close', cancel)
+        win.once('closed', interrupted)
+        try {
+          const rect = await configure(win, input, isGlxV2Model(snapshot.model))
+          await load({ encoding: true })
+          const stage = htmlFrames ? await readFilmStage(win.webContents.mainFrame, rendering) : undefined
           if (stage && !stage.assetsReady) warnings.add('部分素材未就绪，画面可能不完整。')
-          await fitStage(win.webContents, input, warnings, rendering)
+          if (htmlFrames) await fitStage(win.webContents, input, warnings, rendering)
+          const value = await use(win, rect, stage)
+          for (const issue of issues) warnings.add(issue)
+          return value
+        } finally {
+          win.removeListener('closed', interrupted)
+          win.removeListener('close', cancel)
         }
-        const sound = await render(win, rect, input, picture, audio, rendering, report, warnings, glx, samples, prefix, pictures, () => {
-          if (input.mode === 'realtime') take = { file: picture, silent: true, discard: [audio, movie] }
-        })
-        for (const issue of issues) warnings.add(issue)
-        return sound
-      } finally {
-        win.removeListener('closed', interrupted)
-        win.removeListener('close', cancel)
       }
     }
+    const sequential: WindowRender<Awaited<ReturnType<typeof render>>> = (win, rect) =>
+      render(win, rect, input, picture, audio, rendering, report, warnings, isGlxV2Model(snapshot.model), samples, prefix, pictures, () => {
+        if (input.mode === 'realtime') take = { file: picture, silent: true, discard: [audio, movie] }
+      })
+    const capture = prepared(async (win, rect, stage) => {
+      const main = win.webContents.mainFrame
+      if (!page || !stage?.assetsReady || original || pictures?.comparing || !(await reviewMode(main, rendering)).direct)
+        return sequential(win, rect, stage)
+      const timed = input.audio && await runFrameScript(main,
+        "!!document.querySelector('audio[data-at]') && !document.querySelector('video,audio:not([data-at])')", rendering)
+      if (input.audio && !stage.parallelAudio && !timed) return sequential(win, rect, stage)
+      let segments = parallelSegmentCount(count)
+      // Use two fresh clocks at the first real split. The main clock stays
+      // untouched so a failed probe falls back to the exact frame-zero path.
+      if (segments > 1) {
+        const tick = Math.floor(count / segments)
+        const probe = (ordered: boolean) => withCapturedVideo(page, rendering, prepared(async (copy, area, info) => {
+          if (!info?.assetsReady) return ''
+          const contents = copy.webContents
+          if (ordered) await advanceSound(contents, tick, input.fps, warnings, rendering, () => {})
+          await sample(contents, tick / input.fps, warnings, rendering, false, 'inline', false, false, 0)
+          const image = await captureFrame(contents, area, rendering)
+          if (image.isEmpty() || contents.mainFrame.framesInSubtree.length !== 1) return ''
+          return createHash('sha256').update(image.toBitmap()).digest('hex')
+        }))
+        try { if (!await canRenderSegmentsInParallel(stage.renderMode, probe)) segments = 1 }
+        catch { rendering.throwIfAborted(); segments = 1 }
+      }
+      if (segments === 1 && !input.audio) return sequential(win, rect, stage)
+      const silent = { ...input, audio: false }
+      const frames = async () => {
+        if (segments === 1) return render(win, rect, silent, picture, audio, rendering, report, warnings, false, samples, undefined, pictures)
+        const parts = Array.from({ length: segments }, (_, i) => {
+          const from = Math.floor(i * count / segments), to = Math.floor((i + 1) * count / segments)
+          return { from, to, frames: to - from, file: path.join(temporary, 'part-' + i + '.mp4') }
+        })
+        const progress = parts.map(() => 0)
+        await together(closed, parts.map((part, i) => {
+          const draw: WindowRender<Awaited<ReturnType<typeof render>>> = async (copy, area, info) => {
+            if (!info?.assetsReady) throw new Error('分段渲染素材未就绪')
+            const update: Report = fraction => {
+              progress[i] = Math.min(part.frames, Math.max(0, Math.round((fraction - .05) / .85 * part.to) - part.from))
+              const done = progress.reduce((sum, n) => sum + n, 0)
+              report(.05 + .85 * done / count, '正在渲染 · ' + done + ' / ' + count + ' 帧')
+            }
+            return render(copy, area, silent, part.file, audio, rendering, update, warnings, false, samples, undefined, pictures, undefined, part)
+          }
+          return i ? withCapturedVideo(page, rendering, prepared(draw)) : draw(win, rect, stage)
+        }))
+        await concatSegments(parts, input.fps, picture, rendering)
+        samples?.frames.sort((a, b) => a.seconds - b.seconds)
+        return { hasAudio: false, speechEnd: undefined,
+          renderStats: { frames: count, redrawn: count, encoded: count, reusedPrefix: 0, reusedSuffix: 0 } }
+      }
+      if (!input.audio) return frames()
+      const levels = samples && [...reviewClockSteps(samples.seconds, input, true)].map(({ seconds }) => ({ seconds, sound: undefined as string | undefined }))
+      const [video, track] = await together(closed, [frames(),
+        collectAudio(page, input, audio, rendering, () => {}, warnings, levels)] as const)
+      // Authored Web Audio or extra media can appear after startup. Discard
+      // speculative outputs and record from one clock unless explicitly allowed.
+      if (!stage.parallelAudio && !track.timedOnly) {
+        await Promise.all([picture, audio].map(file => rm(file, { force: true })))
+        if (samples) samples.frames.length = 0
+        return withCapturedVideo(page, rendering, prepared(sequential))
+      }
+      for (const frame of samples?.frames ?? []) frame.sound = levels?.find(l => l.seconds === frame.seconds)?.sound
+      return { ...video, hasAudio: track.audio, speechEnd: track.speechEnd }
+    })
     const mix = original && page && keepUntil === undefined ? await collectAudio(page, input, audio, rendering, report, warnings) : undefined
-    const count = videoFrameCount(input.duration, input.fps)
     const { hasAudio, speechEnd, renderStats } = mix ? { hasAudio: mix.audio, speechEnd: mix.speechEnd,
       renderStats: { frames: count, redrawn: count, encoded: 0, reusedPrefix: count, reusedSuffix: 0 } }
       : source ? await withCapturedVideo(source, rendering, capture)

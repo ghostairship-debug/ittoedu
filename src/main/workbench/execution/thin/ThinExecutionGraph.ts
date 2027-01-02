@@ -207,14 +207,20 @@ export class ThinExecutionGraph {
     const inject = (text: string) => { pendingSteer.push(text) }
     const journal = this.options.journal
     const bind = (list: HostNodeTools['tools']) => list.map(tool => ({ ...tool,
-      execute: (...args: Parameters<typeof tool.execute>) => modelToolResult(() =>
-        journal ? journal.bindTool(args[0], () => tool.execute(...args)) : tool.execute(...args)),
+      execute: (...args: Parameters<typeof tool.execute>) => modelToolResult(() => {
+        if (tool.name === 'image' || tool.name === 'sound') args[2] = args[2] ? AbortSignal.any([signal, args[2]]) : signal
+        return journal ? journal.bindTool(args[0], () => tool.execute(...args)) : tool.execute(...args)
+      }),
     }))
+    let reportedRejection = false
     const pendingChecks: ((aborted: boolean) => Promise<void>)[] = []
     const flushChecks = async (aborted = false) => {
       for (const finalize of pendingChecks.splice(0)) await finalize(aborted)
     }
-    if (tools.node === 'author') tools.batchChecks = new Map()
+    if (tools.node === 'author') {
+      tools.batchChecks = new Map()
+      tools.beginMedia = journal?.beginMedia?.bind(journal)
+    }
     const agent = new Agent({
       initialState: { model: piModel(channel.selection), tools: bind(tools.tools), messages: session?.messages,
         systemPrompt: tools.systemPrompt },
@@ -240,16 +246,25 @@ export class ThinExecutionGraph {
         return undefined
       },
       finishTurn: async ({ message, toolResults }) => {
+        const submitting = toolResults.some(r => isObject(r.details) && r.details.done === true)
+        if (submitting) await tools.settleMedia(signal)
         await flushChecks()
         // A handoff ends Pi before it polls steering. Transfer unconsumed input
         // in graph state, and let a normal turn consume it exactly once here.
         this.active.delete(inject)
-        if (handoff || tools.hasUnknownEffect || message.rawStopReason === 'length') return { action: 'end' }
+        if (handoff || tools.hasUnknownEffect || message.rawStopReason === 'length'
+          || tools.mediaIssues.some(issue => !issue.rejected)) return { action: 'end' }
+        if (submitting && tools.mediaIssues.length) {
+          if (reportedRejection) return { action: 'end' }
+          reportedRejection = true
+          pendingSteer.push('媒体请求被明确拒绝，尚未交付。请修正对应目标后重新交稿，勿重做已完成的素材。\n'
+            + tools.mediaIssues.map(issue => issue.message).join('\n'))
+        }
         if (pendingSteer.length) agent.steer(user(pendingSteer.splice(0).join('\n')))
         else if (!main && !tools.conflicts?.size
           && !toolResults.some(r => r.toolName === 'observe' && r.content.some(part => part.type === 'image'))
           && toolResults.every(r => !r.isError && (tools.checkOnDelivery || !(isObject(r.details) && r.details.syntaxError)))
-          && toolResults.some(r => isObject(r.details) && r.details.done === true))
+          && submitting)
           return { action: 'end' }
       },
     })
@@ -295,7 +310,8 @@ export class ThinExecutionGraph {
     } finally {
       await flushChecks(true).catch(() => {})
       this.active.delete(inject)
-      signal.removeEventListener('abort', abort)
+      try { await tools.settleMedia(signal) }
+      finally { signal.removeEventListener('abort', abort) }
     }
   }
 
@@ -406,6 +422,9 @@ export class ThinExecutionGraph {
     }
     const response = await this.invoke(authorModel, key, tools, prompt, signal, executor, session, persist, state.unresolved)
     const { reply, unresolved, pendingSteer } = response
+    if (tools.mediaIssues.length) return ({ goto: END, update: { reply, pendingSteer,
+      unresolved: [...unresolved, ...tools.mediaIssues], hasUnknownEffect: tools.hasUnknownEffect,
+      commits: [...state.commits, ...tools.commits.values()] } })
     if ('truncated' in response) return ({ goto: END, update: { reply, unresolved, pendingSteer,
       commits: [...state.commits, ...tools.commits.values()] } })
     const hasUnknownEffect = tools.hasUnknownEffect || unresolved.some(issue => issue.unknown)

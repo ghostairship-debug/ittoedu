@@ -41,6 +41,10 @@
           "to": {
             "minLength": 1,
             "type": "string"
+          },
+          "wait": {
+            "description": "需要立即使用结果时传 true，否则可后台生成，交稿时自动等待。",
+            "type": "boolean"
           }
         },
         "required": [
@@ -187,6 +191,10 @@
           "to": {
             "minLength": 1,
             "type": "string"
+          },
+          "wait": {
+            "description": "需要立即使用结果时传 true，否则可后台生成，交稿时自动等待。",
+            "type": "boolean"
           }
         },
         "required": [

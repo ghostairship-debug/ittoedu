@@ -10,7 +10,7 @@ export class NativePythonComputeBackend implements ComputeBackend {
   private readonly runtime: NativePythonRuntime
   private readonly active = new Map<string, ComputeProcess>()
   private disposed = false
-  constructor(private readonly options: NativePythonRuntimeOptions & { fontFile?: string }) { this.runtime = new NativePythonRuntime(options) }
+  constructor(private readonly options: NativePythonRuntimeOptions & { fontFile?: string; timeoutMs?: number }) { this.runtime = new NativePythonRuntime(options) }
   locations(directory: string) { return { input: path.join(directory, 'input'), work: path.join(directory, 'output'), output: path.join(directory, 'output') } }
   async availability() { return this.disposed ? { available: false, reason: 'Python 计算服务已关闭' } : { available: true } }
   async start(request: ComputeBackendRequest): Promise<ComputeProcess> {
@@ -18,6 +18,11 @@ export class NativePythonComputeBackend implements ComputeBackend {
     if (request.code === undefined || !['python', 'python3'].includes(request.program)) throw new Error('计算入口需要 Python 源码')
     if (this.active.has(request.executionId)) throw new Error('计算作业已在运行')
     const controller = new AbortController(), preparation: string[] = []
+    const timeoutMs = request.timeoutMs ?? this.options.timeoutMs ?? 120_000
+    let timedOut = false
+    const timer = setTimeout(() => {
+      if (!controller.signal.aborted) { timedOut = true; controller.abort() }
+    }, timeoutMs)
     let stopConfirmed = true
     const onStop = (confirmed: boolean) => { stopConfirmed &&= confirmed }
     const done = (async (): Promise<ComputeProcessResult> => {
@@ -53,9 +58,11 @@ export class NativePythonComputeBackend implements ComputeBackend {
         return { exitCode: result.code, stdout: result.stdout, stderr: [...preparation, result.stderr].filter(Boolean).join('\n'),
           truncated: !!result.truncated, cancelled: false }
       } catch (error) {
+        if (timedOut) return { exitCode: stopConfirmed ? 124 : null, stdout: '', timedOut, cancelled: false,
+          truncated: false, stderr: 'Python 执行超时（' + timeoutMs + 'ms）' + (stopConfirmed ? '' : '，终止进程未获确认') }
         return { exitCode: controller.signal.aborted ? null : 1, stdout: '',
           stderr: [...preparation, error instanceof Error ? error.message : String(error)].join('\n'), truncated: false, cancelled: controller.signal.aborted && stopConfirmed }
-      } finally { this.active.delete(request.executionId) }
+      } finally { clearTimeout(timer); this.active.delete(request.executionId) }
     })()
     const job: ComputeProcess = { done, cancel: async () => { controller.abort(); await done; return stopConfirmed } }
     this.active.set(request.executionId, job)

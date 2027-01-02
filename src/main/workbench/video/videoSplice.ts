@@ -52,8 +52,20 @@ export async function splicePrefixFrames(prefix: string, frames: number, input: 
   }
 }
 
-/** All paths are private files in the same render directory. Count packets
- * instead of seeking by time: MP4 decode timestamps can start below zero. */
+/** Segments are encoder outputs in the same private directory. */
+export async function concatSegments(files: { file: string; frames: number }[], fps: number,
+  destination: string, signal: AbortSignal) {
+  const list = path.join(path.dirname(destination), 'segments.ffconcat')
+  const lines = files.map(({ file, frames }) => 'file ' + path.basename(file) + '\nduration ' + frames / fps)
+  try {
+    await writeFile(list, ['ffconcat version 1.0', ...lines, ''].join('\n'), { signal })
+    await encode(['-f', 'concat', '-i', list, '-map', '0:v:0', '-c:v', 'copy', '-movflags', '+faststart', destination], signal)
+  } finally {
+    await Promise.all([list, ...files.map(f => f.file)].map(file => rm(file, { force: true })))
+  }
+}
+
+/** Count packets instead of seeking by time: MP4 decode timestamps can start below zero. */
 export async function splicePicture(input: VideoExportRequest, prefix: string, frames: number,
   tail: string | undefined, destination: string, signal: AbortSignal) {
   const take = ['-i', prefix, '-map', '0:v:0', '-c:v', 'copy', '-frames:v', String(frames)]

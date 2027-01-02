@@ -3,6 +3,9 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { ComputeArtifact, ComputeJobInput, ComputeJobLogs, ComputeJobSnapshot, ComputeProgramMember } from '../../../shared/workbench/compute'
 import { waitForHostWork } from '../../../shared/workbench/jobWait'
+import { flowImageDimensions } from '../../../shared/imageDimensions'
+import { wavDuration } from '../admittedMediaResource'
+import { JsWasmWorkerComputeBackend } from './JsWasmWorkerComputeBackend'
 import type { ComputeBackend, ComputeProcess } from './ComputeBackend'
 
 type OutputDiagnostic = { name: string; code: string; message: string }
@@ -74,6 +77,12 @@ function mime(name: string): string {
     case '.txt': return 'text/plain'
     case '.html': return 'text/html'
     case '.svg': return 'image/svg+xml'
+    case '.wasm': return 'application/wasm'
+    case '.webp': return 'image/webp'
+    case '.gif': return 'image/gif'
+    case '.wav': return 'audio/wav'
+    case '.mp3': return 'audio/mpeg'
+    case '.mp4': return 'video/mp4'
     case '.png': return 'image/png'
     case '.jpg': case '.jpeg': return 'image/jpeg'
     default: return 'application/octet-stream'
@@ -90,12 +99,14 @@ export class ComputeJobService {
   private readonly cancellations = new Map<string, Promise<ComputeJobSnapshot>>()
   private readonly tails = new Map<string, Promise<unknown>>()
   constructor(options: { directory: string; backend: ComputeBackend; now?: () => Date }) {
+    this.javascript = options.backend.kind === 'js-wasm' ? options.backend : new JsWasmWorkerComputeBackend()
     this.directory = path.resolve(options.directory); this.backend = options.backend; this.now = options.now ?? (() => new Date())
   }
+  private readonly javascript: ComputeBackend
   private readonly backend: ComputeBackend
   private readonly now: () => Date
   get usesNativePython() { return this.backend.kind === 'native-python' }
-  availability() { return this.backend.availability() }
+  availability(language: ComputeJobInput['language'] = 'python') { return (language === 'javascript' ? this.javascript : this.backend).availability() }
   private folder(jobId: string) {
     if (typeof jobId !== 'string' || !jobId) throw new ComputeJobError('invalid-job', '计算作业身份无效')
     return path.join(this.directory, digest(jobId))
@@ -127,7 +138,7 @@ export class ComputeJobService {
       const identity = `guoling-compute-${digest(jobId).slice(0, 32)}`
       if (job.jobId !== jobId || !job.runId || !job.requestDigest
         || !(job.version === 1 && job.containerName === identity
-          || job.version === 2 && job.executionId === identity && ['native-python', 'pyodide', 'podman'].includes(job.backend!)) || !Array.isArray(job.logs)
+          || job.version === 2 && job.executionId === identity && ['native-python', 'pyodide', 'podman', 'js-wasm'].includes(job.backend!)) || !Array.isArray(job.logs)
         || !Array.isArray(job.outputNames) || !Array.isArray(job.artifacts)) throw new Error()
       return job
     } catch { throw new ComputeJobError('job-corrupt', '计算作业记录损坏，未重新执行') }
@@ -150,10 +161,11 @@ export class ComputeJobService {
     })
   }
   private async recoverInterrupted(job: StoredJob): Promise<void> {
-    const sameBackend = (job.version === 1 ? 'podman' : job.backend) === this.backend.kind
+    const backend = job.backend === 'js-wasm' ? this.javascript : this.backend
+    const sameBackend = (job.version === 1 ? 'podman' : job.backend) === backend.kind
     const identity = job.version === 1 ? job.containerName! : job.executionId!
-    const observed = sameBackend ? await this.backend.inspectExecution?.(identity) ?? 'unknown' : 'unknown'
-    const stopped = observed === 'running' ? await this.backend.stopExecution?.(identity) ?? false : false
+    const observed = sameBackend ? await backend.inspectExecution?.(identity) ?? 'unknown' : 'unknown'
+    const stopped = observed === 'running' ? await backend.stopExecution?.(identity) ?? false : false
     job.status = 'unknown'
     job.reason = observed === 'running'
       ? stopped ? '恢复时发现计算仍运行，已停止；此前输出未知，未自动交付或重放。' : '恢复时发现计算仍运行，但停止未获确认；输出未知，未自动交付或重放。'
@@ -163,8 +175,12 @@ export class ComputeJobService {
     await this.save(job)
   }
   private request(input: ComputeJobInput) {
-    if (!input.runId || !input.jobId || input.language !== 'python' || typeof input.code !== 'string' && !input.program)
-      throw new ComputeJobError('invalid-input', '计算任务缺少运行身份、Python 源码或程序')
+    const js = input.language === 'javascript'
+    const backend = js ? this.javascript : this.backend
+    if (!input.runId || !input.jobId || !js && (input.language !== 'python' || backend.kind === 'js-wasm')
+      || typeof input.code !== 'string' && (js || !input.program)
+      || input.timeoutMs !== undefined && (!Number.isSafeInteger(input.timeoutMs) || input.timeoutMs < 1 || input.timeoutMs > 2147483647))
+      throw new ComputeJobError('invalid-input', '计算任务身份、语言、源码或超时无效')
     const frozen = (input.inputs ?? []).map(file => ({ name: safeName(file.name), bytes: Uint8Array.from(file.bytes), resourceOf: file.resourceOf }))
     const outputNames = (input.outputNames ?? []).map(safeName)
     const nameKey = (name: string) => process.platform === 'win32' ? name.toLowerCase() : name
@@ -173,15 +189,15 @@ export class ComputeJobService {
       throw new ComputeJobError('invalid-input', '计算输入或输出声明重名')
     const files = input.inputArgs ? commandInputs(frozen) : frozen
     const inputs = files.map(({ name, bytes }) => ({ name, bytes }))
-    const program = input.program ?? 'python3', argv = [...(input.argv ?? (input.code !== undefined ? ['/job/input/__main__.py'] : []))]
-    if (input.inputArgs) argv.push(...files.filter(file => !file.resourceOf).map(file => '/job/input/' + file.name))
-    if (input.dependencies?.length && this.backend.kind !== 'native-python')
+    const program = js ? 'javascript' : input.program ?? 'python3', argv = [...(input.argv ?? (!js && input.code !== undefined ? ['/job/input/__main__.py'] : []))]
+    if (input.inputArgs) argv.push(...files.filter(file => !file.resourceOf).map(file => js ? file.name : '/job/input/' + file.name))
+    if (input.dependencies?.length && backend.kind !== 'native-python')
       throw new ComputeJobError('unsupported-dependencies', '当前计算后端不支持项目依赖，请选择原生 Python。')
     const environment = input.dependencies ? { dependencies: [...input.dependencies],
       ...(input.dependencies.length && { scope: input.scope || input.runId }) } : {}
     const requestDigest = digest(JSON.stringify({ runId: input.runId, language: input.language, code: input.code,
-      program, argv, inputs: inputs.map(file => ({ name: file.name, digest: digest(file.bytes) })), outputNames, ...environment }))
-    return { inputs, outputNames, program, argv, code: input.code, requestDigest, environment }
+      timeoutMs: input.timeoutMs, program, argv, inputs: inputs.map(file => ({ name: file.name, digest: digest(file.bytes) })), outputNames, ...environment }))
+    return { backend, timeoutMs: input.timeoutMs, inputs, outputNames, program, argv, code: input.code, requestDigest, environment }
   }
   async start(input: ComputeJobInput, members: readonly ComputeProgramMember[] = []): Promise<ComputeJobSnapshot> {
     // Capture caller-owned metadata before waiting; request() separately copies input bytes.
@@ -197,7 +213,7 @@ export class ComputeJobService {
         }
         return this.expose(prior)
       }
-      const available = await this.backend.availability()
+      const available = await frozen.backend.availability()
       if (!available.available) throw new ComputeJobError('backend-unavailable', available.reason ?? '受限执行后端未配置')
       const root = this.folder(input.jobId)
       try { await fs.access(root); throw new ComputeJobError('job-create-unknown', '作业目录已存在但没有完整回执，未重复执行；请使用新的作业身份。') }
@@ -209,12 +225,12 @@ export class ComputeJobService {
         await fs.mkdir(path.dirname(filename), { recursive: true, mode: 0o700 })
         await fs.writeFile(filename, file.bytes, { flag: 'wx', mode: 0o600 })
       }
-      if (input.code !== undefined) await fs.writeFile(path.join(root, 'input', '__main__.py'), input.code, { flag: 'wx', mode: 0o600 })
+      if (input.language === 'python' && input.code !== undefined) await fs.writeFile(path.join(root, 'input', '__main__.py'), input.code, { flag: 'wx', mode: 0o600 })
       const now = this.now().toISOString()
       const executionId = `guoling-compute-${digest(input.jobId).slice(0, 32)}`
-      const job: StoredJob = { version: 2, executionId, backend: this.backend.kind ?? 'podman', jobId: input.jobId, runId: input.runId, requestDigest: frozen.requestDigest,
+      const job: StoredJob = { version: 2, executionId, backend: frozen.backend.kind ?? 'podman', jobId: input.jobId, runId: input.runId, requestDigest: frozen.requestDigest,
         status: 'preparing', createdAt: now, updatedAt: now, stopped: false, outputNames: frozen.outputNames, artifacts: [], logs: [],
-        locations: this.backend.locations?.(root) ?? { input: '/job/input', work: '/job/work', output: '/job/output' },
+        locations: frozen.backend.locations?.(root) ?? { input: '/job/input', work: '/job/work', output: '/job/output' },
         members: bindings,
         inputs: frozen.inputs.map(file => ({ name: file.name, version: `sha256:${digest(file.bytes)}`, byteLength: file.bytes.byteLength })) }
       await this.save(job)
@@ -225,8 +241,9 @@ export class ComputeJobService {
       return this.expose(job)
     })
   }
-  private async artifact(root: string, name: string): Promise<ComputeArtifact> {
+  private async artifact(root: string, name: string): Promise<{ artifact: ComputeArtifact; bytes: Uint8Array }> {
     const outputRoot = path.join(root, 'output')
+    if ((await fs.lstat(outputRoot)).isSymbolicLink()) throw new ComputeJobError('output-symlink', '输出目录不能是链接')
     let current = outputRoot
     for (const segment of name.split('/')) {
       current = path.join(current, segment)
@@ -238,7 +255,11 @@ export class ComputeJobService {
     const bytes = await fs.readFile(current)
     if (name.endsWith('.json')) { try { JSON.parse(bytes.toString('utf8')) } catch { throw new ComputeJobError('output-invalid', 'JSON 计算结果无法解析') } }
     if (name.endsWith('.png') && !bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) throw new ComputeJobError('output-invalid', 'PNG 计算结果签名无效')
-    return { name, digest: digest(bytes), byteLength: bytes.byteLength, mimeType: mime(name) }
+    const mimeType = mime(name)
+    const size = mimeType !== 'image/svg+xml' && mimeType.startsWith('image/') ? flowImageDimensions(bytes, mimeType) : undefined
+    const durationSeconds = mimeType === 'audio/wav' ? wavDuration(bytes) : undefined
+    return { bytes, artifact: { name, digest: digest(bytes), byteLength: bytes.byteLength, mimeType, ...size,
+      ...(durationSeconds !== undefined && { durationSeconds }) } }
   }
   /** Output names are discovered by the owner when the content did not request a fixed list. */
   private async outputNames(root: string, diagnostics: OutputDiagnostic[]): Promise<string[]> {
@@ -267,7 +288,7 @@ export class ComputeJobService {
     try {
       if (active.cancelled) return
       active.starting = true
-      const process = await this.backend.start({ directory: root, program: frozen.program, argv: frozen.argv, executionId,
+      const process = await frozen.backend.start({ timeoutMs: frozen.timeoutMs, directory: root, program: frozen.program, argv: frozen.argv, executionId,
         code: frozen.code, inputs: frozen.inputs, ...frozen.environment, onLog: line => {
           void this.update(jobId, job => { job.logs = [...job.logs, ...this.logLines('system', line)] }).catch(() => undefined)
         } })
@@ -282,7 +303,14 @@ export class ComputeJobService {
         if (active.cancelled) break
         try {
           const name = safeName(output.name), filename = path.join(root, 'output', ...name.split('/'))
-          await fs.mkdir(path.dirname(filename), { recursive: true, mode: 0o700 })
+          let parent = root
+          for (const part of ['output', ...name.split('/').slice(0, -1)]) {
+            parent = path.join(parent, part)
+            try { await fs.mkdir(parent, { mode: 0o700 }) }
+            catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
+            const stat = await fs.lstat(parent)
+            if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('计算输出目录包含链接')
+          }
           if (active.cancelled) break
           await fs.writeFile(filename, output.bytes, { flag: 'wx', mode: 0o600 })
         } catch (error) {
@@ -298,7 +326,7 @@ export class ComputeJobService {
       const names = outcome.exitCode === 0
         ? frozen.outputNames.length ? frozen.outputNames : await this.outputNames(root, diagnostics) : frozen.outputNames
       if (outcome.exitCode === 0) for (const name of names) {
-        try { artifacts.push(await this.artifact(root, safeName(name))) }
+        try { artifacts.push((await this.artifact(root, safeName(name))).artifact) }
         catch (error) {
           diagnostics.push({ name, code: error instanceof ComputeJobError ? error.code : (error as NodeJS.ErrnoException).code ?? 'output-invalid',
             message: error instanceof Error ? error.message : '计算输出无法读取' })
@@ -312,7 +340,10 @@ export class ComputeJobService {
           job.reason = diagnostics.map(item => `${item.name}: ${item.message}`).join('；')
           job.logs = [...job.logs, ...this.logLines('system', job.reason)]
         }
-        if (outcome.exitCode === null && !outcome.cancelled) {
+        if (outcome.timedOut) {
+          job.status = outcome.exitCode === null ? 'unknown' : 'failed'
+          job.reason = outcome.stderr
+        } else if (outcome.exitCode === null && !outcome.cancelled) {
           job.status = 'unknown'
           job.reason = active.cancelled || job.stopped ? '计算进程停止未获确认；未交付或重放。' : '计算进程未返回可确认的退出码；未交付或重放。'
         } else if (job.stopped || active.cancelled || outcome.cancelled)
@@ -431,8 +462,8 @@ export class ComputeJobService {
     if (job.status !== 'ready' || job.stopped) throw new ComputeJobError('artifact-not-ready', '计算成果未准备好或已撤销')
     const artifact = job.artifacts.find(value => value.name === safe)
     if (!artifact) throw new ComputeJobError('unknown-artifact', '计算成果不在声明输出中')
-    const fresh = await this.artifact(this.folder(jobId), safe)
+    const { artifact: fresh, bytes } = await this.artifact(this.folder(jobId), safe)
     if (fresh.digest !== artifact.digest || fresh.byteLength !== artifact.byteLength) throw new ComputeJobError('artifact-changed', '计算成果已变化，未交付到用户文件')
-    return { artifact, bytes: await fs.readFile(path.join(this.folder(jobId), 'output', ...safe.split('/'))) }
+    return { artifact, bytes }
   }
 }

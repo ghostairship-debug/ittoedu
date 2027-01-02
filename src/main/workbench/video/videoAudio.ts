@@ -16,7 +16,7 @@ type Clip = {
 }
 type MediaClip = Omit<Clip, 'buffer'> & { element?: HTMLMediaElement; src: string; expectAudio?: boolean; keepMix?: boolean }
 type VideoMix = () => { audio: VideoAudio; time: number; rate: number }
-type AudioPlan = { audio: boolean; speechEnd?: number; warnings: string[] }
+type AudioPlan = { audio: boolean; timedOnly?: boolean; speechEnd?: number; warnings: string[] }
 type SpeechSpan = [start: number, end: number, keepMix?: boolean]
 type Duck = [fadeOut: number, start: number, end: number, fadeIn: number]
 type FramePlan = AudioPlan & { speech?: SpeechSpan[]; played?: boolean }
@@ -247,7 +247,9 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
       clips.push({ ...clip, buffer, start: clip.start - origin, end: clip.end - origin })
     }
     sources.clear()
-    return { audio: !!clips.length, warnings: [...warnings], ...(speech.length && { speech }), ...(cues && { played }) }
+    const timedOnly = !buffers.flat().length && !departed.length && events.every(({ element, start }) =>
+      element instanceof HTMLAudioElement && element.hasAttribute('data-at') && start === Math.max(0, Number(element.dataset.at)))
+    return { audio: !!clips.length, timedOnly, warnings: [...warnings], ...(speech.length && { speech }), ...(cues && { played }) }
   }
 
   // Render just the requested interval, so a long recording or a short
@@ -337,11 +339,13 @@ async function prepareAudio(frames: readonly WebFrameMain[], signal?: AbortSigna
   const warnings = new Set<string>()
   const contributors: WebFrameMain[] = []
   const speech: SpeechSpan[] = []
+  let timedOnly = frames.length === 1
   let speechEnd: number | undefined
   for (const frame of frames) {
     signal?.throwIfAborted()
     try {
       const plan = await runFrameScript(frame, `${exporter}?.finish(${startedAt})`, signal) as FramePlan | undefined
+      timedOnly &&= !!plan?.timedOnly
       if (plan?.played) played = true
       if (plan?.audio) {
         contributors.push(frame)
@@ -355,6 +359,7 @@ async function prepareAudio(frames: readonly WebFrameMain[], signal?: AbortSigna
       for (const warning of plan?.warnings ?? []) warnings.add(warning)
     } catch {
       signal?.throwIfAborted()
+      timedOnly = false
       warnings.add('部分页面的声音未能导出。')
     }
   }
@@ -377,7 +382,7 @@ async function prepareAudio(frames: readonly WebFrameMain[], signal?: AbortSigna
     }
     return pcm
   }
-  return { read, played, plan: { audio: !!contributors.length, warnings: [...warnings], speechEnd } }
+  return { read, played, plan: { audio: !!contributors.length, timedOnly, warnings: [...warnings], speechEnd } }
 }
 
 async function sampleLevels({ read, played, plan }: Awaited<ReturnType<typeof prepareAudio>>,

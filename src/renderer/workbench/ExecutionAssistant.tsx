@@ -547,9 +547,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       requestAnimationFrame(() => composerRef.current?.focus())
     },
   } : undefined
-  const openWorkflowBoard = (plan?: StudioPlan) => {
+  const openWorkflowBoard = (plan?: StudioPlan, history = false) => {
     const command = parseExecutionCommand(draftRef.current)
-    if (command.orchestration) updateText(command.instruction)
+    if (!history && command.orchestration) updateText(command.instruction)
     setPicker(false)
     setOpenPlan(plan)
     openStudio('board')
@@ -2704,6 +2704,18 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (input === composerRef.current && input.value === value) input.setSelectionRange(from + token.length, from + token.length)
     })
   }
+  const frozenPlans = useMemo(() => {
+    const plans = new Map<string, StudioPlan>()
+    for (const item of submissions) if (item.conversationId === active?.conversationId && item.state === 'accepted' && item.studioPlan) {
+      plans.set('message:' + item.submissionId, item.studioPlan)
+      if (item.runId) plans.set('run:' + item.runId, item.studioPlan)
+    }
+    return plans
+  }, [submissions, active?.conversationId])
+  const workflowLink = (key: string) => {
+    const plan = frozenPlans.get(key)
+    return plan && <button type="button" title={plan.name} onClick={() => openWorkflowBoard(plan, true)}>查看流程</button>
+  }
   const historicalRegions = useMemo(() => new Map(submissions.flatMap(item => {
     if (item.conversationId !== active?.conversationId || item.state !== 'accepted') return []
     const refs = item.attachments.filter(ref => ref.region)
@@ -3111,12 +3123,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           </header>
         </section>}
         <ExecutionTimeline {...(timelineWindow ? { window: timelineWindow } : { projection, userMessages: userHistory.messages })} readingStates={timelineReadings.current} latestRequest={latestRequest} imageResults={active?.conversationId === (selectedTimelinePage?.conversationId ?? projection.conversationId) ? window.desktopAPI?.imageResults : undefined} workspaceId={active?.workspaceId} onLocateDocument={onLocateDocument} onOpenSavedFile={openSavedFile} readBlob={readTimelineBlob} searchEvents={searchTimelineEvents} historySearchOpen={historySearchOpen} onHistorySearchClose={() => setHistorySearchOpen(false)}
-          emptyContent={panelStart} continuationNotice={continuationNotice} messageReferences={id => {
+          emptyContent={panelStart} continuationNotice={continuationNotice} workflowLink={frozenPlans.size ? id => workflowLink('run:' + id) : undefined} messageReferences={id => {
             const refs = historicalRegions.get(id)
-            return refs && <div className="region-draft__history">{refs.map((item, index) => <button type="button" key={item.region!.id ?? index}
+            return <>{workflowLink('message:' + id)}{refs && <div className="region-draft__history">{refs.map((item, index) => <button type="button" key={item.region!.id ?? index}
               disabled={busy} title="将原画面作为本条新引用" onClick={() => regionDraft.current?.reuse([item], id)}>
               再引用 {regionNumber(item.region!.number ?? index + 1)} {item.region!.pageName ?? item.region!.file}
-            </button>)}</div>
+            </button>)}</div>}</>
           }}
           onOpenHtmlReply={openHtmlReply}
           previewRun={!acpExternal && run?.previewDeltas?.length && run.input.conversationId === active?.conversationId ? run : undefined}

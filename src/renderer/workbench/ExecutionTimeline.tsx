@@ -33,6 +33,7 @@ export interface ExecutionTimelineProps {
   searchEvents?(input: { query: string; after?: number; limit?: number }): Promise<ExecutionEventSearchPage>
   workspaceId?: string
   userMessages?: readonly ConversationMessage[]
+  workflowLink?(runId: string): React.ReactNode
   messageReferences?(messageId: string): React.ReactNode
   emptyContent?: React.ReactNode
   /** The assistant renders this after the timeline, outside its observed bounds. */
@@ -313,7 +314,7 @@ function EditorLink({ documentId, file, label, location, title, onLocateDocument
     {failed && <DismissibleError message={file ? '无法打开这份文件，请检查它是否已关闭。' : '无法打开这份草稿，请检查它是否已关闭。'} onDismiss={() => setFailed(false)} />}
   </>
 }
-const TimelineItemCard = memo(function TimelineItemCard({ item, draftSubtitle, conversationId, facts, ended, endStatus, parentLabel, runCommitSequence, readBlob, readBody, onLocateDocument, onOpenSavedFile, onOpenHtmlReply, imageResults, workspaceId, imageDrafts, expanded, onExpanded, snapshotVersion, delegation }: Omit<ExecutionTimelineProps, 'projection'> & {
+const TimelineItemCard = memo(function TimelineItemCard({ item, draftSubtitle, conversationId, facts, ended, endStatus, parentLabel, runCommitSequence, readBlob, readBody, onLocateDocument, onOpenSavedFile, onOpenHtmlReply, workflowLink, imageResults, workspaceId, imageDrafts, expanded, onExpanded, snapshotVersion, delegation }: Omit<ExecutionTimelineProps, 'projection'> & {
   imageDrafts: ImageEditDrafts
   item: DisplayItem; draftSubtitle?: string; expanded: boolean; onExpanded(open: boolean): void; conversationId: string; readBody?: ReadBody; snapshotVersion?: object
   facts: Pick<ExecutionTimelineItemFact, 'documentId' | 'application' | 'save'>; ended: boolean; endStatus?: string; parentLabel?: string; runCommitSequence?: number
@@ -414,6 +415,7 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, draftSubtitle, c
     </div>}
     {savedFile && onOpenSavedFile && <button type="button" className="execution-timeline__file-result" title={item.data.targetLabel || item.data.documentName}
       onClick={() => onOpenSavedFile(item.runId, item.itemId)}><FileText size={15} /><span>{fileActionLabel(item)}</span><ArrowRight size={14} /></button>}
+    {((savedFile && onOpenSavedFile) || item.type === 'run.end') && workflowLink?.(item.runId)}
     {delegation && isExecutionDelegationItem(item) && <ExecutionDelegationCard item={item} conversationId={conversationId} delegation={delegation} />}
   </article>
 }, (previous, next) =>
@@ -432,6 +434,7 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, draftSubtitle, c
   && previous.readBody === next.readBody
   && previous.readBlob === next.readBlob
   && previous.onLocateDocument === next.onLocateDocument
+  && previous.workflowLink === next.workflowLink
   && previous.onOpenSavedFile === next.onOpenSavedFile
   && previous.onOpenHtmlReply === next.onOpenHtmlReply
   && previous.imageDrafts === next.imageDrafts
@@ -575,7 +578,7 @@ function readingAnchor(node: HTMLElement, host: HTMLElement) {
   return { key: first.dataset.executionItem!, offset: top - origin,
     block: block && { node: block, offset: block.getBoundingClientRect().top - origin } }
 }
-function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpenSavedFile, onOpenHtmlReply, imageResults, workspaceId, latestRequest, messageReferences, previewRun,
+function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpenSavedFile, onOpenHtmlReply, imageResults, workspaceId, latestRequest, messageReferences, workflowLink, previewRun,
   searchEvents, historySearchOpen, onHistorySearchClose, onFirstVisible, readings, snapshotVersion, delegation, emptyContent, continuationNotice }: ExecutionTimelineWindowProps & { readings: Map<string, ReadingState>; snapshotVersion?: object }) {
   const page = control.page
   const groupEpoch = useMemo(() => ({}), [snapshotVersion, page.userHistoryRevision, page.userHistoryOffset])
@@ -832,7 +835,7 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
     return <TimelineItemCard key={key} item={item} draftSubtitle={draftLabels.get(item)} conversationId={page.conversationId} facts={fact} ended={fact.ended} endStatus={fact.endStatus}
       parentLabel={fact.parent ? readableExecutionData(fact.parent.label || titles[fact.parent.type]) : undefined} runCommitSequence={fact.runCommitSequence}
       readBlob={readBlob} readBody={control.readBody} onLocateDocument={onLocateDocument} onOpenSavedFile={listedFiles?.has(item.itemId) ? undefined : onOpenSavedFile}
-      onOpenHtmlReply={answer ? onOpenHtmlReply : undefined}
+      workflowLink={workflowLink} onOpenHtmlReply={answer ? onOpenHtmlReply : undefined}
       imageDrafts={imageDrafts}
       imageResults={imageResults} workspaceId={workspaceId} expanded={expanded.has(key)} onExpanded={open => toggle(key, open)} snapshotVersion={snapshotVersion}
       delegation={isExecutionDelegationItem(item) ? delegation : undefined} />
@@ -869,6 +872,7 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
             {entry.fileCount === 1 && <FileText size={15} aria-hidden="true" />}{fileActionLabel(item, fileLabels.get(item.data.targetLabel ?? '') || item.data.documentName || '已保存文件')}
             {entry.fileCount === 1 && <ArrowRight size={14} aria-hidden="true" />}
           </button>)}
+          {workflowLink?.(entry.runId)}
           {entry.fileStart > 0 && <button type="button" disabled={busy} onClick={() => void requestGroup(entry, true, true)}>读取更早已保存文件</button>}
           {entry.fileEnd < entry.fileCount && <button type="button" disabled={busy} onClick={() => void requestGroup(entry, true)}>读取后续已保存文件（剩余 {entry.fileCount - entry.fileEnd} 个）</button>}
         </div>}

@@ -121,6 +121,9 @@ export interface ThinHost {
   readOnly?: boolean
   canObserve?: boolean
   authorCanObserve?: boolean
+  priorImages?: Map<string, NonNullable<import('../../../../shared/workbench/execution').ExecutionToolRecord['readyImage']> & { runId: string }>
+  saveImage?(image: NonNullable<import('../../../../shared/workbench/execution').ExecutionToolRecord['readyImage']>, bytes: Uint8Array): Promise<void>
+  readImage?(runId: string, resourceId: string): Promise<Uint8Array>
   priorUnknownMedia?: Set<string>
   priorAudio?: Map<string, RecordedClip | (import('../../../../shared/workbench/execution').ReadyAudio & { runId: string })>
   onAudioReady?(clip: import('../../../../shared/workbench/execution').ReadyAudio): Promise<void>
@@ -146,7 +149,7 @@ export interface ThinRuntimeOptions {
   controlled?: ThinRun['controlled']
   allowOpenAgent?: boolean
   onBrainEvent?: BrainEventWriter
-  journal?: Pick<import('./TurnJournal').TurnJournal, 'scope' | 'bindTool' | 'onTool'>
+  journal?: Pick<import('./TurnJournal').TurnJournal, 'scope' | 'bindTool' | 'onTool'> & Partial<Pick<import('./TurnJournal').TurnJournal, 'beginMedia'>>
   onTool?(event: Extract<import('@earendil-works/pi-agent-core').AgentEvent,
     { type: 'tool_execution_start' | 'tool_execution_end' }>): Promise<void>
   onNode?(node: NodeName): void

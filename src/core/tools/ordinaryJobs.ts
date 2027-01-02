@@ -9,9 +9,11 @@ const strings = z.array(id).optional()
 const offset = z.number().int().nonnegative().optional()
 const limit = z.number().int().positive().optional()
 export const computeRunSchema = z.strictObject({
+  language: z.enum(['python', 'javascript']).optional(), timeoutMs: z.int().positive().max(2147483647).optional(),
   code: id.optional(), script: id.optional(), dependencies: strings, project: id.optional(),
   projectSources: strings, sources: strings, inputArgs: z.boolean().optional(), outputNames: strings,
 }).refine(input => !!input.code !== !!input.script, 'code 与 script 须任选一个。')
+  .refine(input => input.language !== 'javascript' || !input.script && !input.dependencies?.length, 'JavaScript 使用 code，不加载 Python 脚本或依赖。')
 export const localRunSchema = z.strictObject({
   command: id, args: z.array(z.string()).optional(), cwd: id.optional(), stdin: z.string().optional(),
   sources: strings, sourceVersion: z.enum(['current', 'disk']).optional(), outputs: strings,

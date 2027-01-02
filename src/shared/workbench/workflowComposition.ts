@@ -234,16 +234,18 @@ export function workflowHints(items: WorkflowLibraryItem[], instruction: string)
   return hints
 }
 
-const isExternal = (node: StudioNode) => isStudioSource(node.kind) || node.kind === 'image'
+const requiresSelection = (node: StudioNode) => node.kind === 'image' || !!node.author && node.author.observation !== 'none'
+const isExternal = (node: StudioNode) => isStudioSource(node.kind) || requiresSelection(node)
 function effects(nodes: StudioNode[]) {
   const groups = new Map<string, { node: StudioNode; count: number }>()
   for (const node of nodes) {
-    const key = node.kind + ':' + node.task
+    const key = node.kind + ':' + node.author?.observation + ':' + node.task
     const group = groups.get(key)
     if (group) group.count++
     else groups.set(key, { node, count: 1 })
   }
-  return [...groups.values()].map(({ node, count }) => studioLabels[node.kind] + ' × ' + count + ' · ' + node.task.slice(0, 48))
+  return [...groups.values()].map(({ node, count }) => studioLabels[node.kind]
+    + (node.author && node.author.observation !== 'none' ? node.author.observation === 'single' ? '（观察一次）' : '（多轮观察）' : '') + ' × ' + count + ' · ' + node.task.slice(0, 48))
 }
 
 function summarizeEffects(gaps: GoalGap[], nodes: StudioNode[], operations: Map<string, StudioNode>) {
@@ -387,7 +389,7 @@ function assemble(items: WorkflowLibraryItem[], header: Pick<StudioPlan, 'name' 
   // Pin actual inputs in consumer order, using library origins, never fresh IDs.
   const inputs = [...closure].filter(n => n.needs.length || n.materials || isExternal(n))
     .map(n => [n.origin, n.needs.map(id => index.get(id)!.origin), n.materials, pins.get(n.id),
-      isExternal(n) ? [n.kind, n.task, n.context] : null])
+      isExternal(n) ? [n.kind, n.task, n.context, n.author?.observation] : null])
   const sources = [...references].sort()
   const sourceDigest = inputs.length ? workflowDigest(inputs) : undefined
   studioLevels(nodes)
@@ -397,7 +399,7 @@ function assemble(items: WorkflowLibraryItem[], header: Pick<StudioPlan, 'name' 
   added.forEach(studioTask)
   // A confirmed shared read can serve other consumers. Each consumer of a
   // generated image still needs to accept that operation, even when reused.
-  const operations = [...closure].filter(n => n.kind === 'image' || isStudioSource(n.kind) && added.includes(n))
+  const operations = [...closure].filter(n => requiresSelection(n) || isStudioSource(n.kind) && added.includes(n))
   const read = operations.length === 1 && isStudioSource(operations[0].kind) ? operations[0].origin : undefined
   const sharedRead = shared && read && read.id !== method.id ? JSON.stringify(read) : undefined
   return { parts, sources, sourceDigest, sharedRead, operations, capabilities: [...new Set([...closure].map(n => n.kind))],
@@ -444,7 +446,7 @@ export function composeWorkflows(library: WorkflowLibraryItem[], input: Workflow
       n.deliver === false ? '仅生成候选，待主创决定' : '保存独立文件 · ' + studioLabels[n.kind])
     const hints = [...new Set([...writes, ...(usesMaterials ? ['使用当前授权素材'] : [])])]
     const main = c.products[0]
-    const extra = operations.some(n => bundle || goals[index].kind !== main.kind
+    const extra = operations.some(n => requiresSelection(n) || bundle || goals[index].kind !== main.kind
       || n.origin!.id !== c.item.id || n.origin!.node !== main.id)
     return { next, selection, capabilities, operations, sharedRead, hints, extra, card: describe(c, effects(operations)) }
   }
@@ -478,7 +480,7 @@ export function composeWorkflows(library: WorkflowLibraryItem[], input: Workflow
     const targets = c.products.length > 1 ? [...goals.keys()] : [index]
     try {
       const option = prepared ?? preview(c, index)
-      const explicit = !!goals[index].use && !recheck?.automatic.has(index)
+      const explicit = targets.every(i => !!goals[i].use && !recheck?.automatic.has(i))
       if (!explicit && option.extra) {
         // A later explicit choice or a requested shared source can satisfy
         // this dependency. A preview must never reserve its slot.

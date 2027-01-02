@@ -200,3 +200,17 @@ it('keeps wait-only and selected edges distinct across library cuts and new node
   const graph = validateWorkflowDefinition(compileStudioPlan(inserted))
   expect(graph.nodes.at(-1)).toMatchObject({ needs: ['na', inserted.nodes[2].id, 'nc'], inputNeeds: [inserted.nodes[2].id, 'nc'] })
 })
+
+it.each(['single', 'multi', 'image'] as const)('requires a version choice for %s even on exact and bundle matches', mode => {
+  const page = node('nh', '班级看板', 'html')
+  const nodes: StudioNode[] = mode === 'image' ? [node('ni', '背景', 'image'), { ...page, needs: ['ni'] }]
+    : [{ ...page, author: { action: 'create', mode: 'html', memory: 'work', observation: mode } }]
+  const single = entry('page', nodes)
+  const target = { kind: page.kind, goal: page.label, targetFile: 'a.html' }
+  const discovered = composeWorkflows([single], { goals: [target] }, page.label)
+  expect(discovered).toMatchObject({ status: 'choice', matched: [], candidates: [{ use: 'page@2' }] })
+  expect(discovered.extraEffects.join('')).toMatch(/观察|图片创作/)
+  expect(composeWorkflows([single], { goals: [{ ...target, use: 'page@2' }] }, '').status).toBe('ready')
+  const bundle = entry('kit', [...nodes, { ...doc, needs: [] }])
+  expect(composeWorkflows([bundle], { goals: [target, goals[0]] }, '').status).toBe('choice')
+})

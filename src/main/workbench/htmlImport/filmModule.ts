@@ -146,7 +146,7 @@ export function bindPlaybackControls(controls: HTMLElement, screen: HTMLElement 
 // Only a call to film opts this document into playback. The serialized
 // module has no load-time side effects, including when it is only imported.
 function film(duration: number, render: (seconds: number, progress: number) => void, bind: typeof bindPlaybackControls,
-  markup: string, style: string, options: { fps?: number; width?: number; height?: number; renderMode?: string } = {}) {
+  markup: string, style: string, options: { fps?: number; width?: number; height?: number; renderMode?: string; parallelAudio?: boolean } = {}) {
   if (!Number.isFinite(duration) || duration <= 0) throw new RangeError('film 片长必须为正数。')
   function draw(seconds: number) {
     const t = Math.min(duration, Math.max(0, seconds))
@@ -236,6 +236,7 @@ function film(duration: number, render: (seconds: number, progress: number) => v
     width: options.width && Number.isInteger(options.width) && options.width > 0 ? options.width : innerWidth,
     height: options.height && Number.isInteger(options.height) && options.height > 0 ? options.height : innerHeight,
     fixedSize: !!(options.width && options.height),
+    parallelAudio: options.parallelAudio === true,
     renderMode: options.renderMode ?? 'absolute', clockReady: true, assetsReady: false,
     waitAssetsReady: () => ready,
   }

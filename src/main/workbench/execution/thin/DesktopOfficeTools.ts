@@ -127,9 +127,10 @@ export async function installOfficeTools(options: ThinExecutionEngineOptions,
     }
     if (name === 'compute.run') {
       if (locked()) return { kind: 'error', code: 'office-selection', message: '仅修改选区，不能用计算绕过范围限制。' }
-      const native = gateway.usesNativePython && access.permission !== 'full'
+      const js = (call.input as { language?: string }).language === 'javascript'
+      const native = !js && gateway.usesNativePython && access.permission !== 'full'
         ? await gateway.prepareNativeCompute(runId, callId, call.input) : undefined
-      await desktop.authorize('Python', { name, native: !!native, preview: JSON.stringify(native?.preview ?? call.input) })
+      await desktop.authorize(js ? 'JavaScript' : 'Python', { name, native: !!native, preview: JSON.stringify(native?.preview ?? call.input) })
       native?.approve()
     }
     await authorizeOfficeWrite(options, log, desktop, context, tool, author?.destination)

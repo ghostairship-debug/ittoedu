@@ -5,7 +5,8 @@ export interface ComputeProgramMember { projectId: string; instanceId: string; n
 export interface ComputeJobInput {
   runId: string
   jobId: string
-  language: 'python'
+  language: 'python' | 'javascript'
+  timeoutMs?: number
   code?: string
   /** Chosen by the host from the frozen workspace or task, never supplied by the model. */
   scope?: string
@@ -23,6 +24,9 @@ export interface ComputeArtifact {
   digest: string
   byteLength: number
   mimeType: string
+  width?: number
+  height?: number
+  durationSeconds?: number
 }
 export interface ComputeJobSnapshot {
   jobId: string

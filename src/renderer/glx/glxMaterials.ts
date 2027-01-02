@@ -10,7 +10,7 @@ import { blocksForPage, type ProjectData } from '../../core/v2/guolingProject'
 import { glxMaterialUses, unusedGlxMaterials } from '../../core/v2/glxMaterialIndex'
 import { pathKey } from '../../core/v2/projectPaths'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
-import { flowImageDimensions } from '../export/imageDimensions'
+import { flowImageDimensions } from '../../shared/imageDimensions'
 
 export type MaterialItem = {
   path: string

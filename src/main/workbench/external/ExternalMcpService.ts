@@ -1173,7 +1173,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
       if (!local && !artifact && tool.kind === 'gateway' && effect !== 'job-cancel' && effect !== 'delegation-message'
         && (image || modifies && scope.permission !== 'full')) {
         if (scope.permission === 'read-only') return failure('not-authorized', '只读任务不能执行此操作。')
-        const python = effect === 'compute-job' && this.options.gateway.usesNativePython
+        const python = effect === 'compute-job' && (input as { language?: string }).language !== 'javascript' && this.options.gateway.usesNativePython
           ? await this.options.gateway.prepareNativeCompute(runId, ticket, input) : undefined
         // A fresh handle identifies the document, not permission for its file.
         // Resolve implicit save targets and project handles in the same owning run.

@@ -118,9 +118,13 @@ async function studio(steps: Step[], samplePageFrames?: ThinExecutionEngineOptio
   })
   const media: NonNullable<ThinExecutionEngineOptions['media']> = { start: synth, readResource: async () => voice }
   const attachments = new AttachmentService({ directory: join(root, 'attachments') })
+  const runs = new ExecutionRunStore(join(root, 'runs'))
+  const generate = vi.fn(async () => ({ status: 'completed' as const, provenance: {} as never,
+    images: [{ filename: 'cover.png', mimeType: 'image/png' as const, bytes: await sharp({ create: {
+      width: 5, height: 6, channels: 3, background: '#223344' } }).png().toBuffer() }] }))
   const engine = new ThinExecutionEngine({ ...(withAttachments && { materials: attachments,
     initialCompiler: new PayloadCompiler({ attachments, serializePayload: serializeModelRequest }) }), documents: host, gateway: host.tools, delivery, provider, samplePageFrames,
-    runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }),
+    runs, imageFor: () => ({ provider: { generate }, selection: {} as never }), events: new ExecutionEventStore({ directory: join(root, 'events') }),
     media })
   onTestFinished(async () => {
     await engine.shutdown()
@@ -132,7 +136,7 @@ async function studio(steps: Step[], samplePageFrames?: ThinExecutionEngineOptio
       selection, permission: 'workspace', workspaceRoot, documents: [], ...extra })
     return engine.wait(run.runId)
   }
-  return { host, attachments, workspaceRoot, file, requests, send, renders, renderedSources, synth, media, failPlayer(value: boolean) { fail = value },
+  return { engine, runs, generate, host, attachments, workspaceRoot, file, requests, send, renders, renderedSources, synth, media, failPlayer(value: boolean) { fail = value },
     async resume(run: ExecutionRunRecord) {
       const next = await engine.resume(run.runId, run.input)
       return engine.wait(next.runId)
@@ -380,4 +384,141 @@ it.each([false, true])('returns the edited animation to its author for a check a
   expect(f.requests).toHaveLength(3)
   expect(await readFile(f.file(to), 'utf8')).toBe(scene.replace('朝霞', repair ? '暮景' : '暮色'))
   expect(f.renders).toEqual([])
+})
+
+const sound = (wait?: boolean) => call('sound', { to: 'line.wav', kind: 'sfx', prompt: 'bell', wait })
+const image = (wait?: boolean) => call('image', { to: 'cover.png', prompt: 'tree', wait })
+
+it('persists two in_progress receipts, writes while both run, then times the earlier HTML before delivery', async () => {
+  const f = await studio([create(), image(), sound(), call('write', { to, text: spoken + '<img src="cover.png">' }), patch('朝霞', '晨光')])
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const audio = f.synth.getMockImplementation()!, picture = f.generate.getMockImplementation()!
+  f.synth.mockImplementationOnce(async () => { await gate; return audio() })
+  f.generate.mockImplementationOnce(async () => { await gate; return picture() })
+  const pending = f.send('后台生成')
+  try {
+    await expect.poll(() => readFile(f.file(to), 'utf8').catch(() => '')).toContain('朝霞')
+    expect(f.synth).toHaveBeenCalledOnce()
+    expect(f.generate).toHaveBeenCalledOnce()
+    expect(JSON.stringify(f.requests.at(-1)?.messages)).toContain('in_progress')
+    const [record] = await new ExecutionRunStore(f.runs.directory).list()
+    expect(record.tools.filter(t => t.mediaJob)).toMatchObject([{
+      state: 'executing', mediaJob: { status: 'in_progress', path: 'cover.png', jobId: expect.any(String) },
+    }, { state: 'executing', mediaJob: { status: 'in_progress', path: 'line.wav' } }])
+    expect(record.tools.some(t => t.call.name === 'document.save')).toBe(false)
+  } finally { release() }
+  const run = await pending
+  expect(run.status, report(run)).toBe('completed')
+  expect(run.tools.filter(t => t.mediaJob).map(t => t.mediaJob?.status)).toEqual(['completed', 'completed'])
+  const html = await readFile(f.file(to), 'utf8')
+  expect(html).toContain('晨光')
+  expect(html).toContain('data-duration="1"')
+  expect(html).toContain('data-video-track="sfx"')
+  expect(f.requests).toHaveLength(5)
+})
+
+it('waits for a background image before editing it and returns actual results for references and wait:true', async () => {
+  const f = await studio([create(), image(),
+    call('image', { to: 'edit.png', prompt: 'edit', references: ['cover.png'] }),
+    call('image', { to: 'last.png', prompt: 'detail', wait: true }), write(scene)])
+  const gate = Promise.withResolvers<void>()
+  const generate = f.generate.getMockImplementation()!
+  f.generate.mockImplementationOnce(async () => { await gate.promise; return generate() })
+  const pending = f.send('链式改图')
+  try {
+    await expect.poll(() => f.requests.length).toBe(3)
+    expect(f.generate).toHaveBeenCalledOnce()
+  } finally { gate.resolve() }
+  const run = await pending
+  expect(run.status, report(run)).toBe('completed')
+  const calls = run.tools.filter(t => t.call.name === 'image')
+  expect(calls.map(t => t.mediaJob?.status)).toEqual(['completed', undefined, undefined])
+  expect(calls.map(t => t.readyImage?.path)).toEqual(['cover.png', 'edit.png', 'last.png'])
+  expect(f.generate.mock.calls[1]).toEqual(expect.arrayContaining([expect.objectContaining({ operation: 'edit' })]))
+})
+
+it('keeps wait:true synchronous and blocks delivery after a background failure', async () => {
+  const f = await studio([create(), sound(true), image(), write(spoken)])
+  f.generate.mockRejectedValueOnce(new Error('通道不可用'))
+  const run = await f.send('检查失败')
+  expect(run.status, report(run)).toBe('partial')
+  expect(run.tools.find(t => t.call.name === 'sound')).toMatchObject({ state: 'returned', result: { data: { durationSeconds: 1 } } })
+  expect(run.tools.find(t => t.call.name === 'sound')?.mediaJob).toBeUndefined()
+  expect(run.remainingGoal?.join()).toContain('通道不可用')
+  expect(run.tools.some(t => t.call.name === 'document.save')).toBe(false)
+})
+
+it('returns a definite rejection to the author and clears it only after the corrected target succeeds', async () => {
+  const f = await studio([create(), sound(), write(spoken), call('sound', { to: 'line.wav', kind: 'sfx', prompt: 'short bell' }), patch('朝霞', '晨光')])
+  f.media.start = vi.fn<NonNullable<typeof f.media.start>>(f.synth).mockResolvedValueOnce({
+    status: 'rejected', kind: 'sfx', reason: '需要更短的描述',
+  })
+  const run = await f.send('修正拒绝')
+  expect(run.status, report(run)).toBe('completed')
+  expect(JSON.stringify(f.requests[3].messages)).toContain('需要更短的描述')
+  expect(run.tools.filter(t => t.mediaJob).map(t => t.mediaJob?.status)).toEqual(['failed', 'completed'])
+  expect(await readFile(f.file(to), 'utf8')).toContain('data-duration="1"')
+})
+
+it.each(['image', 'sound'])('recovers a persisted pending %s as unknown and never submits it a second time', async kind => {
+  const make = kind === 'image' ? image : sound
+  const f = await studio([create(), make(), write(scene), create(), make(), write(scene)])
+  const original = await f.send('原请求')
+  const pending = original.tools.find(t => t.mediaJob)!
+  expect(pending.readyImage?.resourceId ?? pending.readyAudio?.[0].resourceId).toBeTruthy()
+  await rm(f.file(pending.mediaJob!.path))
+  original.status = 'running'
+  pending.state = 'executing'
+  pending.mediaJob!.status = 'in_progress'
+  delete pending.result
+  delete pending.readyAudio
+  delete pending.readyImage
+  await f.runs.save(original)
+  await f.engine.recover(original.runId)
+  const interrupted = (await f.runs.read(original.runId))!
+  expect(interrupted.tools.find(t => t.mediaJob)?.mediaJob?.status).toBe('unknown')
+  const continued = await f.resume(interrupted)
+  expect(continued.status, report(continued)).not.toBe('completed')
+  expect(kind === 'image' ? f.generate : f.synth).toHaveBeenCalledOnce()
+  expect(continued.tools.find(t => t.mediaJob)?.mediaJob?.status).toBe('unknown')
+})
+
+it('re-publishes a ready image by request identity after a real write conflict without regenerating', async () => {
+  const f = await studio([create(), image(), write(scene), create(), image(), write(scene)])
+  const generate = f.generate.getMockImplementation()!
+  f.generate.mockImplementationOnce(async () => {
+    await writeFile(f.file('cover.png'), '人工作品')
+    return generate()
+  })
+  const first = await f.send('生图')
+  expect(first.status, report(first)).toBe('partial')
+  const pending = first.tools.find(t => t.readyImage)!
+  expect(pending.readyImage?.requestDigest).toBe(pending.mediaJob?.requestDigest)
+  expect(await readFile(f.file('cover.png'), 'utf8')).toBe('人工作品')
+  await rm(f.file('cover.png'))
+  const retry = await f.resume(first)
+  expect(retry.status, report(retry)).toBe('completed')
+  expect(retry.tools.find(t => t.mediaJob)?.mediaJob?.jobId).toBe(pending.readyImage?.jobId)
+  expect(f.generate).toHaveBeenCalledOnce()
+  expect((await sharp(f.file('cover.png')).metadata()).width).toBe(5)
+})
+
+it('cancels during the media barrier even when the provider ignores abort', async () => {
+  const f = await studio([create(), image(), write(scene)])
+  const gate = Promise.withResolvers<Awaited<ReturnType<typeof f.generate>>>()
+  const generate = f.generate.getMockImplementation()!
+  f.generate.mockImplementationOnce(() => gate.promise)
+  const run = f.send('停止')
+  await expect.poll(() => f.requests.length).toBe(3)
+  expect(await readdir(f.workspaceRoot)).not.toContain(to)
+  const [active] = await f.runs.list()
+  try {
+    await f.engine.stop(active.runId)
+    const result = await run
+    expect(result.status).toBe('stopped')
+    expect(result.tools.find(t => t.mediaJob)?.mediaJob?.status).toBe('unknown')
+  } finally { gate.resolve(await generate()) }
+  await new Promise(resolve => setImmediate(resolve))
+  expect(await readdir(f.workspaceRoot)).not.toContain('cover.png')
 })

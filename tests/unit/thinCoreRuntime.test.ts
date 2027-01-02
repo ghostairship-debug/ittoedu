@@ -1786,3 +1786,20 @@ it('never adds media tools or a CLI executor to empty native menus', async () =>
   expect(await f.graph().worker('id', '写作', '正文', [], new AbortController().signal)).toBe('直接交稿')
   expect(media).not.toHaveBeenCalled()
 })
+
+it('keeps controlled Codex media synchronous even without an explicit wait flag', async () => {
+  const f = await fixture()
+  f.host.image = { selection: {} as never, provider: { generate: async () => generatedImage() } }
+  f.options.codex = { async runTurn(req) {
+    const invoke = (name: string, input: Record<string, unknown>) =>
+      req.toolExecutor!.execute({ callId: randomUUID(), name, input }, req.signal)
+    const image = await invoke('image', { to: 'photo.png', prompt: 'test', wait: false })
+    expect(image.text).not.toContain('in_progress')
+    expect(image.images).toHaveLength(1)
+    expect((await fs.stat(f.file('photo.png'))).size).toBeGreaterThan(0)
+    await invoke('write', { to, text: source, done: true })
+    return { text: '完成', outcome: 'completed' }
+  } }
+  const run = await f.graph().run(start({ controlled: { kind: 'codex-cli' }, direct: create }))
+  expect(run.status).toBe('completed')
+})

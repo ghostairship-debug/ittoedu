@@ -15,6 +15,8 @@ import { htmlBaseHref, readHtmlSourceDocument } from '../../../../shared/html/ht
 import { resolveHtmlBase, resolveRelative } from '../../../../shared/html/resourcePath'
 import { normalizeWorkspacePath } from '../../../../shared/workspaceIdentity'
 import { fileCapabilities } from '../../../../shared/workbench/sourceFileKind'
+import type { ToolResult } from '../../../../shared/workbench/tools'
+import type { TurnJournal } from './TurnJournal'
 import type { ReadyAudio } from '../../../../shared/workbench/execution'
 import type { DocumentSnapshot } from '../../../../shared/workbench/document'
 import type { ModelJsonObject } from '../../../../shared/workbench/modelProvider'
@@ -172,6 +174,9 @@ export class HostNodeTools {
   batchChecks?: Map<string, () => Promise<void>>
   private readonly editing = new Map<string, Promise<void>>()
   private readonly pendingFiles = new Map<string, AuthorSession['files'][string]>()
+  beginMedia?: TurnJournal['beginMedia']
+  private readonly mediaTasks: Promise<void>[] = []
+  readonly mediaIssues: { target: string; message: string; unknown: boolean; rejected?: boolean }[] = []
   private readonly activeAssets = new Set<string>()
   private readonly inFlightImages = new Map<string, Promise<void>>()
   private readonly imageDependencies = new Map<string, string[]>()
@@ -336,14 +341,9 @@ export class HostNodeTools {
       tool('write', '写入指定文件的完整内容。已有稿未随上下文提供时先读，局改用 patch。', schemas.write, (p, s, id) => this.edit(id, p, s), 'parallel'),
       tool('patch', '用 changes 在同一稿件上按唯一 old 替换一处或多处。整组未提交时可按回执更正。', schemas.patch, (p, s, id) => this.edit(id, p, s), 'parallel'),
     ]
-    const picture = tool('image', '生成图片，或用 references 中的工程内图片改图。无参考图依赖的多张图片可同批并行调用。返回文件和图像。', image, async (p, s) => {
-      try { return await this.image(p, s) }
-      catch (error) {
-        if (error instanceof MediaSubmissionError && error.outcome === 'unknown') return this.mediaFailure('image', error, p.to)
-        s.throwIfAborted()
-        return this.mediaFailure('image', error, p.to)
-      }
-    }, 'parallel')
+    const picture = tool('image', '生成图片，或用 references 中的工程内图片改图。后台受理返回路径和作业号，wait:true 等待图像。', image,
+      ({ wait, ...p }, s) => this.mediaCall('image', p.to, p, !!wait || !!p.references?.length, s,
+        (id, accepted) => this.image(p, s, id, accepted)), 'parallel')
     if (simple) return [...editing, picture]
     const engine = this.host.media?.authorSpeechEngine?.(this.runId)
     const soundEngine = this.host.media?.authorSoundEngine?.(this.runId)
@@ -410,19 +410,90 @@ export class HostNodeTools {
           return this.mediaFailure('speak', failures[0]!.error, failures[0]!.to, clips)
         }, 'parallel'),
       tool('sound', soundGuide,
-        sound, async ({ to, ...input }, s) => {
-          try {
-            const data = await this.audio(to, input, s)
-            return { ...result(clipSummary(data)), details: { receipt: { kind: 'read', data } } }
-          }
-          catch (error) {
-            if (error instanceof MediaSubmissionError && error.outcome === 'unknown') return this.mediaFailure('sound', error, to)
-            s.throwIfAborted()
-            return this.mediaFailure('sound', error, to)
-          }
-        }, 'parallel'),
+        sound, ({ to, wait, ...input }, s) => this.mediaCall('sound', to, input, !!wait, s, async () => {
+          const data = await this.audio(to, input, s)
+          return { ...result(clipSummary(data)), details: { receipt: { kind: 'read', data } } }
+        }), 'parallel'),
       picture,
     ]
+  }
+
+  private async mediaCall(name: 'sound' | 'image', to: string, input: object, wait: boolean, signal: AbortSignal,
+    generate: (id: string, accepted?: Promise<unknown>) => Promise<Result>) {
+    const jobId = (name === 'image' && this.host.priorImages?.get(mediaKey(this.host.workspaceRoot, name, to))?.jobId) || randomUUID()
+    const start = !wait && this.beginMedia
+    const target = this.relative(to)
+    const execute = async (accepted?: Promise<unknown>) => {
+      try {
+        const result = await generate(jobId, accepted)
+        const previous = this.mediaIssues.findIndex(issue => issue.rejected && issue.target === target)
+        if (previous >= 0) this.mediaIssues.splice(previous, 1)
+        return result
+      } catch (error) {
+        if (signal.aborted && !(error instanceof MediaSubmissionError)) error = new MediaSubmissionError('unknown', errorMessage(error))
+        return this.mediaFailure(name, error, to)
+      }
+    }
+    if (!start) return execute()
+    const requestDigest = documentDigest(name === 'image' ? { ...input, referenceIds: [] } : input)
+    const accepted = start({ jobId, path: target, requestDigest, status: 'in_progress' })
+    // Register image dependencies synchronously, before awaiting the durable acknowledgement.
+    const work = name === 'image' ? execute(accepted) : accepted.then(() => execute())
+    const issue = (message: string, unknown: boolean, rejected = false) => {
+      this.mediaIssues.push({ target, unknown, rejected, message: target + ' ' + message })
+      this.hasUnknownEffect ||= unknown
+    }
+    this.mediaTasks.push(Promise.all([accepted, work]).then(async ([finish, value]) => {
+      const receipt: ToolResult = (value.details as { receipt?: ToolResult }).receipt ??
+        { kind: 'read', data: JSON.parse((value.content[0] as { text: string }).text) }
+      if (receipt.kind === 'error') issue(receipt.message, receipt.code === 'tool-outcome-unknown', (value.details as { rejected?: boolean }).rejected)
+      await finish(receipt)
+    }).catch(error => issue(errorMessage(error), true)))
+    await accepted
+    return result({ status: 'in_progress', jobId, path: target })
+  }
+
+  private async waitMedia(signal: AbortSignal) {
+    if (!this.mediaTasks.length) return
+    signal.throwIfAborted()
+    const { promise: stopped, reject } = Promise.withResolvers<never>()
+    const abort = () => reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    try { await Promise.race([Promise.all(this.mediaTasks), stopped]) }
+    finally { signal.removeEventListener('abort', abort) }
+    signal.throwIfAborted()
+  }
+
+  async settleMedia(signal: AbortSignal) {
+    if (!this.mediaTasks.length) return
+    await this.waitMedia(signal)
+    this.mediaTasks.length = 0
+    if (this.mediaIssues.length) return
+    // HTML can precede the recording, including a write in an earlier model turn.
+    for (const [key, commit] of [...this.confirmed, ...this.commits]) {
+      if (!/\.html?$/i.test(commit.path)) continue
+      const name = this.relative(commit.path)
+      const doc = await this.host.documents.internalAPI.read(commit.documentId)
+      if (!matchesCommit(doc, commit)) throw new Error(name + ' 已变动，未覆盖手改，请核对媒体')
+      const source = doc.model.source
+      const { source: next, tags } = await this.completeAudio(name, source, signal)
+      const { assets } = sourceChecks(name, next)
+      const missing = await this.missingAssets(assets)
+      if (missing.length) this.mediaIssues.push({ target: name, unknown: false, message: name + ' 缺少素材 ' + missing.join('、') })
+      if (source === next) continue
+      const operationId = randomUUID()
+      signal.throwIfAborted()
+      const applied = await this.host.documents.internalAPI.dispatch({ documentId: doc.documentId, epoch: doc.epoch,
+        actor: 'agent', runId: this.runId, operationId, baseRevision: doc.revision,
+        mutation: { type: 'command', command: { type: 'markdown.replace', source: next } } })
+      if ('message' in applied) throw new Error(applied.message)
+      const updated = { ...commit, revision: applied.revision, operationId, unchanged: false, savedVersion: undefined,
+        audioTags: tags.map(tag => next.slice(tag.from, tag.to)).slice(-8) }
+      this.confirmed.delete(key)
+      this.commits.set(key, updated)
+      if (this.files[name]?.text === source) this.files[name] = authorFile(next, applied.revision)
+      await this.host.onCommit?.(updated)
+    }
   }
 
   private relative(file: string) {
@@ -549,6 +620,13 @@ export class HostNodeTools {
 
   private async prepareSource(name: string, source: string, signal: AbortSignal, slots?: Map<string, string>, ranges?: { from: number; to: number }[]) {
     if (!/\.html?$/i.test(name)) return { source, ranges, tags: [], next: source }
+    const prepared = await this.completeAudio(name, source, signal, ranges)
+    const next = await this.host.attachments?.bind(prepared.source, signal,
+      { aliases: this.mediaAliases, slots, ranges: prepared.ranges }) ?? prepared.source
+    return { ...prepared, next }
+  }
+
+  private async completeAudio(name: string, source: string, signal: AbortSignal, ranges?: { from: number; to: number }[]) {
     const recordings = new Map<string, SoloAudio>()
     // A later edit can refer to an already published clip without invoking speak
     // again. Only host-timed WAVs and confirmed takes belong to this pass.
@@ -570,10 +648,15 @@ export class HostNodeTools {
         } catch { signal.throwIfAborted() } // Preserve timing if the asset is unavailable.
       }
     }
-    const prepared = completeSoloAudio(source, name, recordings, ranges)
-    const next = await this.host.attachments?.bind(prepared.source, signal,
-      { aliases: this.mediaAliases, slots, ranges: prepared.ranges }) ?? prepared.source
-    return { ...prepared, next }
+    return completeSoloAudio(source, name, recordings, ranges)
+  }
+
+  private async missingAssets(assets: Set<string>) {
+    const references = [...assets]
+    const present = await Promise.all(references.map(asset =>
+      this.commits.get(normalizeWorkspacePath(path.resolve(this.host.workspaceRoot, asset)))?.untitled
+        || authorizedFile(this.host, this.runId, asset, 'read').then(ref => ref.exists, () => false)))
+    return references.filter((_, i) => !present[i])
   }
 
   private async edit(id: string, input: Edit, signal: AbortSignal, repair = false) {
@@ -587,11 +670,7 @@ export class HostNodeTools {
       const response = { ...result({ ...receipt, checks: syntaxErrors.length ? checks : undefined }), details }
       if (assets.size) {
         const check = async () => {
-          const references = [...assets]
-          const present = await Promise.all(references.map(asset =>
-            this.commits.get(normalizeWorkspacePath(path.resolve(this.host.workspaceRoot, asset)))?.untitled
-              || authorizedFile(this.host, this.runId, asset, 'read').then(ref => ref.exists, () => false)))
-          checks.missingAssets = references.filter((_, i) => !present[i])
+          checks.missingAssets = await this.missingAssets(assets)
           if (checks.missingAssets.length) response.content[0] = { type: 'text', text: JSON.stringify({ ...receipt, checks }) }
         }
         if (this.batchChecks) this.batchChecks.set(id, check)
@@ -608,6 +687,7 @@ export class HostNodeTools {
 
   private async commitEdit(input: Edit, signal: AbortSignal, repair: boolean) {
     signal.throwIfAborted()
+    if (input.done) await this.waitMedia(signal)
     const name = this.baselineName(this.relative(input.to))
     const { file } = await authorizedFile(this.host, this.runId, name, 'write')
     const docs = this.host.documents
@@ -827,7 +907,8 @@ export class HostNodeTools {
     const message = errorMessage(error) + (unknown ? '，媒体请求结果未知，请先核对原请求，未重发' : '')
     const receipt = { kind: 'error', code: unknown ? 'tool-outcome-unknown' : 'tool-error', message,
       data: { clips, failed, ...(unknown && tool === 'speak' && { unknownTargets: targets }) } }
-    return { ...result({ clips: clips.map(clipSummary), failed, error: message, code: receipt.code }), isError: true, details: { receipt } }
+    return { ...result({ clips: clips.map(clipSummary), failed, error: message, code: receipt.code }), isError: true,
+      details: { receipt, rejected: error instanceof MediaSubmissionError && error.outcome === 'rejected' } }
   }
 
   private reserveAudio(to: string, tool: 'speak' | 'sound', signal: AbortSignal) {
@@ -865,14 +946,17 @@ export class HostNodeTools {
     try {
       const started = await start
       if (started.status === 'unknown') throw new MediaSubmissionError('unknown', started.reason)
+      if (started.status === 'rejected') throw new MediaSubmissionError('rejected', started.reason)
       if (started.status !== 'started') throw new Error(started.status + ' ' + started.reason)
       const { job } = started, resource = job.resources?.[0]
       if (job.status !== 'ready' || !resource) throw new MediaSubmissionError('unknown', job.jobId + ' ' + job.status + '，请查询原请求')
       const { resourceId, durationSeconds, speechSpans, clippedAtEnd, collapsedTake } = resource
-      const ready: ReadyAudio = { path: this.relative(file), kind: input.kind, requestDigest: documentDigest(input),
+      signal.throwIfAborted()
+      const ready: ReadyAudio = { jobId: job.jobId, path: this.relative(file), kind: input.kind, requestDigest: documentDigest(input),
         resourceId, durationSeconds, speechSpans, clippedAtEnd, collapsedTake,
         voice: job.voice, speed: job.speed, cue: job.cue, model: job.configuredModel }
-      await this.host.onAudioReady?.(ready)
+      try { await this.host.onAudioReady?.(ready) }
+      catch (error) { throw new MediaSubmissionError('unknown', errorMessage(error)) }
       const key = mediaKey(this.host.workspaceRoot, input.kind === 'speech' ? 'speak' : 'sound', file)
       const recordings = this.host.priorAudio ??= new Map()
       recordings.set(key, { ...ready, runId: this.runId })
@@ -898,7 +982,7 @@ export class HostNodeTools {
     return clip
   }
 
-  private async image(p: z.infer<typeof image>, signal: AbortSignal) {
+  private async image(p: z.infer<typeof image>, signal: AbortSignal, jobId: string, accepted?: Promise<unknown>) {
     const root = this.host.workspaceRoot
     const key = normalizeWorkspacePath(projectPath(root, p.to))
     if (this.inFlightImages.has(key)) throw new Error('同一批不能重复写入相同目标 ' + p.to)
@@ -919,7 +1003,8 @@ export class HostNodeTools {
           throw new Error('参考图未生成，未提交改图：' + errorMessage(error))
         })
       }
-      return this.generateImage(p, signal)
+      if (accepted) await accepted
+      return this.generateImage(p, signal, jobId)
     })
     const ready = run.then(() => {})
     this.inFlightImages.set(key, ready)
@@ -932,14 +1017,16 @@ export class HostNodeTools {
     }
   }
 
-  private async generateImage(p: z.infer<typeof image>, signal: AbortSignal) {
+  private async generateImage(p: z.infer<typeof image>, signal: AbortSignal, jobId: string) {
     const channel = this.host.imageFor?.(p.references?.length ? 'edit' : 'generate') ?? this.host.image
-    if (!channel) throw new Error('未配置图像通道')
+    const key = mediaKey(this.host.workspaceRoot, 'image', p.to)
+    const prior = this.host.priorImages?.get(key)
+    if (!channel && !prior) throw new MediaSubmissionError('not-sent', '未配置图像通道')
     const { file, release } = await this.newAsset('image', p.to, signal)
     try {
       const format = /\.png$/i.test(file) ? 'png' : /\.webp$/i.test(file) ? 'webp' : /\.jpe?g$/i.test(file) ? 'jpeg' : undefined
       if (!format) throw new Error('图片目标须为 PNG、JPEG 或 WebP')
-      const transcode = channel.selection.connection?.protocol === 'chatgpt-responses' && format !== 'png'
+      const transcode = channel?.selection.connection?.protocol === 'chatgpt-responses' && format !== 'png'
       const references = []
       for (const name of p.references ?? []) {
         const entry = await this.host.attachments?.resolve(name)
@@ -958,25 +1045,42 @@ export class HostNodeTools {
         references.push({ ...mediaFileInput({ name: path.basename(file), bytes }), referenceId: version })
       }
       signal.throwIfAborted()
-      const jobId = randomUUID()
+      const requestDigest = documentDigest({ ...p, referenceIds: references.map(r => r.referenceId) })
+      const publish = async (id: string, bytes: Uint8Array, mimeType: string) => {
+        const written = await this.publish(file, 'image', id, bytes, signal)
+        this.generatedImages.add(written.path)
+        return result({ path: this.relative(written.path), jobId: id }, [{ type: 'image', mimeType, data: Buffer.from(bytes).toString('base64') }])
+      }
+      if (prior) {
+        if (prior.requestDigest !== requestDigest || !this.host.readImage) throw new Error('图片请求已变化，未重新生图，请核对 ' + p.to)
+        return await publish(prior.jobId, await this.host.readImage(prior.runId, prior.resourceId), prior.mimeType)
+      }
       try {
-        const response = await channel.provider.generate({ runId: this.runId, jobId,
+        const response = await channel!.provider.generate({ runId: this.runId, jobId,
           documentId: this.commits.values().next().value?.documentId ?? this.runId,
-          selection: channel.selection, operation: references.length ? 'edit' : 'generate', prompt: p.prompt,
+          selection: channel!.selection, operation: references.length ? 'edit' : 'generate', prompt: p.prompt,
           referenceIds: references.map(r => r.referenceId),
-          output: { format: transcode ? 'png' : format, size: p.size, quality: p.quality, background: p.background } }, references, { signal })
+          output: { format: transcode ? 'png' : format, size: p.size, quality: p.quality, background: p.background } }, references, { signal }).catch(error => {
+            if (error instanceof MediaSubmissionError) throw error
+            throw new MediaSubmissionError('unknown', errorMessage(error))
+          })
         if (response.status === 'failed') {
           const reason = jobId + ' ' + response.failure.message
           if (response.failure.outcome === 'unknown') throw new MediaSubmissionError('unknown', reason)
-          throw new Error(reason)
+          throw new MediaSubmissionError('rejected', reason)
         }
+        signal.throwIfAborted()
         const generated = response.images[0]
         const { bytes, mimeType } = transcode
           ? await transcodeGeneratedImage(generated.bytes, generated.mimeType, format)
           : generated
-        const written = await this.publish(file, 'image', jobId, bytes, signal)
-        this.generatedImages.add(written.path)
-        return result({ path: this.relative(written.path), jobId }, [{ type: 'image', mimeType, data: Buffer.from(bytes).toString('base64') }])
+        if (this.host.saveImage) {
+          const ready = { jobId, requestDigest, resourceId: jobId, path: this.relative(file), mimeType }
+          try { await this.host.saveImage(ready, bytes) }
+          catch (error) { throw new MediaSubmissionError('unknown', errorMessage(error)) }
+          ;(this.host.priorImages ??= new Map()).set(key, { ...ready, runId: this.runId })
+        }
+        return await publish(jobId, bytes, mimeType)
       } catch (error) {
         if (signal.aborted && !(error instanceof MediaSubmissionError)) throw new MediaSubmissionError('unknown', errorMessage(error))
         throw error

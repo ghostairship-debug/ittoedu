@@ -289,6 +289,7 @@ it.each(['supported', 'unsupported'] as const)('sends a Studio object proposal w
       documents: [], permission: 'read-only' }) as ExecutionSendResult
     const run = await f.service.engine.wait(sent.run!.runId)
     expect(run.status).toBe('completed')
+    expect(run.input).toMatchObject({ permission: 'read-only', studioProposal: true })
     expect(run.input.workspaceRoot).toBeUndefined()
     expect(run.workflow).toBeUndefined()
     expect(requests).toHaveLength(1)

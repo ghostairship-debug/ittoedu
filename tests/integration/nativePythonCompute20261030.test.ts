@@ -81,3 +81,13 @@ realTest('stops the native process tree and keeps an interrupted job unknown wit
   const cold = new ComputeJobService({ directory: interrupted, backend: coldBackend })
   expect(await cold.status('run', 'stop')).toMatchObject({ status: 'unknown' })
 }, 30_000)
+
+realTest('times out a native script and kills its actual descendant', async () => {
+  const { service } = await fixture()
+  const accepted = await service.start({ runId: 'r', jobId: 'deadline', language: 'python', dependencies: [], timeoutMs: 2500,
+    code: "import subprocess,sys,time\nfrom pathlib import Path\np=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'])\nPath('pid').write_text(str(p.pid))\ntime.sleep(60)" })
+  const result = await service.wait('r', 'deadline', 8000)
+  expect(result).toMatchObject({ status: 'failed', reason: expect.stringContaining('超时') })
+  const pid = Number(await fs.readFile(path.join(accepted.locations!.output, 'pid'), 'utf8'))
+  expect(() => process.kill(pid, 0)).toThrow()
+}, 10000)

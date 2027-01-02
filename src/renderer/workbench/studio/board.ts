@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { studioLabels, studioLevels, studioBoardPlanSchema, studioNodeSchema, type StudioKind, type StudioNode, type StudioPlan } from '../../../shared/workbench/studioPlan'
+import { isStudioFile, studioLabels, studioLevels, studioBoardPlanSchema, studioNodeSchema, type StudioKind, type StudioNode, type StudioPlan } from '../../../shared/workbench/studioPlan'
 
 export const position = z.object({ x: z.number().finite().min(0).max(60000), y: z.number().finite().min(0).max(60000) }).strict()
 export type Point = z.infer<typeof position>
@@ -26,7 +26,11 @@ export function arrange(nodes: StudioNode[]) {
   })) as Record<string, Point>
 }
 export function makeBoard(plan: StudioPlan): Board {
-  return { version: 1, plan, positions: arrange(plan.nodes) }
+  const { delivery, nodes, ...header } = plan
+  // A fresh review must issue its own delivery key. Preserve the actual selected outputs.
+  const editable = nodes.map(({ materialHandoff, ...node }) =>
+    delivery && isStudioFile(node.kind) ? { ...node, deliver: delivery.nodes.includes(node.id) } : node)
+  return { version: 1, plan: { ...header, nodes: editable }, positions: arrange(nodes) }
 }
 
 /** A changed fragment can no longer stand for the published version upstream. */
@@ -37,7 +41,7 @@ export function forgetEditedOrigins(before: Board, after: Board): Board {
   for (const n of after.plan.nodes) {
     const prev = old.get(n.id)
     if (prev && (before.plan.brief !== after.plan.brief || n.task !== prev.task || n.kind !== prev.kind ||
-      n.context !== prev.context || n.author !== prev.author || n.singlePass !== prev.singlePass ||
+      n.context !== prev.context || JSON.stringify(n.author) !== JSON.stringify(prev.author) || n.singlePass !== prev.singlePass ||
       n.inputNeeds?.join() !== prev.inputNeeds?.join() || n.needs.join() !== prev.needs.join())) changed.add(n.id)
   }
   if (!changed.size) return after

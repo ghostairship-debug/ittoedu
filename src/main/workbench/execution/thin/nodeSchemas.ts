@@ -42,9 +42,10 @@ const observe = check.omit({ views: true }).extend({ from: name.optional(),
 const speak = z.strictObject({ lines: z.array(z.strictObject({ to: name, text: name, role: name.optional(),
   voice: name.optional(), language: name.optional(), speed: z.number().optional(), engine: z.enum(['local', 'remote', 'codex']).optional(),
   instructions: name.optional(), durationSeconds: z.number().positive().max(180).optional() })).min(1) })
-const sound = z.strictObject({ to: name, kind: z.enum(['music', 'sfx']), prompt: name, durationSeconds: z.number().optional(),
+const wait = z.boolean().optional().describe('需要立即使用结果时传 true，否则可后台生成，交稿时自动等待。')
+const sound = z.strictObject({ to: name, wait, kind: z.enum(['music', 'sfx']), prompt: name, durationSeconds: z.number().optional(),
   engine: z.enum(['local', 'codex']).optional() })
-const image = z.strictObject({ to: name, prompt: name, references: z.array(name).optional(), size: name.optional(),
+const image = z.strictObject({ to: name, wait, prompt: name, references: z.array(name).optional(), size: name.optional(),
   quality: z.enum(['auto', 'low', 'medium', 'high']).optional(), background: z.enum(['auto', 'opaque', 'transparent']).optional() })
 
 export const nodeSchemas = {

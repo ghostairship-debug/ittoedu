@@ -1,6 +1,7 @@
 /** The existing compute owner supplies frozen input; a backend only executes it. */
 export interface ComputeBackendRequest {
   directory: string
+  timeoutMs?: number
   program: string
   argv: readonly string[]
   executionId: string
@@ -16,6 +17,7 @@ export interface ComputeProcessResult {
   stderr: string
   truncated: boolean
   cancelled: boolean
+  timedOut?: boolean
   outputs?: readonly { name: string; bytes: Uint8Array }[]
   outputDiagnostics?: readonly { name: string; code: string; message: string }[]
 }
@@ -24,7 +26,7 @@ export interface ComputeProcess {
   cancel(): Promise<boolean>
 }
 export interface ComputeBackend {
-  readonly kind: 'native-python' | 'pyodide' | 'podman'
+  readonly kind: 'native-python' | 'pyodide' | 'podman' | 'js-wasm'
   locations?(directory: string): { input: string; work: string; output: string }
   availability(): Promise<{ available: boolean; reason?: string }>
   start(request: ComputeBackendRequest): Promise<ComputeProcess>

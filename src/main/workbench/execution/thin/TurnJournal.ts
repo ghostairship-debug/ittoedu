@@ -262,6 +262,18 @@ export class TurnJournal {
     }
   }
 
+  async beginMedia(job: NonNullable<ExecutionToolRecord['mediaJob']>) {
+    const tool = this.currentTool
+    tool.mediaJob = job
+    tool.result = { kind: 'read', data: { status: job.status, jobId: job.jobId, path: job.path } }
+    await this.save()
+    return async (receipt: ToolResult) => {
+      if (job.status !== 'in_progress') return
+      job.status = receipt.kind !== 'error' ? 'completed' : receipt.code === 'tool-outcome-unknown' ? 'unknown' : 'failed'
+      await this.returned(tool, receipt)
+    }
+  }
+
   async returned(tool: ExecutionToolRecord, result: ToolResult, projection?: ExecutionEventInput['data']) {
     tool.result = result
     tool.state = 'returned'
@@ -298,6 +310,14 @@ export class TurnJournal {
       .map((c: { text: string }) => c.text).join('\n') ?? ''
     let data: unknown = text
     try { data = JSON.parse(text) } catch { /* plain response */ }
+    // A fast background completion can arrive before Pi echoes the acceptance.
+    if ((tool.call.name === 'image' || tool.call.name === 'sound') && (data as { status?: string })?.status === 'in_progress') {
+      if (!tool.mediaJob) {
+        tool.result = { kind: 'read', data }
+        await this.save()
+      }
+      return
+    }
     await this.returned(tool, event.result.details?.receipt ?? (event.isError
       ? { kind: 'error', code: 'tool-error', message: text } : { kind: 'read', data }))
   }

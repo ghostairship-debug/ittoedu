@@ -549,6 +549,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
   private async priorEffects(parent: string) {
     const operations: NonNullable<ThinHost['priorDeliveries']> = []
     const priorUnknownMedia = new Set<string>()
+    const priorImages: NonNullable<ThinHost['priorImages']> = new Map()
     const priorAudio: NonNullable<ThinHost['priorAudio']> = new Map()
     // Older summaries did not bind the request or the published file version.
     const confirmedClip = (clip: unknown): clip is RecordedClip => isObject(clip) && typeof clip.path === 'string'
@@ -574,7 +575,11 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
             const key = mediaKey(root, name, clip.path)
             if (!priorAudio.has(key)) priorAudio.set(key, { ...clip, runId })
           }
-          const unknown = tool.state === 'executing' || tool.observationFailure?.outcome === 'unknown'
+          if (root && tool.readyImage) {
+            const key = mediaKey(root, name, tool.readyImage.path)
+            if (!priorImages.has(key)) priorImages.set(key, { ...tool.readyImage, runId })
+          }
+          const unknown = tool.mediaJob?.status === 'in_progress' || tool.mediaJob?.status === 'unknown' || tool.state === 'executing' || tool.observationFailure?.outcome === 'unknown'
             || tool.result?.kind === 'error' && tool.result.code === 'tool-outcome-unknown'
           if (unknown && root) {
             const mark = (to: unknown) => {
@@ -588,7 +593,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
                 if (isObject(clip) && typeof clip.path === 'string') ready.add(mediaKey(root, name, clip.path))
               for (const item of input.lines)
                 if (isObject(item) && typeof item.to === 'string' && !ready.has(mediaKey(root, name, item.to))) mark(item.to)
-            } else mark(data?.failed ?? (isObject(input) ? input.to : undefined))
+            } else mark(tool.mediaJob?.path ?? data?.failed ?? (isObject(input) ? input.to : undefined))
           }
           continue
         }
@@ -612,7 +617,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
           revision: args.revision ?? tool.hostExpectedDocument?.revision ?? fact?.currentRevision ?? 0, fact })
       }
     }
-    return { priorDeliveries: operations, priorUnknownMedia, priorAudio }
+    return { priorDeliveries: operations, priorUnknownMedia, priorAudio, priorImages }
   }
 
   private async execute(active: Active, turn: ThinRun) {
@@ -648,8 +653,17 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
       canObserve: !!turn.controlled || modelAcceptsImages(input.selection.connection.capabilities.vision),
       authorCanObserve: !!turn.controlled || modelAcceptsImages((this.options.authorModel?.selection ?? input.selection).connection.capabilities.vision),
       ...(record.taskContinuedFrom && await this.priorEffects(record.taskContinuedFrom)),
+      saveImage: async (image, bytes) => {
+        signal.throwIfAborted()
+        await this.options.runs.saveImage(record.runId, image.resourceId, bytes)
+        signal.throwIfAborted()
+        log.currentTool.readyImage = image
+        await log.save()
+      },
+      readImage: (id, resource) => this.options.runs.readImage(id, resource),
       onAudioReady: async clip => {
-        (log.currentTool.readyAudio ??= []).push(clip)
+        signal.throwIfAborted()
+        ;(log.currentTool.readyAudio ??= []).push(clip)
         await log.save()
       },
       onDeliveryStart: operation => log.beginDelivery(operation),
@@ -715,6 +729,10 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
   private async settle(record: ExecutionRunRecord, log: TurnJournal) {
     for (const request of record.requests) if (request.state === 'sending') request.state = 'failed'
     for (const tool of record.tools) if (tool.state === 'executing') {
+      if (tool.mediaJob?.status === 'in_progress') {
+        tool.mediaJob.status = 'unknown'
+        tool.result = { kind: 'error', code: 'tool-outcome-unknown', message: '媒体作业中断，须核对原请求', data: tool.mediaJob }
+      }
       tool.observationFailure = { outcome: 'unknown', message: '中断时尚未收到操作回执，未重放' }
     }
     await log.save()

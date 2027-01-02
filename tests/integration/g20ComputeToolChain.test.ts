@@ -3,6 +3,8 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it } from 'vitest'
+import sharp from 'sharp'
+import { NativePythonComputeBackend } from '../../src/main/workbench/compute/NativePythonComputeBackend'
 import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
 import { HostToolCoordinator } from '../../src/core/tools/HostToolServices'
 import { ComputeJobService } from '../../src/main/workbench/compute/ComputeJobService'
@@ -19,12 +21,7 @@ afterEach(async () => { for (const root of roots.splice(0)) {
 } }, 30_000)
 const data = (value: ToolResult): any => { if (value.kind !== 'read') throw new Error(JSON.stringify(value)); return value.data }
 
-it.skipIf(!image)('routes a real isolated compute job through coordinator, job wait/logs and verified artifact bytes', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-compute-chain-')); roots.push(root)
-  const backend = new PodmanComputeBackend({ distro: 'Ubuntu', image: image! })
-  if (image === PINNED_PYTHON_IMAGE_ID) expect(await backend.provisionPinnedPython()).toEqual({ available: true })
-  const compute = new ComputeJobService({ directory: path.join(root, 'jobs'),
-    backend })
+async function coordinator(compute: ComputeJobService, root: string) {
   const jobs = new HostJobService({ compute, images: {} as ImageGenerationService })
   const registry = new DocumentRegistry({ drivers: [], createId: () => 'unexpected-document', bindingKey: binding => binding.path,
     persistence: { async append() { throw new Error('No document transaction expected') }, async save() { throw new Error('No document save expected') } } })
@@ -32,6 +29,34 @@ it.skipIf(!image)('routes a real isolated compute job through coordinator, job w
   const host = new HostToolCoordinator({ compute, jobs }, registry, { resolveImage: never, active: never,
     ownsDocument: () => false, provideImage: never, readImage: never })
   await host.beginRun({ runId: 'compute-run', actor: 'agent', documents: [], fileAccess: { permission: 'workspace', workspaceRoot: root } })
+  return host
+}
+
+it('projects measured JS image metadata through job.wait and keeps the artifact under its run grant', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-compute-js-')); roots.push(root)
+  const host = await coordinator(new ComputeJobService({ directory: path.join(root, 'jobs'),
+    backend: new NativePythonComputeBackend({ directory: path.join(root, 'native') }) }), root)
+  const bytes = await sharp({ create: { width: 9, height: 5, channels: 3, background: '#789' } }).webp().toBuffer()
+  const submitted = data(await host.runCompute('compute-run', 'tool:worker', { language: 'javascript',
+    code: "writeOutput('sample.webp', readInput('in.webp'))", inputs: [{ name: 'in.webp', bytes }] }))
+  const result = data(await host.jobWait('compute-run', { kind: 'compute', jobId: submitted.job, milliseconds: 5000 }))
+  expect(result.snapshot.artifacts).toMatchObject([{ width: 9, height: 5, mimeType: 'image/webp',
+    source: expect.any(String), digest: expect.any(String), byteLength: bytes.length }])
+  const read = (id: string) => host.readComputeArtifact(id, submitted.job, 'sample.webp')
+  expect((await read('compute-run')).bytes.byteLength).toBe(bytes.length)
+  await host.beginRun({ runId: 'other', actor: 'agent', documents: [], fileAccess: { permission: 'workspace', workspaceRoot: root } })
+  await expect(read('other')).rejects.toThrow()
+  await host.stop('compute-run')
+  await expect(read('compute-run')).rejects.toThrow('停止')
+})
+
+it.skipIf(!image)('routes a real isolated compute job through coordinator, job wait/logs and verified artifact bytes', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-compute-chain-')); roots.push(root)
+  const backend = new PodmanComputeBackend({ distro: 'Ubuntu', image: image! })
+  if (image === PINNED_PYTHON_IMAGE_ID) expect(await backend.provisionPinnedPython()).toEqual({ available: true })
+  const compute = new ComputeJobService({ directory: path.join(root, 'jobs'),
+    backend })
+  const host = await coordinator(compute, root)
   const submitted = data(await host.runCompute('compute-run', 'tool:compute-chain', { language: 'python',
     code: `from pathlib import Path\nimport csv, json\nvalues = [int(row['score']) for row in csv.DictReader(Path('/job/input/scores.csv').open())]\nPath('/job/output/summary.json').write_text(json.dumps({'sum': sum(values), 'count': len(values)}))\nPath('/job/output/report.html').write_text('<h1>Sum %s</h1>' % sum(values))\nprint('computed', sum(values))`,
     inputs: [{ name: 'scores.csv', bytes: Buffer.from('score\n20\n22\n') }], outputNames: ['summary.json', 'report.html'] }))

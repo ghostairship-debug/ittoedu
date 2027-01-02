@@ -246,7 +246,7 @@ export type HtmlPreviewResponse<T extends HtmlPreviewRequest> =
  */
 export const filmStageSchema = z.object({
   duration: z.number().positive(), fps: z.number().positive(), width: z.int().positive().max(16384),
-  height: z.int().positive().max(16384), fixedSize: z.boolean().optional(), renderMode: z.string(), assetsReady: z.boolean(),
+  height: z.int().positive().max(16384), fixedSize: z.boolean().optional(), renderMode: z.string(), parallelAudio: z.boolean().optional(), assetsReady: z.boolean(),
 })
 export type FilmStage = z.infer<typeof filmStageSchema>
 export type FilmState = FilmStage & { position: number; playing: boolean }

@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { EventEmitter } from 'node:events'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { JSDOM } from 'jsdom'
 import sharp from 'sharp'
@@ -18,7 +20,8 @@ import { listenVideoAudio } from '../../src/main/workbench/video/videoAudio'
 import { readFilmAudio } from '../../src/main/workbench/execution/filmRead'
 import { movieSourceTimes } from '../../src/main/workbench/execution/movieSourceTimes'
 import { observeWork } from '../../src/main/workbench/execution/hostObserveService'
-import { prepareVideo } from '../../src/main/workbench/video/exportVideo'
+import { prepareVideo, parallelSegmentCount } from '../../src/main/workbench/video/exportVideo'
+import * as videoAudio from '../../src/main/workbench/video/videoAudio'
 import { muxVideo } from '../../src/main/workbench/video/videoEncoder'
 
 function page(html = '') {
@@ -239,16 +242,25 @@ it('只提取实际 film 回调时钟与 data-at 同起点表行，忽略遮蔽�
 
 // Keep the real preparation, render loop, virtual clock and observation
 // service. Replace Electron's window/compositor and FFmpeg at their boundaries.
+vi.mock('node:os', async original => ({ ...await original<typeof import('node:os')>(), cpus: () => Array(8) }))
 vi.mock('electron', () => ({ screen: { getPrimaryDisplay: () => ({ workAreaSize: {}, scaleFactor: 1 }) } }))
 vi.mock('../../src/main/workbench/video/videoSource', () => ({
   captureVideoHtml: async (_host: unknown, snapshot: DocumentSnapshot) => snapshot.model.source,
   withCapturedVideo: (html: string, _signal: AbortSignal, capture: Parameters<typeof captureWindow>[1]) => captureWindow(html, capture),
 }))
-vi.mock('../../src/main/workbench/video/videoEncoder', () => ({
-  encodeVideo: async (_input: unknown, _file: string, _signal: AbortSignal, render: (write: () => Promise<void>) => Promise<void>) =>
-    render(async () => {}),
-  muxVideo: vi.fn(),
-}))
+const streams = new Map<string, number[]>()
+let encoding: (() => Promise<void>) | undefined
+vi.mock('../../src/main/workbench/video/videoEncoder', async load => {
+  const real = await load<typeof import('../../src/main/workbench/video/videoEncoder')>()
+  return { ...real, muxVideo: vi.fn(), encodeVideo: async (...[input, file, signal, render]: Parameters<typeof real.encodeVideo>) => {
+    const frames: number[] = []
+    streams.set(path.basename(file), frames)
+    await encoding?.()
+    const capture: typeof render = write => render(async frame => { frames.push(frame[0]); await write(frame) })
+    if (path.basename(file).startsWith('part-')) return real.encodeVideo(input, file, signal, capture)
+    await capture(async () => {})
+  } }
+})
 
 async function captureWindow(html: string, capture: (win: unknown, load: () => void, issues: string[]) => Promise<unknown>) {
   const { win, doc, film } = page(html)
@@ -285,11 +297,12 @@ async function captureWindow(html: string, capture: (win: unknown, load: () => v
     removeMenu() {}, setResizable() {}, setContentSize() {}, center() {},
     webContents: { debugger: client, mainFrame: main, capturePage, executeJavaScript: main.executeJavaScript }
   })
+  let value = 0
   return capture(window, () => {
     if (!html.includes('no-clock')) film(90, seconds => {
       if (html.includes('bad-frame') && seconds >= 10) throw new Error('画面脚本异常')
-      doc.title = html.includes('still') ? '0' : String(Math.floor(seconds * 10) % 100)
-    }, html.includes('portrait') ? portrait : undefined)
+      doc.title = html.includes('accumulate') ? String(++value) : html.includes('still') ? '0' : String(Math.floor(seconds * 10) % 100)
+    }, html.includes('stateless') ? { ...portrait, renderMode: 'stateless' } : html.includes('portrait') ? portrait : undefined)
     client.emit('message', {}, 'Runtime.exceptionThrown', { exceptionDetails: { lineNumber: 2, columnNumber: 4, text: 'bad draw' } })
     client.emit('message', {}, 'Network.responseReceived', { response: { status: 404, url: 'https://example.invalid/missing.png' } })
   }, [])
@@ -385,4 +398,46 @@ it('实测 PCM 能量与时间窗，静音和未测到声音分别报告', async
   const [level, quiet] = await listenVideoAudio([frame], [42, 0], 60, signal)
   expect(level).toMatchObject({ from: 41.9, to: 42.1, measurement: { rms: .25, peak: .25, partial: false } })
   expect(quiet).toMatchObject({ sound: '混音静音', measurement: { peak: 0, rms: 0 } })
+})
+
+it.each(['accumulate', 'absolute', 'stateless'])('uses ordered pixels or real FFmpeg segments for %s film', async mode => {
+  streams.clear()
+  expect([1, 2, 4, 32].map(cores => parallelSegmentCount(900, cores))).toEqual([1, 1, 2, 3])
+  const movie = await prepareVideo(host, { ...snapshot, model: { ...snapshot.model, source: '<p>' + mode + '</p>' } },
+    { ...settings, duration: 6, fps: 10, audio: false }, signal, tmpdir())
+  try {
+    if (mode === 'accumulate') {
+      expect([...streams.keys()]).toEqual(['picture.mp4'])
+      expect(streams.get('picture.mp4')).toEqual(Array.from({ length: 60 }, (_, i) => i + 1))
+    } else {
+      expect([...streams.keys()].sort()).toEqual(['part-0.mp4', 'part-1.mp4'])
+      expect([...streams.get('part-0.mp4')!, ...streams.get('part-1.mp4')!]).toEqual(Array.from({ length: 60 }, (_, i) => i))
+      expect(await readdir(path.dirname(movie.path))).toEqual(['picture.mp4'])
+      const { FilePathSource, Input, MP4 } = await import('mediabunny')
+      const file = new Input({ source: new FilePathSource(movie.path), formats: [MP4] })
+      try { expect(await file.computeDuration()).toBeCloseTo(6, 2) } finally { file.dispose() }
+    }
+  } finally { await movie.dispose() }
+})
+
+it.each([false, true])('overlaps timed mixing and encoding and drains both before cleanup (cancel=%s)', async cancel => {
+  const root = await mkdtemp(path.join(tmpdir(), 'overlap-'))
+  const controller = new AbortController()
+  const { promise: mixing, resolve: mix } = Promise.withResolvers<void>()
+  const { promise: encodingStarted, resolve: start } = Promise.withResolvers<void>()
+  encoding = async () => { start(); await mixing }
+  const audio = vi.spyOn(videoAudio, 'writeVideoAudio').mockImplementationOnce(async (_frames, _file, _duration, signal) => {
+    await encodingStarted
+    mix()
+    if (cancel) controller.abort(new Error('停止重叠导出'))
+    signal?.throwIfAborted()
+    return { audio: true, timedOnly: true, warnings: [] }
+  })
+  try {
+    const movie = prepareVideo(host, snapshot, settings, controller.signal, root)
+    if (cancel) await expect(movie).rejects.toThrow('停止重叠导出')
+    else { const result = await movie; expect(result.hasAudio).toBe(true); await result.dispose() }
+    expect(audio).toHaveBeenCalledOnce()
+    expect(await readdir(root)).toEqual([])
+  } finally { encoding = undefined; audio.mockRestore(); await rm(root, { recursive: true, force: true }) }
 })

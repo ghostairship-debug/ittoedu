@@ -13,6 +13,7 @@ import { arrange, blankBoard, collectionSchema, connect, copyNodes, forgetEdited
 import { WorkflowShelf } from './WorkflowShelf'
 import { exampleBoard } from './boardExamples'
 import { kindIcon, StudioCanvas } from './StudioCanvas'
+import { boardProposal, boardRequest } from './studioProposal'
 import { StudioObjectAi, studioSelectionSnapshot } from './StudioObjectAi'
 import { sections, type StudioSection } from './studioSections'
 import './studio.css'
@@ -81,6 +82,8 @@ export default function WorkflowStudio(props: Props) {
   const visited = props.openSections ?? localTabs
   const board = data.items.find(entry => entry.id === data.active)!.board
   const { plan } = board
+  const revisions = useRef(new Map<string, number>())
+  const boardRevision = revisions.current.get(data.active) ?? 0
   const labels = studioNodeLabels(plan.nodes)
   const [selected, setSelected] = useState<BoardSelection>([])
   const selection = Array.isArray(selected) ? selected : []
@@ -146,6 +149,7 @@ export default function WorkflowStudio(props: Props) {
   }, [data, key, initial])
   const fail = (reason: unknown) => setError(reason instanceof Error ? reason.message : '操作未完成')
   const put = (next: Board) => {
+    revisions.current.set(data.active, (revisions.current.get(data.active) ?? 0) + 1)
     setError('')
     setData(current => ({ ...current, items: current.items.map(item => item.id === current.active ? { ...item, board: next } : item) }))
   }
@@ -396,6 +400,18 @@ export default function WorkflowStudio(props: Props) {
             <button disabled={!plan.nodes.length} title={selection.length ? '将选中节点存入流程库' : '将整张画布存入流程库'}
               onClick={() => { setMenu(false); setConfirmation('save') }}><BookmarkPlus size={16}/></button>
           </> },
+          { id: 'coedit', priority: 3, content: <StudioObjectAi tool="board" label="整张流程" buttonLabel="AI 共编流程"
+            scope={target.scope + ':' + boardRevision} disabled={modal || section !== 'board'} selectionReference={false}
+            items={[{ id: data.active, label: plan.name, values: { boardRevision } }]}
+            request={instruction => boardRequest(plan, boardRevision, instruction)}
+            preview={(reply, sent) => {
+              const { changes, next } = boardProposal(reply, plan, sent.scope, target.scope + ':' + (revisions.current.get(data.active) ?? 0))
+              return { changes, apply() {
+                const structure = (p: StudioPlan) => JSON.stringify(p.nodes.map(n => [n.id, n.needs]))
+                change(structure(next) === structure(plan) ? { ...board, plan: next } : makeBoard(next))
+                pick([]); resetView(v => v + 1)
+              } }
+            }}/> },
           { id: 'files', priority: 1, content: <>
             <button title="复制流程" onClick={() => create({ ...board, plan: { ...plan, name: (plan.name.slice(0, 115) + ' 副本') } })}><Copy size={16}/></button>
             <button title="导入工作流" onClick={() => file.current?.click()}><Upload size={16}/></button>

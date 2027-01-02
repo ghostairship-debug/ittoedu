@@ -24,11 +24,13 @@ type Props = ProposalTarget & {
   tool: StudioSection; label: string; hint?: string; disabled?: boolean; buttonLabel?: string; selectionReference?: boolean
   reopenClip?(): void
   summary?(changes: StudioChange[]): string
-  apply(changes: StudioChange[]): void
-}
+} & ({ apply(changes: StudioChange[]): void; preview?: never } |
+  { preview(reply: string, sent: Selection): { changes: string[]; apply(): void }; apply?: never })
 type Proposal = Pick<ElementCardEntry, 'submissionId' | 'state' | 'reply'>
 const display = (value: Values[string]) => typeof value === 'boolean' ? value ? '是' : '否' : String(value) || '（空）'
 
+export function StudioObjectAi(props: Extract<Props, { preview: unknown }>): React.JSX.Element
+export function StudioObjectAi(props: Extract<Props, { apply: unknown }>): React.JSX.Element
 export function StudioObjectAi(props: Props) {
   const [key, setKey] = useState<string | null>(null)
   const latest = useRef(props)
@@ -111,7 +113,7 @@ export function StudioObjectAi(props: Props) {
     }
   }
   useLayoutEffect(() => {
-    if (!key || !dialog.current) return
+    if (!key || !dialog.current || props.preview) return
     const modal = dialog.current
     modal.showModal()
     return () => modal.close()
@@ -132,10 +134,15 @@ export function StudioObjectAi(props: Props) {
     if (applied.includes(entry.submissionId)) return <p>修改已应用，可继续编辑。</p>
     let changes: StudioChange[]
     let notice: string | undefined
-    try { changes = studioChanges(entry.reply, prior, props, text => { notice = text }) }
+    let preview: string[] | undefined
+    try {
+      if (props.preview) { preview = props.preview(entry.reply, prior).changes; changes = [] }
+      else changes = studioChanges(entry.reply, prior, props, text => { notice = text })
+    }
     catch (reason) { return <><p>{String((reason as Error).message)}</p><details><summary>查看回复</summary>{entry.reply}</details></> }
     const newest = entry === (card?.entries.at(-1) ?? incoming)
     return <>
+      {preview?.map((line, i) => <p key={i} className="studio-change">{line}</p>)}
       {notice && <p>{notice}</p>}
       {props.summary && <p>{props.summary(changes)}</p>}
       {changes.map(({ id, patch }) => {
@@ -148,7 +155,8 @@ export function StudioObjectAi(props: Props) {
       {newest && <button type="button" disabled={props.disabled || card?.busy} onClick={() => {
         try {
           const current = latest.current
-          current.apply(studioChanges(entry.reply!, prior, current))
+          if (current.preview) current.preview(entry.reply!, prior).apply()
+          else current.apply(studioChanges(entry.reply!, prior, current))
           setApplied(previous => [...previous, entry.submissionId]); setError('')
         } catch (e) { setError((e as Error).message) }
       }}>应用修改</button>}
@@ -156,11 +164,12 @@ export function StudioObjectAi(props: Props) {
     </>
   }
   return <>
-    <button type="button" disabled={props.disabled || !props.items.length} onClick={() => open()} aria-label={props.buttonLabel ?? 'AI 修改'}
+    <button type="button" disabled={props.disabled || !props.items.length || !!key} onClick={() => open()} aria-label={props.buttonLabel ?? 'AI 修改'}
       title={props.buttonLabel}>
       <Sparkles size={14} aria-hidden="true"/> {props.buttonLabel ? <span>{props.buttonLabel}</span> : 'AI 修改'}
     </button>
     {key && createPortal(<dialog ref={dialog} className="studio-object-ai" aria-label={props.label + ' AI 修改'}
+      open={props.preview ? !props.disabled : undefined} data-board={!!props.preview}
       onSubmit={event => event.stopPropagation()} onCancel={event => { event.preventDefault(); event.stopPropagation(); void close() }}
       onKeyDown={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
       {!card?.entries.length && <DismissibleError className="studio-send-error" message={sendError} onDismiss={() => setSendError('')} />}

@@ -181,7 +181,7 @@ function executionFixture(initial: ConversationRecord[]) {
         runIndex: { ...current.runIndex, builtinRunIds: [...current.runIndex.builtinRunIds, 'run'] } }
       state.set(saved.conversationId, saved); return { run: run(input.conversationId), conversation: structuredClone(saved), submission: {
         submissionId: input.submissionId, workspaceId: input.workspaceId, conversationId: input.conversationId, state: 'accepted' as const,
-        mode: input.mode ?? 'queue' as const, text: input.text, documents: input.documents, attachments: input.attachments ?? [],
+        mode: input.mode ?? 'queue' as const, studioPlan: input.studioPlan, text: input.text, documents: input.documents, attachments: input.attachments ?? [],
         model: { provider: 'fixture-provider', model: 'fixture-model', accountId: 'teacher-account', billing: 'token-plan' }, createdAt: 2, updatedAt: 2, runId: 'run',
       } }
     }),
@@ -3689,6 +3689,11 @@ it.each(['once', 'default', 'canvas'])('selects the same frozen workflow from th
   expect(first).toMatchObject({ orchestration: 'workflow', studioPlan: { libraryRef: { id: item.id, revision: 1 }, brief: '课堂投票' } })
   expect(first.studioPlan!.nodes[0].author?.observation).toBe('none')
   expect(first.studioPlan!.delivery?.nodes).toEqual(['n1'])
+  fireEvent.click(await screen.findByText('查看流程'))
+  await waitFor(() => expect(screen.getByLabelText('共同要求')).toHaveValue('课堂投票'))
+  fireEvent.change(screen.getByLabelText('共同要求'), { target: { value: '修改副本' } })
+  expect(first.studioPlan?.brief).toBe('课堂投票')
+  fireEvent.click(screen.getByLabelText('关闭工作流画布'))
   if (mode === 'canvas') return
   await waitFor(() => expect(input).toHaveValue(''))
   fireEvent.change(input, { target: { value: preferred ? '另一份问卷' : '只讨论配色' } })

@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { elementCards } from '../../src/renderer/workbench/elementCards/elementCardController'
 import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { restoreLegacyBoard } from '../fixtures/legacyStudioBoards'
@@ -7,7 +8,7 @@ import WorkflowStudio from '../../src/renderer/workbench/studio/WorkflowStudio'
 import { studioDraftReferences } from '../../src/renderer/workbench/studioDraftReferences'
 import { readBoard } from '../../src/renderer/workbench/studio/board'
 
-const card = vi.hoisted(() => vi.fn((_props: ComponentProps<typeof StudioObjectAi>) => null))
+const card = vi.hoisted(() => vi.fn((_props: ComponentProps<typeof StudioObjectAi>): React.ReactNode => null))
 vi.mock('../../src/renderer/workbench/studio/StudioObjectAi', async load => ({
   ...await load<typeof import('../../src/renderer/workbench/studio/StudioObjectAi')>(), StudioObjectAi: card,
 }))
@@ -119,4 +120,59 @@ it('copies internal edges, deletes via the context menu, removes wires and reope
   key('Delete')
   expect(board().plan.nodes).toHaveLength(0)
   expect(props.onRun).not.toHaveBeenCalled()
+})
+
+it('previews a whole graph, rejects stale changes even after undo and commits once', () => {
+  render(<WorkflowStudio {...props}/>)
+  const current = () => card.mock.calls.filter(([p]) => p.buttonLabel === 'AI 共编流程').at(-1)![0] as unknown as {
+    scope: string; request(instruction: string): string
+    preview(reply: string, sent: { scope: string }): { apply(): void; changes: string[] }
+  }
+  const before = board(), sent = current()
+  const [first, second, third] = before.plan.nodes
+  const reply = JSON.stringify({ name: '新流程', brief: '新要求', remove: [second.id],
+    upsert: [{ id: third.id, needs: [first.id], inputNeeds: [] },
+      { id: 'n4', kind: 'html', label: '页面', task: '制作', observation: 'single', needs: [third.id], deliver: true }] })
+  expect(sent.request('调整')).toContain('boardRevision')
+  expect(() => sent.preview(JSON.stringify({ upsert: [{ id: third.id, author: { observation: 'none', mp4: 'other.mp4' } }] }), sent)).toThrow()
+  expect(sent.preview(reply, sent).changes.join('')).toContain('single')
+  expect(() => sent.preview(JSON.stringify({ upsert: [{ id: third.id, needs: [third.id] }] }), sent)).toThrow()
+  expect(() => sent.preview(JSON.stringify({ upsert: [{ id: first.id, needs: [third.id] }] }), sent)).toThrow()
+  expect(board()).toEqual(before)
+  fireEvent.change(screen.getByLabelText('流程名称'), { target: { value: '人工修改' } })
+  key('z', true)
+  expect(() => current().preview(reply, sent)).toThrow('过期')
+  act(() => current().preview(reply, current()).apply())
+  expect(board().plan).toMatchObject({ name: '新流程', nodes: [{ id: first.id }, { id: third.id }, { id: 'n4' }] })
+  key('z', true)
+  expect(board()).toEqual(before)
+  expect(props.onRun).not.toHaveBeenCalled()
+})
+
+it('keeps the board editable under the real AI card and drops a late reply', async () => {
+  const { StudioObjectAi: Card } = await vi.importActual<typeof import('../../src/renderer/workbench/studio/StudioObjectAi')>(
+    '../../src/renderer/workbench/studio/StudioObjectAi')
+  const open = vi.spyOn(elementCards, 'openStudio')
+  const view = elementCards.view.bind(elementCards)
+  const project = vi.spyOn(elementCards, 'view')
+  try {
+    card.mockImplementation(p => <Card {...p}/>)
+    const ui = render(<WorkflowStudio {...props}/>)
+    fireEvent.click(screen.getByLabelText('AI 共编流程'))
+    expect(screen.getByRole('dialog', { name: '整张流程 AI 修改' })).toBeVisible()
+    const request = open.mock.calls.at(-1)![1]
+    expect(request('late', '改名')).toContain('boardRevision')
+    fireEvent.change(screen.getByLabelText('流程名称'), { target: { value: '手动输入' } })
+    project.mockImplementation(key => {
+      const current = view(key)
+      return current && { ...current, entries: [{ submissionId: 'late', text: '改名', state: 'completed', reply: '{"name":"旧建议"}' }] }
+    })
+    ui.rerender(<WorkflowStudio {...props}/>)
+    expect(screen.getByText(/建议已过期/)).toBeVisible()
+    expect(screen.queryByText('应用修改')).toBeNull()
+    expect(board().plan.name).toBe('手动输入')
+    expect(props.onRun).not.toHaveBeenCalled()
+  } finally {
+    project.mockRestore(); open.mockRestore(); card.mockReset()
+  }
 })

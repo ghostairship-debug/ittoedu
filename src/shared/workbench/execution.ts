@@ -170,6 +170,8 @@ export interface ExecutionToolRecord {
   nodeId?: string
   waitReason?: string
   readyAudio?: ReadyAudio[]
+  mediaJob?: { jobId: string; path: string; requestDigest: string; status: 'in_progress' | 'completed' | 'failed' | 'unknown' }
+  readyImage?: { path: string; jobId: string; requestDigest: string; mimeType: string; resourceId: string }
   /** Host applications share canonical receipts without inventing provider tool calls. */
   origin?: 'host'
   /** Host receipt: this old call was cancelled at a safe boundary before dispatch. */
@@ -236,6 +238,7 @@ export function executionMetrics(requests: readonly ExecutionModelRecord[], cost
 }
 
 export interface ReadyAudio {
+  jobId?: string
   path: string
   requestDigest: string
   resourceId: string

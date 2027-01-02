@@ -1,6 +1,6 @@
 {
   "catalog": "core",
-  "description": "运行 Python，code 或 script 二选一。sources 填工作区路径，不接受 target 句柄。工程文件填 projectSources。查进度用 file.read({source:\"jobs\",job})。仅取消时单独传 job 和 cancel=true。",
+  "description": "默认 Python，code 或 script 二选一。language=javascript 用 code 运行受限 JS/Wasm，readInput(name) 读字节，writeOutput(name, 文本或字节) 输出。sources 填工作区路径，不接受 target 句柄。工程文件填 projectSources。查进度用 file.read({source:\"jobs\",job})。仅取消时单独传 job 和 cancel=true。",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -21,6 +21,13 @@
         "type": "boolean"
       },
       "job": {
+        "type": "string"
+      },
+      "language": {
+        "enum": [
+          "python",
+          "javascript"
+        ],
         "type": "string"
       },
       "outputNames": {
@@ -46,6 +53,9 @@
           "type": "string"
         },
         "type": "array"
+      },
+      "timeoutMs": {
+        "type": "integer"
       }
     },
     "type": "object"

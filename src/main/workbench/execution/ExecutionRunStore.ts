@@ -41,6 +41,15 @@ export class ExecutionRunStore {
     if (!runId || runId.length > 512) throw new Error('运行编号无效')
     return path.join(this.directory, `${createHash('sha256').update(runId).digest('hex')}.json`)
   }
+  // Ready bytes survive a destination conflict without inflating every run snapshot.
+  async saveImage(runId: string, resourceId: string, bytes: Uint8Array) {
+    if (!/^[a-f0-9-]{36}$/.test(resourceId)) throw new Error('图片资源编号无效')
+    await fs.writeFile(this.file(runId) + '.' + resourceId + '.image', bytes, { flag: 'wx', mode: 0o600 })
+  }
+  async readImage(runId: string, resourceId: string) {
+    if (!/^[a-f0-9-]{36}$/.test(resourceId)) throw new Error('图片资源编号无效')
+    return fs.readFile(this.file(runId) + '.' + resourceId + '.image')
+  }
   private workflowCheckpointFile(runId: string, threadId: string): string {
     if (!threadId || typeof threadId !== 'string') throw new Error('图检查点线程编号无效')
     const owner = path.basename(this.file(runId), '.json')
