@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
-import { readdir, readFile } from 'node:fs/promises'
+import { lstat, readdir, readFile } from 'node:fs/promises'
 import { parse } from 'acorn'
 import { z } from 'zod'
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
@@ -47,6 +47,7 @@ const observeGuide = '只核查指定作品。集中查看所问时刻，按时�
 export const AUTHOR_SYSTEM_PROMPT = `${authorBrief}
 speak 支持批量配音，sound 提供配乐和音效。
 纯代码动画必须按宿主统一时钟绘制：import { film } from 'guoling/film'; film(duration, (t, progress) => { ... })
+若每一帧仅由 t 独立计算、无跨帧累计状态，可传 { renderMode: 'stateless' } 以启用跳帧与分段加速。
 音轨使用 audio[src][data-at]，宿主补入本轮录音实长和类别。按实测秒数同步对白、口型和动作。绝不自写播放控件，宿主提供画面点播、暂停和底部自动隐藏时间轴。`
 
 export const MAIN_SYSTEM_PROMPT = `直接答复，按需用 research 查资料。按当前稿保存或导出直接用 deliver，无需保存原稿时传 save:false。
@@ -683,13 +684,13 @@ export class HostNodeTools {
     return result({ ...facts, start, text: source.slice(start, end) })
   }
 
-  private async prepareSource(name: string, source: string, signal: AbortSignal, slots?: Map<string, string>, ranges?: { from: number; to: number }[]) {
+  private async prepareSource(name: string, source: string, signal: AbortSignal, slots?: Map<string, string>, ranges?: { from: number; to: number }[], assembleRuntime = false) {
     if (!/\.html?$/i.test(name)) return { source, ranges, tags: [], next: source }
     const prepared = await this.completeAudio(name, source, signal, ranges)
     const bound = await this.host.attachments?.bind(prepared.source, signal,
       { aliases: this.mediaAliases, slots, ranges: prepared.ranges }) ?? prepared.source
-    // Reversible single-file assembly for built-in guoling/film and guoling/voice imports.
-    const next = packageBuiltinRuntime(bound)
+    // Reversible single-file assembly for built-in guoling/film and guoling/voice imports on delivery/creation.
+    const next = assembleRuntime ? packageBuiltinRuntime(bound) : bound
     return { ...prepared, next }
   }
 
@@ -789,7 +790,7 @@ export class HostNodeTools {
     let modified = true
     if (!current) {
       if (changes) throw new Error('未找到待改文件 ' + name)
-      prepared = await this.prepareSource(name, next, signal)
+      prepared = await this.prepareSource(name, next, signal, undefined, undefined, true)
       next = prepared.next
       const active = () => signal.throwIfAborted()
       if (this.draftOnly) {
@@ -825,7 +826,8 @@ export class HostNodeTools {
         for (let attempt = 0; ; attempt++) {
           before = doc.model.source
           const merged = revision === doc.revision ? applied : mergeCorrectedPatch(basis.model.source, before, applied)
-          prepared = await this.prepareSource(name, merged.source, signal, slots, changes ? merged.ranges : undefined)
+          const assemble = input.done === true || current.model.source.includes('data-guoling-runtime')
+          prepared = await this.prepareSource(name, merged.source, signal, slots, changes ? merged.ranges : undefined, assemble)
           signal.throwIfAborted()
           const result = await docs.internalAPI.dispatch({ documentId: doc.documentId, epoch: doc.epoch,
             actor: 'agent', runId: this.runId, operationId, baseRevision: doc.revision,
@@ -946,10 +948,29 @@ export class HostNodeTools {
   private async observe(p: Observation, signal: AbortSignal) {
     if (p.from && this.relative(p.from) !== this.relative(this.target!)) throw new Error('只能核查指定作品')
     const key = normalizeWorkspacePath(projectPath(this.host.workspaceRoot, this.target!))
-    await this.editing.get(key)
+    await Promise.all(this.editing.values())
     const snapshot = await this.current(p.from, signal)
     const params = normalizeObservation(p)
-    const cacheKey = JSON.stringify([snapshot.documentId, snapshot.revision, params])
+    const { assets } = sourceChecks(this.relative(this.target!), snapshot.model.source)
+    const deps = await Promise.all([...assets].sort().map(async asset => {
+      try {
+        const abs = projectPath(this.host.workspaceRoot, asset)
+        const depKey = normalizeWorkspacePath(abs)
+        const commit = this.commits.get(depKey)
+        if (commit) return [depKey, commit.revision, commit.operationId ?? '']
+        const open = this.host.documents.registry.findOpenFile(abs)?.readIdentity()
+        if (open) return [depKey, open.revision, open.dirty]
+        const stat = await lstat(abs).catch(() => undefined)
+        return [depKey, stat?.mtimeMs ?? 0, stat?.size ?? 0]
+      } catch {
+        return [asset, 'external']
+      }
+    }))
+    const committedDeps = [...this.commits.entries()]
+      .filter(([k]) => k !== key)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, c]) => [k, c.revision, c.operationId ?? ''])
+    const cacheKey = JSON.stringify([snapshot.documentId, snapshot.revision, deps, committedDeps, params])
     let pending = this.observations.get(cacheKey)
     if (!pending) {
       if (this.observationsLeft <= 0) return result('已完成获准的观察轮次，请根据已取得的画面直接报告。')

@@ -5,7 +5,7 @@ import { inspectDOMPages } from '../../../shared/html/htmlDOMPages'
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type PointerEvent as ReactPointerEvent, type ClipboardEvent as ReactClipboardEvent } from 'react'
 import { editorShortcut } from '../../../shared/editorShortcuts'
 import { entryStyleChanges } from '../../../shared/html/developmentEntryStyles'
-import { HtmlTimelineBar } from './HtmlTimelineBar'
+import { HtmlTimelineBar, type TimelineFlushResult } from './HtmlTimelineBar'
 import { HtmlMultiSelection } from './HtmlMultiSelection'
 import { hotspotStyleEdits, multiStyleEdits, pictureStyleEdits, svgStyleEdits } from './htmlVisualEdits'
 import { observedTextPatch } from '../../../shared/html/observedText'
@@ -115,6 +115,7 @@ export interface HtmlPreviewPaneProps {
   onInlineDraftChange?(id: number | undefined): void
   onInlineHistoryChange?(history: InlineTextHistory | null): void
   programInput?: { current: (() => Promise<boolean>) | null }
+  timelineInput?: { current: (() => Promise<TimelineFlushResult>) | null }
   onUndo(): void
   onRedo(): void
   onSave?(): void
@@ -137,7 +138,7 @@ export interface HtmlPreviewPaneProps {
 }
 
 /** Keeps one sandbox frame mounted across canonical text revisions. */
-export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analysis: providedAnalysis, viewPosition, insertedFigure, textDrafts, onInlineDraftChange, onInlineHistoryChange, programInput, onUndo, onRedo, onSave, active = true, toolbarLeading,
+export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analysis: providedAnalysis, viewPosition, insertedFigure, textDrafts, onInlineDraftChange, onInlineHistoryChange, programInput, timelineInput, onUndo, onRedo, onSave, active = true, toolbarLeading,
   pendingSourceDraft = false, preserveTextDrafts, onReloadRequest, reloadIssue, entryUpdate, target, onTargetChange, onOpenDocument, onModuleEdit, onScriptUpdate, onRevealSource, sourceOpen }: HtmlPreviewPaneProps) {
   const retainedDrafts = useSyncExternalStore(textDrafts.subscribe, textDrafts.read)
   const moreMenu = useRef<HTMLDetailsElement>(null)
@@ -1557,6 +1558,6 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       </Suspense>}
     </div>
     <HtmlTimelineBar key={committed.epoch} broker={frameReady ? controller.current : null} committed={committed}
-      analysis={analysis} documents={documents} disabled={!canInspect} report={setIssue} />
+      analysis={analysis} documents={documents} disabled={!canInspect} report={setIssue} timelineInput={timelineInput} />
   </div>
 }

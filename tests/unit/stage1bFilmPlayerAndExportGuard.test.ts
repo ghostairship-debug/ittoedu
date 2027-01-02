@@ -360,7 +360,8 @@ it('观察长片时按实际片长取 PNG、裁剪、标记同像素帧，并传
   const range = await observeWork({ host, snapshot, width: 8, height: 4, range: [40, 70], count: 3 })
   expect(range.frames.map(f => f.seconds)).toEqual([40, 55, 70])
   expect(range.audio).toBeUndefined()
-  const close = await observeWork({ host, snapshot, width: 8, height: 4, times: [42.001, 42.002] })
+  const statelessSnapshot = { ...snapshot, model: { ...snapshot.model, source: '<p>stateless</p>' } }
+  const close = await observeWork({ host, snapshot: statelessSnapshot, width: 8, height: 4, times: [42.001, 42.002] })
   expect(close.frames.map(f => f.seconds)).toEqual([42.001, 42.002])
   expect(close.frames[1].duplicateOf).toBe(42.001)
   await expect(observeWork({ ...input, duration: 200, times: [91] })).rejects.toThrow('90 秒')
@@ -406,9 +407,12 @@ it.each(['accumulate', 'absolute', 'stateless'])('uses ordered pixels or real FF
   const movie = await prepareVideo(host, { ...snapshot, model: { ...snapshot.model, source: '<p>' + mode + '</p>' } },
     { ...settings, duration: 6, fps: 10, audio: false }, signal, tmpdir())
   try {
-    if (mode === 'accumulate') {
+    if (mode !== 'stateless') {
       expect([...streams.keys()]).toEqual(['picture.mp4'])
-      expect(streams.get('picture.mp4')).toEqual(Array.from({ length: 60 }, (_, i) => i + 1))
+      if (mode === 'accumulate')
+        expect(streams.get('picture.mp4')).toEqual(Array.from({ length: 60 }, (_, i) => i + 1))
+      else
+        expect(streams.get('picture.mp4')).toEqual(Array.from({ length: 60 }, (_, i) => i))
     } else {
       expect([...streams.keys()].sort()).toEqual(['part-0.mp4', 'part-1.mp4'])
       expect([...streams.get('part-0.mp4')!, ...streams.get('part-1.mp4')!]).toEqual(Array.from({ length: 60 }, (_, i) => i))

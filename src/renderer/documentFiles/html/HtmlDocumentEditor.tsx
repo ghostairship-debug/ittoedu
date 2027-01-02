@@ -5,6 +5,7 @@ import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { htmlPreviewBindingVersion, type HtmlDevelopmentStatus, type HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
 import { PlainTextDocumentEditor, type PlainTextDocumentEditorHandle, type PlainTextSourceRange } from '../PlainTextDocumentEditor'
 import { HtmlPreviewPane } from './HtmlPreviewPane'
+import type { TimelineFlushResult } from './HtmlTimelineBar'
 import type { InlineTextHistory } from '../../ui/CanvasPlainTextEditor'
 import { useHtmlDevelopmentService } from './HtmlDevelopmentService'
 import { useHtmlPortableExport } from './HtmlPortableExport'
@@ -88,6 +89,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
   const [retry, setRetry] = useState(0)
   const sourceEditor = useRef<PlainTextDocumentEditorHandle>(null)
   const programInput = useRef<(() => Promise<boolean>) | null>(null)
+  const timelineInput = useRef<(() => Promise<TimelineFlushResult>) | null>(null)
   const composing = useRef(false)
   const latestRevision = useRef(committed.revision); latestRevision.current = committed.revision
   const [target, setTarget] = useState<EditorTarget | null>(null)
@@ -146,6 +148,14 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     const captured = inputOwner.current
     if (programInput.current && !await programInput.current())
       return { ready: false, source: latestSource.current, issue: '程序数据尚未应用，已保留输入。' }
+    if (timelineInput.current) {
+      const flushed = await timelineInput.current()
+      if (!flushed.ok) return { ready: false, source: latestSource.current, issue: flushed.issue }
+      if (flushed.source !== undefined) {
+        latestSource.current = flushed.source
+        latestCommittedSource.current = flushed.source
+      }
+    }
     for (;;) {
       if (composing.current) return { ready: false, source: latestSource.current, issue: '请先完成当前文字输入。' }
       const current = pendingSource(), drafts = textDrafts.read(), revision = latestRevision.current
@@ -366,7 +376,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     <div className="html-document-editor__preview" hidden={mode !== 'preview'}>
       {lease ? <HtmlPreviewPane onOpenDocument={onOpenDocument} lease={lease} liveDraft={liveDraft} committed={committed} analysis={analysis} tabId={tabId} textDrafts={textDrafts} active={active && mode === 'preview'} viewPosition={viewPosition}
         documents={documents} target={target} insertedFigure={insertedFigure} onTargetChange={mode === 'preview' ? selectTarget : undefined}
-        onInlineDraftChange={setInlineDraftId} onInlineHistoryChange={onInlineHistoryChange} programInput={programInput}
+        onInlineDraftChange={setInlineDraftId} onInlineHistoryChange={onInlineHistoryChange} programInput={programInput} timelineInput={timelineInput}
         sourceOpen={active && mode === 'source'}
         onModuleEdit={edited => { modules.set(edited.documentId, edited); modulesChanged() }}
         onScriptUpdate={updateScript}

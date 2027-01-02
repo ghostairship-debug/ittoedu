@@ -147,14 +147,17 @@ async function captureFrame(contents: WebContents, rect: Electron.Rectangle, sig
   return contents.capturePage(rect, { stayAwake: true })
 }
 
-// An absolute renderer can draw the parent without replaying its timers.
-// Only a complete scene without embedded timelines can skip earlier ticks.
+// Only an explicitly stateless complete scene without embedded timelines can
+// jump directly to arbitrary instants or split frames across parallel workers.
 async function reviewMode(main: Electron.WebFrameMain, signal: AbortSignal) {
   return runFrameScript(main, `(() => {
     const clock = ${clock}
-    const absolute = !!clock?.playbackRenderer()
-    return { absolute, direct: absolute && !clock.hasScenes() }
-  })()`, signal) as Promise<{ absolute: boolean; direct: boolean }>
+    const stage = window[Symbol.for('guoling.playback.stage')]
+    const hasScenes = !!clock?.hasScenes()
+    const stateless = stage?.renderMode === 'stateless'
+    const absolute = !!clock?.playbackRenderer() && stateless
+    return { absolute, direct: absolute && !hasScenes, hasScenes }
+  })()`, signal) as Promise<{ absolute: boolean; direct: boolean; hasScenes: boolean }>
 }
 
 // On the first cut, fill gaps in the author's selection with small images
@@ -271,19 +274,55 @@ export async function samplePageFrames(host: DocumentHostService, snapshot: Docu
         await fitStage(win.webContents, timing, warnings, signal)
       }
     }
-    const { absolute, direct } = await reviewMode(main, signal)
+    const { absolute, direct, hasScenes } = await reviewMode(main, signal)
     const extra = timing?.dialogue && absolute ? speechReviewTimes(seconds, await runFrameScript(main,
       `Array.from(document.querySelectorAll('audio[data-video-track="speech"][data-at]'),
           clip => [Number(clip.dataset.at), clip.duration || Number(clip.dataset.length)])`, signal) as [number, number][], timing.duration) : []
     const motion = timing?.motion ? motionReviewTimes(seconds, timing) : []
     const chosen = new Set([...reviewClockSteps(seconds, timing, true)].map(step => step.seconds))
-    // Absolute films accept arbitrary instants. A stateful page still needs
-    // the intervening movie ticks and reports the actual sampled timestamps.
+    // Only explicit stateless scenes skip ticks. Stateful and default films
+    // advance sequentially from t=0 through the exact movie tick schedule.
     const steps = observation && direct
       ? [...seconds].sort((a, b) => a - b).map(seconds => ({ seconds, capture: true }))
-      : reviewClockSteps([...seconds, ...extra, ...motion], timing, direct)
-    for (const step of steps) {
+      : [...reviewClockSteps([...seconds, ...extra, ...motion], timing, direct)]
+    let batchSkip = !direct && !hasScenes
+    for (let i = 0; i < steps.length; i++) {
+      const step = steps[i]!
       signal.throwIfAborted()
+      if (!step.capture && batchSkip) {
+        let stop = i
+        while (stop < steps.length && !steps[stop]!.capture && stop - i < 24) stop++
+        if (stop - i > 1) {
+          const times = steps.slice(i, stop).map(s => s.seconds)
+          try {
+            const res = await runFrameScript(main, `(async () => {
+              const clock = ${clock}
+              const list = ${JSON.stringify(times)}
+              let pending = false
+              for (let k = 0; k < list.length; k++) {
+                const out = await clock.step(list[k])
+                if (out?.pendingMedia) pending = true
+                if (window.frames.length) return { k, pending }
+              }
+              return { pending }
+            })()`, signal) as { k?: number; pending: boolean }
+            if (res.pending) warnings.add('部分视频帧未能及时解码，请检查嵌入的视频。')
+            if (res.k !== undefined) {
+              batchSkip = false
+              i += res.k
+              await sample(win.webContents, steps[i]!.seconds, warnings, signal, false, false, false, true)
+            } else {
+              i = stop - 1
+            }
+            continue
+          } catch (error) {
+            signal.throwIfAborted()
+            if (!observation) throw error
+            errors.add(`${step.seconds} 秒取帧失败，${error instanceof Error ? error.message : String(error)}`)
+            break
+          }
+        }
+      }
       let time: number | undefined
       try {
         time = await sample(win.webContents, step.seconds, warnings, signal, false, direct ? 'inline' : step.capture, absolute)
@@ -362,7 +401,7 @@ export async function samplePageFrames(host: DocumentHostService, snapshot: Docu
 // If the page mounts a child, finish that same tick there and resume normally.
 async function advanceSound(contents: WebContents, total: number, fps: number, warnings: Set<string>,
   signal: AbortSignal, progress: (i: number) => void) {
-  let batch = total > 1 && (await reviewMode(contents.mainFrame, signal)).direct
+  let batch = total > 1 && !(await reviewMode(contents.mainFrame, signal)).hasScenes
   for (let i = 0; i < total;) {
     signal.throwIfAborted()
     if (i % fps === 0) progress(i)
@@ -632,11 +671,8 @@ export function parallelSegmentCount(frames: number, cores = cpus().length) {
   return Math.max(1, Math.min(Math.floor(frames / 30), Math.floor(cores / 2), 3))
 }
 
-export async function canRenderSegmentsInParallel(mode: string, probe: (sequential: boolean) => Promise<string>) {
-  if (mode === 'stateless') return true
-  if (mode !== 'absolute') return false
-  const reference = await probe(true)
-  return !!reference && reference === await probe(false)
+export async function canRenderSegmentsInParallel(mode: string, _probe?: (sequential: boolean) => Promise<string>) {
+  return mode === 'stateless'
 }
 
 // Cancel sibling windows/encoders on the first failure, but wait for their
@@ -719,28 +755,15 @@ export async function prepareVideo(host: DocumentHostService, snapshot: Document
       })
     const capture = prepared(async (win, rect, stage) => {
       const main = win.webContents.mainFrame
-      if (!page || !stage?.assetsReady || original || pictures?.comparing || !(await reviewMode(main, rendering)).direct)
+      if (!page || !stage?.assetsReady || original || pictures?.comparing)
         return sequential(win, rect, stage)
+      const modeInfo = await reviewMode(main, rendering)
+      if (modeInfo.hasScenes) return sequential(win, rect, stage)
       const timed = input.audio && await runFrameScript(main,
         "!!document.querySelector('audio[data-at]') && !document.querySelector('video,audio:not([data-at])')", rendering)
       if (input.audio && !stage.parallelAudio && !timed) return sequential(win, rect, stage)
-      let segments = parallelSegmentCount(count)
-      // Use two fresh clocks at the first real split. The main clock stays
-      // untouched so a failed probe falls back to the exact frame-zero path.
-      if (segments > 1) {
-        const tick = Math.floor(count / segments)
-        const probe = (ordered: boolean) => withCapturedVideo(page, rendering, prepared(async (copy, area, info) => {
-          if (!info?.assetsReady) return ''
-          const contents = copy.webContents
-          if (ordered) await advanceSound(contents, tick, input.fps, warnings, rendering, () => {})
-          await sample(contents, tick / input.fps, warnings, rendering, false, 'inline', false, false, 0)
-          const image = await captureFrame(contents, area, rendering)
-          if (image.isEmpty() || contents.mainFrame.framesInSubtree.length !== 1) return ''
-          return createHash('sha256').update(image.toBitmap()).digest('hex')
-        }))
-        try { if (!await canRenderSegmentsInParallel(stage.renderMode, probe)) segments = 1 }
-        catch { rendering.throwIfAborted(); segments = 1 }
-      }
+      // Only explicitly stateless scenes without embedded timelines split frames in parallel.
+      const segments = modeInfo.direct ? parallelSegmentCount(count) : 1
       if (segments === 1 && !input.audio) return sequential(win, rect, stage)
       const silent = { ...input, audio: false }
       const frames = async () => {

@@ -272,7 +272,12 @@ function film(duration: number, render: (seconds: number, progress: number) => v
       position = seconds
       await draw(seconds)
       if (seconds >= duration) clock.filmFrame = undefined
-      if (!recorder || recorder.reviewFilm || cuesScheduled) return
+      if (!recorder) return
+      if (recorder.reviewFilm) {
+        for (const clip of clips) recorder.reviewFilm(clip.audio, clip.at, () => start(clip, Math.max(0, clip.at)))
+        return
+      }
+      if (cuesScheduled) return
       cuesScheduled = true
       for (const clip of clips) {
         const delay = clip.at - seconds

@@ -217,9 +217,11 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
     }
   }
 
-  async function finish(startedAt?: number): Promise<FramePlan> {
+  async function finish(startedAt?: number, overrideDuration?: number): Promise<FramePlan> {
+    const effectiveDuration = typeof overrideDuration === 'number' && Number.isFinite(overrideDuration) && overrideDuration > 0
+      ? overrideDuration : duration
     const origin = clock ? -(clock.offset || 0) : (startedAt! - performance.timeOrigin) / 1000
-    const end = origin + duration
+    const end = origin + effectiveDuration
     if (cues) cues.finish()
     else await clock?.finishAudio(end)
     finished = true
@@ -334,7 +336,7 @@ function speechFades(sorted: SpeechSpan[]) {
   return ducks
 }
 
-async function prepareAudio(frames: readonly WebFrameMain[], signal?: AbortSignal, startedAt?: number) {
+async function prepareAudio(frames: readonly WebFrameMain[], signal?: AbortSignal, startedAt?: number, duration?: number) {
   let played = false
   const warnings = new Set<string>()
   const contributors: WebFrameMain[] = []
@@ -344,7 +346,7 @@ async function prepareAudio(frames: readonly WebFrameMain[], signal?: AbortSigna
   for (const frame of frames) {
     signal?.throwIfAborted()
     try {
-      const plan = await runFrameScript(frame, `${exporter}?.finish(${startedAt})`, signal) as FramePlan | undefined
+      const plan = await runFrameScript(frame, `${exporter}?.finish(${startedAt}, ${duration})`, signal) as FramePlan | undefined
       timedOnly &&= !!plan?.timedOnly
       if (plan?.played) played = true
       if (plan?.audio) {
@@ -408,7 +410,8 @@ async function sampleLevels({ read, played, plan }: Awaited<ReturnType<typeof pr
 /** Sample the same post-gain graph as the movie, only at the chosen instants. */
 export async function listenVideoAudio(frames: readonly WebFrameMain[], seconds: number[], duration: number,
   signal: AbortSignal) {
-  return sampleLevels(await prepareAudio(frames, signal), seconds, duration, signal)
+  const windowEnd = seconds.length ? Math.min(duration, Math.max(...seconds) + listenRadius) : duration
+  return sampleLevels(await prepareAudio(frames, signal, undefined, windowEnd), seconds, duration, signal)
 }
 
 /** Interleaved stereo f32le for FFmpeg. Only the export's own frames contribute. */
