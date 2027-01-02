@@ -348,7 +348,7 @@ function workerProjection(value: unknown) {
   return { ...value, data }
 }
 
-function isolatedDependencyOutput(state: WorkflowState, id: string, sources: ReadonlyMap<string, ExecutionRunRecord>, recipient?: string): unknown {
+export function isolatedDependencyOutput(state: WorkflowState, id: string, sources: ReadonlyMap<string, ExecutionRunRecord>, recipient?: string): unknown {
   const value = workflowOutputValue(state, id, sources)
   const node = state.definition.nodes.find(candidate => candidate.id === id)
   if (recipient && node?.kind === 'worker') return workerProjection(value)

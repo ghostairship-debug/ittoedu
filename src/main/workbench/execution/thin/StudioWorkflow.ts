@@ -18,7 +18,7 @@ import type { ExecutionRunRecord } from '../../../../shared/workbench/execution'
 import type { ToolResult } from '../../../../shared/workbench/tools'
 import { LangGraphWorkflowHost } from '../LangGraphWorkflowHost'
 import { createWorkflow, resolveWorkflowInput } from '../workflowGraph'
-import { isolatedWorkflowHandoff, settleWorkflowTool, workflowOutputValue, workflowToolRecord, workflowUnfinished } from '../workflowExecution'
+import { isolatedDependencyOutput, isolatedWorkflowHandoff, settleWorkflowTool, workflowOutputValue, workflowToolRecord, workflowUnfinished } from '../workflowExecution'
 import { libraryInputSchema, libraryTool, resolveLibraryWorkflow, resolvePinnedStudioPlan, studioDeliveryReport,
   type Discovery } from '../studioExecution'
 import { prepareWorkflowMaterials, selectedWorkflowItems } from '../workspaceWorkflowMaterials'
@@ -248,7 +248,8 @@ async function reconcileStudioWorkflow(options: ThinExecutionEngineOptions, log:
 type Author = Extract<WorkflowNode, { hostKind: 'author' }>
 function authorPlan({ payload }: Author): Produce {
   const { observation, memory, ...plan } = payload
-  return { ...plan, workflow: observation === 'none' ? 'create' : observation === 'single' ? 'create_review' : 'create_refine' }
+  return { ...plan, action: plan.action ?? 'create', mode: plan.mode ?? 'html',
+    workflow: observation === 'none' ? 'create' : observation === 'single' ? 'create_review' : 'create_refine' }
 }
 
 export async function runStudioWorkflow(options: ThinExecutionEngineOptions, graph: ThinExecutionGraph,
@@ -314,25 +315,45 @@ export async function runStudioWorkflow(options: ThinExecutionEngineOptions, gra
           const brief = isolatedWorkflowHandoff(record, node, sources)
           receipt = await produce(node, brief, graph, host, runId, local, turn)
         } else if (node.kind === 'host' && node.hostKind === 'author') {
-          const dependencies = (node.inputNeeds ?? node.needs)?.map(resolveOutput) ?? []
+          const dependencies = (node.inputNeeds ?? node.needs)?.map(id => isolatedDependencyOutput(workflow, id, sources, node.id)) ?? []
           const context = [turn.context, dependencies.length ? JSON.stringify(dependencies) : ''].filter(Boolean).join('\n')
-          const data = await graph.workflowProduction({ ...turn, instruction: context, context }, authorPlan(node), local, node.id)
-          receipt = { kind: 'read', data }
+          const plan = host.untitledDocument ? { ...authorPlan(node), action: 'edit' as const, save: false } : authorPlan(node)
+          const data = await graph.workflowProduction({ ...turn, instruction: context, context }, plan, local, node.id)
+          const candidates = await Promise.all(data.commits.map(async commit => {
+            const doc = await host.documents.internalAPI.read(commit.documentId)
+            const name = commit.untitled && host.untitledDocument ? host.untitledDocument.suggestedName
+              : host.workspaceRoot ? commit.path.startsWith(host.workspaceRoot)
+                ? commit.path.slice(host.workspaceRoot.length).replace(/^[\\/]/, '').replaceAll('\\', '/') : commit.path
+                : commit.path
+            return { name, text: doc.model.source, revision: doc.revision, documentId: doc.documentId }
+          }))
+          receipt = { kind: 'read', data: { ...data, candidates } }
         } else if (node.kind === 'host' && node.hostKind === 'deliver' && 'author' in node.payload) {
           const authorId = node.payload.author
           const author = definition.nodes.find((n): n is Author => n.id === authorId && n.kind === 'host' && n.hostKind === 'author')
-          const source = resolveOutput(authorId) as { data?: { commits: SourceCommit[]; text?: string } } | undefined
+          const source = resolveOutput(authorId) as { data?: { commits: SourceCommit[]; text?: string; observationIssue?: string } } | undefined
           if (!author || !node.needs?.includes(authorId) || !source?.data?.commits)
             throw new Error('未取得上游作者交稿回执')
-          const { delivery } = await graph.workflowProduction(turn, authorPlan(author), local, authorId,
-            { id: node.id, commits: source.data.commits })
-          if (!delivery) throw new Error('未取得原稿交付回执')
-          const saved = delivery.targets.find(t => t.kind === 'source' && !t.related && t.status === 'delivered')
-          receipt = delivery.status === 'completed' && saved
-            ? { kind: 'read', data: { delivery, text: [source.data.text, '已保存 ' + saved.destination].filter(Boolean).join('\n') } }
-            : { kind: 'error', code: 'delivery-failed', data: delivery,
-                message: [author.payload.reportOnly && source.data.text,
-                  delivery.targets.flatMap(t => t.error ?? []).join('\n') || '未取得原稿交付回执'].filter(Boolean).join('\n') }
+          if (host.untitledDocument && source.data.commits.every(c => c.untitled)) {
+            const delivery = { status: 'completed' as const, missing: [] as const,
+              targets: source.data.commits.map(c => ({ kind: 'source' as const, destination: host.untitledDocument!.suggestedName,
+                revision: c.revision, status: 'delivered' as const })) }
+            receipt = { kind: 'read', data: { delivery, observationIssue: source.data.observationIssue,
+              text: [source.data.text, '已更新当前未保存草稿。'].filter(Boolean).join('\n') } }
+          } else {
+            const { delivery, observationIssue } = await graph.workflowProduction(turn, authorPlan(author), local, authorId,
+              { id: node.id, commits: source.data.commits })
+            if (!delivery) throw new Error('未取得原稿交付回执')
+            const issue = observationIssue ?? source.data.observationIssue
+            const saved = delivery.targets.find(t => t.kind === 'source' && t.status === 'delivered'
+              && (author.payload.action === 'edit' || !t.related))
+            receipt = delivery.status === 'completed' && saved
+              ? { kind: 'read', data: { delivery, ...(issue ? { observationIssue: issue } : {}),
+                  text: [source.data.text, '已保存 ' + saved.destination, issue].filter(Boolean).join('\n') } }
+              : { kind: 'error', code: 'delivery-failed', data: delivery,
+                  message: [author.payload.reportOnly && source.data.text, issue,
+                    delivery.targets.flatMap(t => t.error ?? []).join('\n') || '未取得原稿交付回执'].filter(Boolean).join('\n') }
+          }
         } else if (product) {
           const parent = resolveOutput(node.needs![0]) as { data?: { candidates?: Candidate[] } } | undefined
           const candidates = parent?.data?.candidates ?? []
@@ -376,14 +397,24 @@ export async function runStudioWorkflow(options: ThinExecutionEngineOptions, gra
 function finishWorkflow(log: TurnJournal, sources: Map<string, ExecutionRunRecord>, reason?: string) {
   const { record } = log, workflow = record.workflow!
   const unfinished = workflowUnfinished(workflow)
+  const notices: string[] = []
+  for (const node of workflow.definition.nodes) {
+    const out = workflowOutputValue(workflow, node.id, sources) as { data?: { observationIssue?: string } } | undefined
+    if (out?.data?.observationIssue && !notices.includes(out.data.observationIssue)) notices.push(out.data.observationIssue)
+  }
   if (reason || unfinished.length) {
     workflow.status = 'paused'
-    record.remainingGoal = unfinished.length ? unfinished.map(id => workflow.nodes[id].error ?? reason ?? id) : [reason!]
+    record.remainingGoal = [...(unfinished.length ? unfinished.map(id => workflow.nodes[id].error ?? reason ?? id) : [reason!]), ...notices]
     record.status = 'partial'
     return
   }
   workflow.status = 'completed'
-  record.status = 'completed'
   const report = studioDeliveryReport(workflow, sources, true)
   if (report) record.deliveryReplyIndex = record.messages.push({ role: 'assistant', content: report }) - 1
+  if (notices.length) {
+    record.remainingGoal = notices
+    record.status = 'partial'
+    return
+  }
+  record.status = 'completed'
 }

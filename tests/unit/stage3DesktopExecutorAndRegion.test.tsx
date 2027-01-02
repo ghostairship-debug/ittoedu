@@ -199,7 +199,7 @@ function canvasFixture() {
   return drawImage
 }
 
-it('拖移像素框保留原截图和时刻，可重置，确认只加入草稿，由用户回车提交', async () => {
+it('拖移像素框松手即加入草稿，保留原截图和时刻，绝不自动发送，由用户回车提交', async () => {
   const { draft, executionDesktop, prepareSend } = htmlAssistant()
   const current = preview.htmlPreviewSource
   vi.spyOn(preview, 'htmlPreviewSource').mockImplementation(frame => ({ ...current(frame)!,
@@ -216,12 +216,8 @@ it('拖移像素框保留原截图和时刻，可重置，确认只加入草稿�
     fireEvent.pointerUp(area, { pointerId: 1, clientX: endX, clientY: endY })
   }
   drag(80, 100, 200, 180)
+  // Release after dragging the selection box immediately attaches the move card without clicking a second button.
   drag(90, 110, 160, 190)
-  expect(area.querySelector('[data-moved=true]')).toBeTruthy()
-  fireEvent.click(button('重置目标'))
-  expect(area.querySelector('[data-moved=true]')).toBeNull()
-  drag(90, 110, 160, 190)
-  fireEvent.click(button('引用截图'))
   const region = { time: 3.25, crop: { x: 60, y: 40, width: 120, height: 80 }, moveTarget: { x: 130, y: 120, dx: 70, dy: 80 } }
   await waitFor(() => expect(draft.mock.calls.at(-1)?.[0].attachments?.[0].region).toMatchObject(region))
   expect(prepareSend).not.toHaveBeenCalled()

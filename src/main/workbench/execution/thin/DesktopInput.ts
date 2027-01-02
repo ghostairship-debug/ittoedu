@@ -323,8 +323,10 @@ export class DesktopInput {
     const initial = frozen ? this.options.authorModel?.selection ?? selection : selection
     const mediaCount = (refs: NonNullable<typeof inputContext>['attachments']) =>
       refs.filter(ref => ref.delivery === 'inline' && ref.representationId === 'original-file').length || 1
+    const initialInteractive = !directOutput && !this.singlePass && !this.selectionOnly
+      && (!workflow || workflow.nodes.some(n => n.kind === 'host' && n.hostKind === 'author' || n.kind === 'worker' && !n.singlePass))
     const media = this.referenceMedia = new ReferenceMediaInput(initial, this.signal,
-      !directOutput && !this.singlePass && !this.selectionOnly, !!base.controlled, mediaCount(inputContext?.attachments ?? []))
+      initialInteractive, !!base.controlled, mediaCount(inputContext?.attachments ?? []))
     const compile = async (consumer: ModelSelection, reader: ReferenceMediaInput, attachments = inputContext!.attachments) => {
       const compiled = await compiler!.compile({ input: { ...inputContext!, attachments,
         ...(frozen ? { instruction: '', context: [] } : { instruction }) }, selection: consumer, tools: [],
@@ -345,23 +347,24 @@ export class DesktopInput {
       ? await compile(initial, media) : undefined
     const { compiled, userParts } = first ?? {}
     if (inputContext?.attachments.length && compiler && !singlePass) {
-      const key = (model: ModelSelection, refs: typeof inputContext.attachments) => JSON.stringify([
+      const key = (model: ModelSelection, refs: typeof inputContext.attachments, interactive: boolean) => JSON.stringify([
         effectiveModelProtocol(model), videoInputRoute(model), supportsWavInput(model), model.connection.capabilities.vision,
-        model.connection.capabilities.tools, model.contextWindow, refs.map(ref => inputContext.attachments.indexOf(ref)),
+        model.connection.capabilities.tools, model.contextWindow, interactive, refs.map(ref => inputContext.attachments.indexOf(ref)),
       ])
       const projections = new Map<string, ReturnType<typeof compile>>()
-      if (first) projections.set(key(initial, inputContext.attachments), Promise.resolve(first))
-      this.projectReferences = async (consumer, scope) => {
+      if (first) projections.set(key(initial, inputContext.attachments, initialInteractive), Promise.resolve(first))
+      this.projectReferences = async (consumer, scope, interactive = true) => {
         const refs = scope ? inputContext.attachments.filter(ref => scope.includes(ref)) : inputContext.attachments
         if (!refs.length) return { userParts: undefined, tools: [] }
-        const id = key(consumer, refs)
+        const allowInteractive = interactive && !directOutput && !this.singlePass && !this.selectionOnly
+        const id = key(consumer, refs, allowInteractive)
         let pending = projections.get(id)
         if (!pending) {
-          pending = compile(consumer, media.forConsumer(consumer, mediaCount(refs)), refs)
+          pending = compile(consumer, media.forConsumer(consumer, mediaCount(refs), allowInteractive), refs)
           projections.set(id, pending)
         }
         const projection = await pending
-        return { userParts: projection.userParts, tools: projection.reader.tools() }
+        return { userParts: projection.userParts, tools: allowInteractive ? projection.reader.tools() : [] }
       }
     }
     record.initialPayload = compiled?.manifest

@@ -4,7 +4,7 @@ import { workflowLibraryRequestSchema } from './workflowLibrary'
 import { executionFileContextSchema, officeOnlySchema, type ExecutionFileContext } from './fileContext'
 import { acpDesktopRequestSchema, type AcpDesktopRequest, type AcpDesktopResult, type AcpSendInput, type AcpSnapshotEvent } from './acpDesktop'
 import { z } from 'zod'
-import { validHomePath, draftTargetSchema, executionAdvancementModeSchema, type ExecutionAdvancementMode, type ConversationElementScope, type ConversationRecord, type WorkspaceRecord } from './conversations'
+import { validHomePath, conversationDefaultWorkflowSchema, draftTargetSchema, executionAdvancementModeSchema, type ConversationDefaultWorkflow, type ExecutionAdvancementMode, type ConversationElementScope, type ConversationRecord, type WorkspaceRecord } from './conversations'
 import { executionDirectOutputs, type ExecutionDirectOutput, type ExecutionContentOutput, type ExecutionOrchestration, type ExecutionRunRecord } from './execution'
 import type { ExecutionEventSearchInput, ExecutionEventSearchPage, ExecutionBlobRef, ExecutionEvent, ExecutionEventPage, ExecutionProjection } from './executionEvents'
 import type { EditEvent, EditSessionSnapshot } from './editSession'
@@ -181,6 +181,7 @@ export const executionDesktopRequestSchema = z.discriminatedUnion('type', [
     element: z.object({ kind: z.literal('element'), documentId: id, label: z.string().min(1) }).strict().optional() }).strict(),
   z.object({ type: z.literal('set-conversation-home'), ...identity, home: conversationHomeSchema.nullable() }).strict(),
   z.object({ type: z.literal('set-advancement-mode'), ...identity, advancementMode: executionAdvancementModeSchema }).strict(),
+  z.object({ type: z.literal('set-default-workflow'), ...identity, defaultWorkflow: conversationDefaultWorkflowSchema.nullable() }).strict(),
   z.object({ type: z.literal('conversation'), ...identity }).strict(),
   z.object({ type: z.literal('open-reply-html'), ...identity, runId: id, source: z.string().min(1) }).strict(),
   z.object({ type: z.literal('prepare-documents'), ...identity, documents: z.array(executionDocumentReferenceSchema), permission: executionPermissionModeSchema.optional(),
@@ -361,6 +362,7 @@ export interface ExecutionDesktopAPI {
   /** Where a conversation belongs (Owner 2026-09-24); advisory metadata that never changes its revision. */
   setConversationHome?(input: { workspaceId: string; conversationId: string; home: ConversationHomeInput | null }): Promise<ConversationRecord>
   setAdvancementMode?(input: { workspaceId: string; conversationId: string; advancementMode: ExecutionAdvancementMode }): Promise<ConversationRecord>
+  setDefaultWorkflow?(input: { workspaceId: string; conversationId: string; defaultWorkflow: ConversationDefaultWorkflow | null }): Promise<ConversationRecord>
   conversation(workspaceId: string, conversationId: string): Promise<ConversationRecord | null>
   draft(input: Omit<ExecutionSendInput, 'submissionId' | 'mode' | 'advancementMode' | 'orchestration' | 'directOutput'> & Pick<ConversationRecord, 'draftTarget'>): Promise<ConversationRecord>
   renameConversation(input: { workspaceId: string; conversationId: string; expectedRevision: number; title: string }): Promise<ConversationRecord>

@@ -10,18 +10,18 @@ import { DesktopOperationError } from '../errors'
 
 // Built-ins are opt-in, just like private recipes. Only personal copies and stars live in SQLite.
 const presets = [
-  ['none', '快速创作', '直接创作并保存可编辑网页', '需求明确，先拿到可用初稿', '只读参考输入，不看成稿画面'],
-  ['single', '成稿核查一次', '交稿后集中核查画面', '需要核对布局或关键时刻', '集中查看一次成稿画面'],
+  ['none', '快速创作', '直接创作或续改可编辑作品', '需求明确，先拿到可用结果', '只读参考输入，不看成稿画面'],
+  ['single', '成稿核查一次', '交稿后集中核查一次画面', '需要核对布局或关键时刻', '集中查看一次成稿画面'],
   ['multi', '边做边看', '分步制作，按需复看修改效果', '需要反复调整视觉或交互', '可按需多次查看当前稿'],
 ] as const
 function builtins(): WorkflowLibraryItem[] {
   return presets.map(([observation, name, summary, whenToUse, view]) => ({
     id: 'builtin:' + observation, revision: 1, updatedAt: 0, builtin: true,
-    summary, whenToUse, observation: view, input: '创作要求，可附参考材料', output: '可编辑 HTML',
+    summary, whenToUse, observation: view, input: '创作或修改要求，可附参考材料', output: '可编辑作品（网页/动画/工程）',
     aliases: [], inputs: [], outputs: ['nauthor'], enabled: false, favorite: false, replaceBrief: true,
-    plan: { name, brief: '', nodes: [{ id: 'nauthor', kind: 'html', label: '网页原稿', needs: [], deliver: true,
-      task: '根据共同要求制作完整的可编辑 HTML，完成时交稿。',
-      author: { action: 'create', mode: 'html', observation, memory: 'work' } }] },
+    plan: { name, brief: '', nodes: [{ id: 'nauthor', kind: 'html', label: '作品原稿', needs: [], deliver: true,
+      task: '根据本次要求制作或修订完整的可编辑作品，完成时交稿。',
+      author: { observation, memory: 'work' } }] },
   }))
 }
 

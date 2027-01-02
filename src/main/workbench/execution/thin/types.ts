@@ -112,9 +112,11 @@ export interface ThinHost {
   authorizeImageReference?(file: string): Promise<void>
   samplePageFrames?: import('../hostObserveService').FrameSampler
   mainTools?: import('@earendil-works/pi-agent-core').AgentTool<object, unknown>[]
-  projectReferences?(selection: ModelSelection, scope?: ThinHost['attachments']): Promise<{
+  projectReferences?(selection: ModelSelection, scope?: ThinHost['attachments'], interactive?: boolean): Promise<{
     userParts: ThinRun['userParts']; tools: NonNullable<ThinHost['mainTools']>
   }>
+  lockedWorkflow?: import('../../../../shared/workbench/studioPlan').StudioPlan
+  untitledDocument?: { documentId: string; suggestedName: string; epoch: string; revision: number }
   mediaTools?(runId: string): import('@earendil-works/pi-agent-core').AgentTool<object, unknown>[]
   missingToolError?(name: string): Extract<ToolResult, { kind: 'error' }> | undefined
   selectionOnly?: boolean

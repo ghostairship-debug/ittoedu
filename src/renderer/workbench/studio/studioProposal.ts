@@ -46,7 +46,7 @@ export function boardProposal(reply: string, plan: StudioPlan, sent: string, cur
     if (!next.singlePass) delete next.singlePass
     for (const field of ['deliver', 'inputNeeds'] as const) if (next[field] === null) delete next[field]
     if (author === null || patch.singlePass) delete next.author
-    if (mode) next.author = { mode: 'html', action: 'create', memory: 'work', ...next.author, observation: mode }
+    if (mode) next.author = { memory: 'work', ...next.author, observation: mode }
     const parsed = studioNodeSchema.parse(next)
     if (parsed.author && (parsed.kind !== 'html' || parsed.singlePass || parsed.materials)) throw new Error('连续作者需要独立的网页节点')
     nodes.set(id, parsed)

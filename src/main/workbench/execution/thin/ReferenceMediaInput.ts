@@ -88,8 +88,8 @@ export class ReferenceMediaInput {
     this.canRead = interactive && !controlled && selection.connection.capabilities.tools !== 'unsupported'
   }
 
-  forConsumer(selection: ModelSelection, mediaCount = this.mediaCount) {
-    return new ReferenceMediaInput(selection, this.signal, true, this.controlled, mediaCount, this.sources)
+  forConsumer(selection: ModelSelection, mediaCount = this.mediaCount, interactive = true) {
+    return new ReferenceMediaInput(selection, this.signal, interactive, this.controlled, mediaCount, this.sources)
   }
 
   async dispose() {

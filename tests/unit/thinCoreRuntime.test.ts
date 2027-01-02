@@ -308,25 +308,24 @@ it('delivers a dirty current document through real save and export with no autho
   expect(await fs.readFile(f.file('copy.html'), 'utf8')).toBe(edited)
 })
 
-it('sends workspace facts with the first HTML request and repairs a failed done write in the same author node', async () => {
+it('sends workspace facts with the first HTML request and repairs a failed done write via unified fast technical repair', async () => {
   const broken = '<script type="application/json">{"x":1}</script><script type="module">\nconst x = ;</script>'
   const model = script([call('produce', { ...create, mode: 'html' })],
     [call('write', { to, text: broken, done: true })],
     [call('patch', { to, changes: [{ old: 'x = ;', text: 'x = 7;' }], done: true })])
   const f = await fixture(model)
-  expect(await f.graph().run(start())).toMatchObject({ status: 'completed', repairRounds: 0 })
-  expect(f.nodes).toEqual(['main_session', 'author', 'host_deliver'])
+  expect(await f.graph().run(start())).toMatchObject({ status: 'completed', repairRounds: 1 })
+  expect(f.nodes).toEqual(['main_session', 'author', 'host_deliver', 'author', 'host_deliver'])
   expect(model.requests).toHaveLength(3)
   const first = model.requests[1]
   expect(first.messages.at(-1)?.content).toContain('工作区根目录：[]')
   expect(first.messages.at(-1)?.content).toContain('目标文件 "index.html" 新建（尚未存在）')
   expect(first.tools?.map(t => t.name)).toEqual(['read', 'write', 'patch', 'image'])
   expect(model.requests[2].tools).toEqual(first.tools)
-  const receipt = JSON.parse(String(model.requests[2].messages.at(-1)?.content))
-  expect(receipt.checks.syntaxErrors).toEqual([expect.stringMatching(/script #2: SyntaxError: .*\(2:10\)/)])
+  expect(String(model.requests[2].messages.at(-1)?.content)).toContain('SyntaxError')
   const history = await f.authors.load('c', 'work')
   const results = history.messages.filter(m => m.role === 'toolResult')
-  expect(results[0].details).toMatchObject({ done: false })
+  expect(results[0].details).toMatchObject({ done: true, syntaxError: true })
   expect(results[1].details).toMatchObject({ done: true })
   expect(JSON.stringify(results[1].content)).not.toContain('checks')
   expect(await fs.readFile(f.file(), 'utf8')).toContain('x = 7;')

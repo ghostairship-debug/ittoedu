@@ -1747,6 +1747,10 @@ export class ExecutionDesktopService {
           if (active && !active.input.directOutput) await this.engine.steer(active.runId, randomUUID(), `用户在输入区选择推进方式：${input.advancementMode}。`, input.advancementMode)
           return this.conversations.setAdvancementMode(input)
         })
+        case 'set-default-workflow': return await this.serial(input.conversationId, async () => {
+          await this.required(input.workspaceId, input.conversationId)
+          return this.conversations.setDefaultWorkflow(input)
+        })
         case 'conversation': return await this.serial(input.conversationId, () => this.conversations.readConversation(input))
         case 'open-reply-html': return await this.serial(input.conversationId, async () => {
           const conversation = await this.required(input.workspaceId, input.conversationId)

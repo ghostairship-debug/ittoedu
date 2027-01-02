@@ -17,6 +17,8 @@ import {
   type ReleasedConversationReferences,
   type WorkspaceRecord,
   rebaseHome,
+  conversationDefaultWorkflowSchema,
+  type ConversationDefaultWorkflow,
   executionAdvancementModeSchema,
   type ExecutionAdvancementMode,
   validConversationElement,
@@ -72,6 +74,7 @@ function validConversation(value: unknown, conversationId: string): value is Con
     && (item.home === undefined || validConversationHome(item.home))
     && (item.element === undefined || validConversationElement(item.element))
     && (item.advancementMode === undefined || executionAdvancementModeSchema.safeParse(item.advancementMode).success)
+    && (item.defaultWorkflow === undefined || conversationDefaultWorkflowSchema.safeParse(item.defaultWorkflow).success)
     && validRevision(item.revision) && validTime(item.createdAt) && validTime(item.updatedAt)
 }
 function emptyState(): ConversationStoreState { return { schemaVersion: CONVERSATION_STORE_SCHEMA_VERSION, workspaces: {}, conversations: {} } }
@@ -269,6 +272,19 @@ export class ConversationStore {
       const state = await this.readState(), previous = this.conversation(state, input.workspaceId, input.conversationId)
       if (previous.advancementMode === mode) return clone(previous)
       const next = { ...previous, advancementMode: mode, updatedAt: this.now() }
+      state.conversations[next.conversationId] = next
+      await this.writeState(state)
+      return clone(next)
+    })
+  }
+  setDefaultWorkflow(input: { workspaceId: string; conversationId: string; defaultWorkflow: ConversationDefaultWorkflow | null }): Promise<ConversationRecord> {
+    return this.serial(async () => {
+      const ref = input.defaultWorkflow === null ? undefined : conversationDefaultWorkflowSchema.parse(input.defaultWorkflow)
+      const state = await this.readState(), previous = this.conversation(state, input.workspaceId, input.conversationId)
+      if (JSON.stringify(previous.defaultWorkflow) === JSON.stringify(ref)) return clone(previous)
+      const next: ConversationRecord = { ...previous, updatedAt: this.now() }
+      if (ref) next.defaultWorkflow = ref
+      else delete next.defaultWorkflow
       state.conversations[next.conversationId] = next
       await this.writeState(state)
       return clone(next)

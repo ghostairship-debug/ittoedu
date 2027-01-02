@@ -3,13 +3,13 @@ import { createPortal } from 'react-dom'
 import { useWorkbenchSurface } from '../../lessonWorkspace/view/WorkbenchSurface'
 import { StudioPopover, StudioToolbar } from './StudioToolbar'
 import { ChevronDown, PanelRight, Copy, Download, Ellipsis, FilePlus2, Hand, ListPlus, MessageSquarePlus, Play, Plus, Redo2, Trash2, Undo2, Upload, X, Library, Scan, BookmarkPlus } from 'lucide-react'
-import { acceptsStudioInput, compileStudioPlan, freezeStudioSubmission, isStudioFile, isStudioSource, studioDeliveryName, studioDeliverySelection, studioNodeSchema,
+import { acceptsStudioInput, compileStudioPlan, freezeStudioSubmission, isStudioFile, isStudioSource, matchesStudioTarget, studioDeliveryName, studioDeliverySelection, studioLevels, studioNodeSchema,
   studioPlanSchema, studioInstruction, studioKinds, studioLabels, studioRequiresWrite, studioSinglePass,
   type StudioNode, type StudioPlan } from '../../../shared/workbench/studioPlan'
 import type { WorkflowState } from '../../../shared/workbench/workflow'
 import { FitRow } from '../../ui/FitRow'
 import { DismissibleError } from '../../ui/DismissibleError'
-import { arrange, blankBoard, collectionSchema, connect, copyNodes, forgetEditedOrigins, makeBoard, makeNode, readBoard, removeSelection, researchPlan, studioNodeLabels, workflowItems, type Board, type BoardSelection, type StudioCollection } from './board'
+import { arrange, blankBoard, collectionSchema, connect, copyNodes, forgetEditedOrigins, makeBoard, makeNode, readBoard, removeSelection, researchPlan, setInputNeed, studioNodeLabels, workflowItems, type Board, type BoardSelection, type StudioCollection } from './board'
 import { WorkflowShelf } from './WorkflowShelf'
 import { exampleBoard } from './boardExamples'
 import { kindIcon, StudioCanvas } from './StudioCanvas'
@@ -52,22 +52,52 @@ interface Props {
   onPlanOpened?(): void
   usage?: ReactNode
 }
-function restore(key: string): { data: StudioCollection; blocked: boolean; text?: string } {
-  const empty = (blocked: boolean) => ({
-    data: { active: 'local', items: [{ id: 'local', board: blankBoard() }] }, blocked,
+function restore(key: string): { data: StudioCollection; blocked: boolean; text?: string; repaired?: boolean; notice?: string } {
+  const empty = (blocked: boolean, notice?: string) => ({
+    data: { active: 'local', items: [{ id: 'local', board: blankBoard() }] }, blocked, notice,
   })
   try {
     const text = localStorage.getItem(key)
-    if (text) {
-      const data = collectionSchema.parse(JSON.parse(text))
-      data.items.forEach(entry => { entry.board = readBoard(entry.board) })
-      if (!data.items.some(item => item.id === data.active)) throw new Error('Missing board')
-      return { data, blocked: false, text }
+    if (!text) return empty(false)
+    const raw = JSON.parse(text) as { active?: unknown; items?: unknown }
+    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items) || !raw.items.length) return empty(true)
+    const items: StudioCollection['items'] = []
+    let repaired = 0, skipped = 0
+    for (const entry of raw.items) {
+      if (!entry || typeof entry !== 'object' || typeof (entry as { id?: unknown }).id !== 'string') { skipped++; continue }
+      const id = (entry as { id: string }).id
+      const candidate = (entry as { board?: unknown }).board
+      try {
+        items.push({ id, board: readBoard(candidate) })
+      } catch {
+        // Recover boards whose only schema defect is a stale targetFile extension after kind change.
+        const fixed = candidate && typeof candidate === 'object' && 'plan' in candidate
+          && (candidate as { plan?: { nodes?: unknown } }).plan?.nodes && Array.isArray((candidate as { plan: { nodes: unknown[] } }).plan.nodes)
+          ? {
+            ...(candidate as Record<string, unknown>),
+            plan: {
+              ...(candidate as { plan: Record<string, unknown> }).plan,
+              nodes: (candidate as { plan: { nodes: Record<string, unknown>[] } }).plan.nodes.map(n =>
+                n && typeof n === 'object' && typeof n.targetFile === 'string' && typeof n.kind === 'string'
+                  && !matchesStudioTarget({ kind: n.kind, targetFile: n.targetFile })
+                  ? { ...n, targetFile: undefined } : n),
+            },
+          } : undefined
+        try {
+          if (!fixed) throw new Error('unrecoverable')
+          items.push({ id, board: readBoard(fixed) })
+          repaired++
+        } catch { skipped++ }
+      }
     }
+    if (!items.length) return empty(true)
+    const active = typeof raw.active === 'string' && items.some(item => item.id === raw.active) ? raw.active : items[0].id
+    const notice = skipped ? `有 ${skipped} 份本地画布无法解析，已保留其余有效画布与原始本地数据。`
+      : repaired ? '已自动清理旧画布中不兼容的文件名后缀并恢复画布。' : undefined
+    return { data: { active, items }, blocked: skipped > 0, text, repaired: repaired > 0, notice }
   } catch {
     return empty(true)
   }
-  return empty(false)
 }
 
 export default function WorkflowStudio(props: Props) {
@@ -76,7 +106,7 @@ export default function WorkflowStudio(props: Props) {
   const [initial] = useState(() => restore(key))
   const [data, setData] = useState<StudioCollection>(initial.data)
   const saved = useRef(initial.text ?? null)
-  const [storageError, setStorageError] = useState('')
+  const [storageError, setStorageError] = useState(initial.notice ?? '')
   const [section, setSection] = useState<StudioSection>(props.initialSection ?? 'board')
   const [localTabs, setVisited] = useState<StudioSection[]>([section])
   const visited = props.openSections ?? localTabs
@@ -135,7 +165,7 @@ export default function WorkflowStudio(props: Props) {
     }
   }, [modal])
   useEffect(() => {
-    if (initial.blocked || initial.text && initial.data === data) return
+    if (initial.blocked || !initial.repaired && initial.text && initial.data === data) return
     try {
       if (localStorage.getItem(key) !== saved.current) {
         setStorageError('其他窗口已更新，请先导出本次改动')
@@ -144,7 +174,7 @@ export default function WorkflowStudio(props: Props) {
       const value = JSON.stringify(data)
       if (saved.current !== value) localStorage.setItem(key, value)
       saved.current = value
-      setStorageError('')
+      if (data !== initial.data) setStorageError('')
     } catch { setStorageError('本机保存失败，请导出备份') }
   }, [data, key, initial])
   const fail = (reason: unknown) => setError(reason instanceof Error ? reason.message : '操作未完成')
@@ -304,20 +334,51 @@ export default function WorkflowStudio(props: Props) {
     <div className="studio-row"><strong>节点 {plan.nodes.indexOf(node) + 1}</strong></div>
     <label>节点类型<select value={node.kind} onChange={e => {
       const kind = e.target.value as StudioNode['kind']
-      updateNode({ kind, author: undefined, singlePass: kind === 'html' || kind === 'worker' ? true : undefined,
-        deliver: undefined, ...(isStudioSource(kind) && { context: undefined }) })
+      const keptNeeds = isStudioSource(kind) ? [] : node.needs.filter(id => {
+        const up = plan.nodes.find(n => n.id === id)
+        return !!up && acceptsStudioInput(kind, up.kind)
+      })
+      const keptInputNeeds = node.inputNeeds?.filter(id => keptNeeds.includes(id))
+      const updated: StudioNode = {
+        ...node, kind, author: undefined, materials: undefined,
+        singlePass: kind === 'html' || kind === 'worker' ? true : undefined,
+        deliver: undefined,
+        targetFile: matchesStudioTarget({ kind, targetFile: node.targetFile }) ? node.targetFile : undefined,
+        needs: keptNeeds,
+        inputNeeds: keptInputNeeds,
+        ...(isStudioSource(kind) && { context: undefined }),
+      }
+      const nodes = plan.nodes.map(n => {
+        if (n === node) return updated
+        if (!n.needs.includes(node.id) || acceptsStudioInput(n.kind, kind)) return n
+        const needs = n.needs.filter(id => id !== node.id)
+        return { ...n, needs, ...(n.inputNeeds && { inputNeeds: n.inputNeeds.filter(id => id !== node.id) }) }
+      })
+      try { studioLevels(nodes); change({ ...board, plan: { ...plan, nodes } }) } catch (err) { fail(err) }
     }}>
       {studioKinds.map(kind => <option key={kind} value={kind}>{studioLabels[kind]}</option>)}</select></label>
-    {node.author && <label>连续作者 · 成稿观察<select value={node.author.observation}
-      onChange={e => updateNode({ author: { ...node.author!, observation: e.target.value as NonNullable<StudioNode['author']>['observation'] } })}>
-      <option value="none">不观察</option><option value="single">集中核查一次</option><option value="multi">按需多轮</option>
-    </select></label>}
-    {!node.author && (node.kind === 'worker' || node.kind === 'html') && <label>执行方式<select
-      disabled={!!node.materials || !studioSinglePass({ ...node, singlePass: true }, plan.nodes)}
-      value={studioSinglePass(node, plan.nodes) ? 'direct' : 'agent'}
-      onChange={e => updateNode({ singlePass: e.target.value === 'direct' ? true : undefined })}>
-      <option value="direct">直接生成</option><option value="agent">自主使用工具</option>
+    {(node.kind === 'worker' || node.kind === 'html') && <label>执行方式<select
+      disabled={!!node.materials}
+      value={node.author ? 'author' : studioSinglePass(node, plan.nodes) ? 'direct' : 'agent'}
+      onChange={e => {
+        const mode = e.target.value
+        if (mode === 'author') updateNode({ singlePass: undefined, author: node.author ?? { observation: 'none', memory: 'work' } })
+        else updateNode({ author: undefined, singlePass: mode === 'direct' ? true : undefined })
+      }}>
+      <option value="direct" disabled={!studioSinglePass({ ...node, author: undefined, singlePass: true }, plan.nodes)}>直接生成</option>
+      <option value="agent">自主使用工具</option>
+      {node.kind === 'html' && <option value="author">连续作者</option>}
     </select>{node.singlePass && !studioSinglePass(node, plan.nodes) && <small>需要工具读取上游文件或图片。</small>}</label>}
+    {node.author && <>
+      <label>连续作者 · 成稿观察<select value={node.author.observation}
+        onChange={e => updateNode({ author: { ...node.author!, observation: e.target.value as NonNullable<StudioNode['author']>['observation'] } })}>
+        <option value="none">不观察</option><option value="single">集中核查一次</option><option value="multi">按需多轮</option>
+      </select></label>
+      <label>作品形态<select value={node.author.mode ?? ''}
+        onChange={e => updateNode({ author: { ...node.author!, mode: (e.target.value || undefined) as NonNullable<StudioNode['author']>['mode'] } })}>
+        <option value="">按任务决定</option><option value="html">交互网页</option><option value="animation">动画作品</option><option value="project">多文件工程</option>
+      </select></label>
+    </>}
     {isStudioFile(node.kind) && <label>默认交付<select value={node.deliver === undefined ? '' : String(node.deliver)}
       onChange={e => updateNode({ deliver: e.target.value ? e.target.value === 'true' : undefined })}>
       <option value="">无下游时交付</option><option value="true">交付文件</option><option value="false">仅作候选</option>
@@ -334,10 +395,17 @@ export default function WorkflowStudio(props: Props) {
     {node.kind === 'html' && plan.nodes.some(other => other.kind === 'image') &&
       <small>每个相连图片节点的首张原图都可用于网页。交付时会嵌入网页实际引用的图片。</small>}
     {!isStudioSource(node.kind) && plan.nodes.length > 1 && <fieldset>
-      <legend>接收上游结果</legend>{plan.nodes.filter(other => other !== node && acceptsStudioInput(node.kind, other.kind)).map(other =>
-        <label key={other.id}><input type="checkbox" checked={node.needs.includes(other.id)} onChange={() => {
-          try { change(connect(board, other.id, node.id)) } catch (e) { fail(e) }
-        }}/>{labels.get(other.id)!.title}</label>)}
+      <legend>接收上游结果</legend>{plan.nodes.filter(other => other !== node && acceptsStudioInput(node.kind, other.kind)).map(other => {
+        const linked = node.needs.includes(other.id)
+        const receives = linked && (node.inputNeeds ?? node.needs).includes(other.id)
+        return <div key={other.id} className="studio-row">
+          <label><input type="checkbox" checked={linked} onChange={() => {
+            try { change(connect(board, other.id, node.id)) } catch (e) { fail(e) }
+          }}/>{labels.get(other.id)!.title}</label>
+          {linked && <label><input type="checkbox" checked={receives} onChange={e =>
+            change(setInputNeed(board, other.id, node.id, e.target.checked))}/>传数据</label>}
+        </div>
+      })}
     </fieldset>}
     {state?.nodes[node.id]?.error && <DismissibleError message={state.nodes[node.id].error}/>}
     {publication && props.runningPlan?.delivery && <small>{publication.status === 'succeeded' ? '已保存' : '交付目标'} · {studioDeliveryName(node, plan.nodes.indexOf(node), props.runningPlan.delivery.key)}</small>}

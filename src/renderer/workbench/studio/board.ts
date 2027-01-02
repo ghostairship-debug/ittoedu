@@ -79,14 +79,35 @@ export function blankBoard(): Board {
   return makeBoard({ name: '新工作流', brief: '', nodes: [] })
 }
 
-function withNeeds(node: StudioNode, needs: string[]) {
-  return { ...node, needs, ...(node.inputNeeds && { inputNeeds: node.inputNeeds.filter(id => needs.includes(id)) }) }
+function withNeeds(node: StudioNode, needs: string[], added?: string) {
+  return {
+    ...node, needs,
+    ...(node.inputNeeds && {
+      inputNeeds: added
+        ? [...new Set([...node.inputNeeds.filter(id => needs.includes(id)), added])]
+        : node.inputNeeds.filter(id => needs.includes(id)),
+    }),
+  }
 }
 
 export function connect(board: Board, from: string, to: string): Board {
-  const nodes = board.plan.nodes.map(node => node.id !== to ? node : withNeeds(node,
-    node.needs.includes(from) ? node.needs.filter(id => id !== from) : [...node.needs, from]))
+  const nodes = board.plan.nodes.map(node => {
+    if (node.id !== to) return node
+    const removing = node.needs.includes(from)
+    return withNeeds(node, removing ? node.needs.filter(id => id !== from) : [...node.needs, from], removing ? undefined : from)
+  })
   studioLevels(nodes)
+  return { ...board, plan: { ...board.plan, nodes } }
+}
+
+export function setInputNeed(board: Board, from: string, to: string, receive: boolean): Board {
+  const nodes = board.plan.nodes.map(node => {
+    if (node.id !== to || !node.needs.includes(from)) return node
+    const current = node.inputNeeds ?? node.needs
+    const next = receive ? [...new Set([...current, from])] : current.filter(id => id !== from)
+    const inputNeeds = next.length === node.needs.length && node.needs.every(id => next.includes(id)) ? undefined : next
+    return { ...node, inputNeeds }
+  })
   return { ...board, plan: { ...board.plan, nodes } }
 }
 

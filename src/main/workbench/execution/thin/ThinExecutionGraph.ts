@@ -19,20 +19,28 @@ import type { AuthorStep, DeliveryResult, GuolingAssistant, Handoff, ModelChanne
 
 type Issue = { target: string; message: string; unknown: boolean }
 type AuthorState = Pick<GraphState, 'handoff' | 'commits' | 'conflicts' | 'pendingSteer' |
-  'unresolved' | 'hasUnknownEffect' | 'repairRounds'> & Partial<Pick<GraphState, 'delivery' | 'authorCheck' | 'reply'>>
+  'unresolved' | 'hasUnknownEffect' | 'repairRounds'> & Partial<Pick<GraphState, 'delivery' | 'authorCheck' | 'observationIssue' | 'reply'>>
 type Transition = { goto: NodeName | typeof END; update: Partial<AuthorState> }
 const initialAuthor = () => ({ repairRounds: 0, commits: [], conflicts: [], pendingSteer: [], unresolved: [], hasUnknownEffect: false })
 const maxRepairRounds = 3
 
+/** Single source of truth for observation policy: omitted workflow equals fast ('none'). */
+function authorObservation(handoff: Produce): 'none' | 'single' | 'multi' {
+  return handoff.workflow === 'create_review' ? 'single'
+    : handoff.workflow === 'create_refine' ? 'multi' : 'none'
+}
+
 // Presets reuse the same author and delivery nodes. Report-only review begins
 // after the draft, even when the user wants several looks at it.
-function authorStep({ workflow, rounds, reportOnly }: Produce, reviewing: boolean): AuthorStep {
-  if (workflow === 'create_refine' && !reportOnly)
+function authorStep(handoff: Produce, reviewing: boolean): AuthorStep {
+  const observation = authorObservation(handoff)
+  const { rounds, reportOnly } = handoff
+  if (observation === 'multi' && !reportOnly)
     return { kind: 'refine', observations: rounds ?? Infinity }
-  if (workflow === 'create_review' || workflow === 'create_refine') {
+  if (observation === 'single' || observation === 'multi') {
     if (!reviewing) return { kind: 'submit' }
     if (!reportOnly) return { kind: 'repair' }
-    return { kind: 'report', observations: workflow === 'create_refine' ? (rounds ?? Infinity) - 1 : 0 }
+    return { kind: 'report', observations: observation === 'multi' ? (rounds ?? Infinity) - 1 : 0 }
   }
   return { kind: 'draft' }
 }
@@ -44,6 +52,7 @@ const State = Annotation.Root({
   conflicts: Annotation<string[]>(),
   repairRounds: Annotation<number>(),
   authorCheck: Annotation<AuthorCheck | null>(),
+  observationIssue: Annotation<string>(),
   delivery: Annotation<DeliveryResult>(),
   reply: Annotation<string>(),
   review: Annotation<string>(),
@@ -71,8 +80,9 @@ function user(text: string, images?: ImageContent[], parts?: ThinRun['userParts'
 const affinity = (...scope: string[]) => createHash('sha256').update(JSON.stringify(scope)).digest('hex')
 
 function result(state: GraphState, pausedAt?: NodeName): ThinResult {
-  return { status: pausedAt ? 'paused' : state.hasUnknownEffect || state.unresolved?.length ? 'partial' : state.delivery?.status ?? 'completed',
-    unresolved: state.unresolved?.map(e => e.message), repairRounds: state.repairRounds,
+  const unresolved = [...(state.unresolved?.map(e => e.message) ?? []), ...(state.observationIssue ? [state.observationIssue] : [])]
+  return { status: pausedAt ? 'paused' : state.hasUnknownEffect || unresolved.length ? 'partial' : state.delivery?.status ?? 'completed',
+    unresolved: unresolved.length ? unresolved : undefined, repairRounds: state.repairRounds,
     reply: state.reply, delivery: state.delivery, pausedAt }
 }
 
@@ -142,10 +152,11 @@ export class ThinExecutionGraph {
     const { host, model, authorModel = model } = this.options
     const channel = role === 'main_session' ? model : authorModel
     return this.scoped(role, key, async () => {
-      const refs = turn && await host.projectReferences?.(channel.selection, scope)
+      const interactive = tools.length > 0
+      const refs = turn && await host.projectReferences?.(channel.selection, scope, interactive)
       const parts = refs ? refs.userParts : scope ? undefined : turn?.userParts
       const images = scope ? undefined : turn?.images
-      if (refs?.tools.length) tools = [...tools, ...refs.tools]
+      if (interactive && refs?.tools.length) tools = [...tools, ...refs.tools]
       const request = user(text, images, parts)
       if (!tools.length) {
         // Only an explicit user adjustment can extend a direct request.
@@ -394,12 +405,15 @@ export class ThinExecutionGraph {
     const native = kind && await host.nativeAuthor?.(handoff, kind)
     if (kind && !native) throw new Error('没有接入原生作者 ' + kind)
     const { workflow, rounds, reportOnly, ...plan } = handoff
+    const observation = authorObservation(handoff)
     const reviewing = state.authorCheck
-    const step = repairRounds || native || (host.authorCanObserve ?? host.canObserve) === false
+    const noVision = !repairRounds && !native && observation !== 'none' && (host.authorCanObserve ?? host.canObserve) === false
+    const observationIssue = noVision ? '当前连接不支持视觉输入，未执行成稿画面核查。' : state.observationIssue
+    const step = repairRounds || native || noVision
       ? { kind: 'draft' as const } : authorStep(handoff, !!reviewing)
     const tools = new HostNodeTools(host, runId, 'author', handoff.to, session,
       { ...plan, native, referenceTools: refs?.tools, priorCommits: state.commits, step,
-        checkOnDelivery: handoff.save !== false && (workflow === 'create' || reportOnly) }, this.generatedImages)
+        checkOnDelivery: handoff.save !== false && (observation === 'none' || !!reportOnly) }, this.generatedImages)
     const diff = native ? '' : await humanChanges(session, name => tools.snapshot(name, signal))
     let prompt: UserMessage
     if (reviewing) {
@@ -410,8 +424,7 @@ export class ThinExecutionGraph {
       } catch (error) {
         signal.throwIfAborted()
         const message = '成稿视觉核查未完成：' + errorMessage(error)
-        return ({ goto: 'host_deliver', update: { authorCheck: null, reply: message,
-          unresolved: [...state.unresolved, { target: handoff.to, unknown: false, message }] } })
+        return ({ goto: 'host_deliver', update: { authorCheck: null, reply: message, observationIssue: message } })
       }
     } else {
       const facts = native || repairRounds ? '' : await tools.environmentFacts(session.messages.length > 0, signal)
@@ -454,7 +467,7 @@ export class ThinExecutionGraph {
     const conflicts = [...tools.conflicts.values()]
     const authorCheck = step.kind === 'submit' && !conflicts.length && !unresolved.length && !hasUnknownEffect
       ? tools.samples ?? {} : null
-    return ({ goto: authorCheck ? 'author' : 'host_deliver', update: { authorCheck,
+    return ({ goto: authorCheck ? 'author' : 'host_deliver', update: { authorCheck, observationIssue,
       reply: reply || (reviewing && tools.commits.size ? '已根据画面修订。' : ''), unresolved, hasUnknownEffect, pendingSteer,
       commits: [...commits.values()], conflicts,
       // A changed input invalidates previously exported companion files.
@@ -475,7 +488,7 @@ export class ThinExecutionGraph {
         || !!entryCommit?.unchanged)
         && delivery.targets.some(t => t.failureCode === 'write-conflict')
       const failed = delivery.targets.filter(t => t.status === 'failed' || t.failureCode)
-      const quick = handoff.action !== 'deliver' && handoff.workflow === 'create'
+      const quick = handoff.action !== 'deliver' && authorObservation(handoff) === 'none'
       const repairable = quick ? failed.length > 0 && failed.every(({ failureCode: code }) =>
         code === 'source-syntax' || code === 'missing-resource' || code === 'missing-duration')
         : failed.some(t => t.failureCode)
@@ -519,10 +532,13 @@ export class ThinExecutionGraph {
     const problem = [...state.conflicts, ...state.unresolved.map(issue => issue.message)].join('\n')
     if (problem || state.hasUnknownEffect) throw new Error(problem || '原操作结果未知，未重放')
     const target = projectPath(this.options.host.workspaceRoot, handoff.to)
-    if (!state.commits.some(c => sameWorkspacePath(c.path, target)))
+    const hasEntryCommit = state.commits.some(c => sameWorkspacePath(c.path, target))
+    const hasEditCommit = handoff.action === 'edit' && state.commits.length > 0
+    if (!hasEntryCommit && !hasEditCommit && !this.options.host.untitledDocument)
       throw new Error('作者未提交指定原稿 ' + handoff.to)
-    return { commits: state.commits, delivery: state.delivery, text: handoff.save === false
-      ? [state.reply, '已生成可编辑草稿，未保存到工作区。'].filter(Boolean).join('\n') : state.reply }
+    return { commits: state.commits, delivery: state.delivery, observationIssue: state.observationIssue, text: handoff.save === false
+      ? [state.reply, state.observationIssue, '已生成可编辑草稿，未保存到工作区。'].filter(Boolean).join('\n')
+      : [state.reply, state.observationIssue].filter(Boolean).join('\n') }
   }
 
   async run(input: ThinRun): Promise<ThinResult> {

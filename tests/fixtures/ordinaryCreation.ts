@@ -152,14 +152,14 @@ export async function creationWorkspace(
   let runId: string
   async function send(instruction: string, pinned?: string[], documents: ExecutionStart['documents'] = [],
     attachments: InputAttachmentReference[] = [], context: InputContext['context'] = [], contextWindow?: number, workflow?: ExecutionStart['workflow'],
-    capabilities?: Partial<ModelSelection['connection']['capabilities']>) {
+    capabilities?: Partial<ModelSelection['connection']['capabilities']>, lockedWorkflow?: ExecutionStart['lockedWorkflow']) {
     for (const a of attachments) attachmentIds.add(a.attachmentId)
     const model = structuredClone(selection)
     Object.assign(model.connection.capabilities, capabilities)
     if (contextWindow !== undefined) model.contextWindow = contextWindow
     if (attachments.some(a => a.region)) model.connection.capabilities.vision = 'supported'
     const start = await engine.start({ conversationId: 'chat', taskId: 'create', instruction, selection: model,
-      workspaceId: 'local', workspaceRoot, permission: 'workspace', documents, workflow,
+      workspaceId: 'local', workspaceRoot, permission: 'workspace', documents, workflow, lockedWorkflow,
       ...(pinned && { fileContext: { openFiles: [], references: pinned.map(path => ({ path, scope: 'file' as const, pinned: true })) } }),
       selectionSource: { role: 'conversation', reason: 'fixture' },
       inputContext: { id: 'new', capturedAt: 1, instruction, context, attachments } },

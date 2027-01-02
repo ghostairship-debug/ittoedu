@@ -630,6 +630,15 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
       await log.scope('main_session', 'direct', () => desktop.direct(provider, codex, requestId), requestId)
       return
     }
+    let untitledDocument: ThinHost['untitledDocument']
+    if (input.documents.length === 1) {
+      const [ref] = input.documents
+      if (!ref.selection?.length && ref.writable.some(t => t.kind === 'document')) {
+        const doc = await this.options.documents.internalAPI.read(ref.documentId)
+        if (doc.binding.kind === 'untitled' && doc.model.kind === 'text' && !doc.model.resources.glx)
+          untitledDocument = { documentId: doc.documentId, suggestedName: doc.binding.suggestedName, epoch: doc.epoch, revision: doc.revision }
+      }
+    }
     const host: ThinHost = {
       attachments: this.options.materials ? new RunAttachments(this.options.materials,
         record.initialPayload?.explicitAttachments ?? await RunAttachments.indexInputs(this.options.materials,
@@ -649,6 +658,8 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
           return { kind: 'error', code: 'office-selection', message: '仅修改选区，不能用其他写入工具绕过范围限制。' }
       },
       selectionOnly: desktop.selectionOnly, onCommit: commit => log.commit(commit),
+      lockedWorkflow: input.lockedWorkflow,
+      untitledDocument,
       readOnly: input.permission === 'read-only',
       canObserve: !!turn.controlled || modelAcceptsImages(input.selection.connection.capabilities.vision),
       authorCanObserve: !!turn.controlled || modelAcceptsImages((this.options.authorModel?.selection ?? input.selection).connection.capabilities.vision),
@@ -671,7 +682,13 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
       authorizeImageReference: file => desktop.authorize(file, { name: 'image', external: true }),
       authorize: async (file, access) => {
         signal.throwIfAborted()
-        if (!input.workspaceRoot || desktop.selectionOnly) throw new Error('没有工程文件授权')
+        if (!input.workspaceRoot || desktop.selectionOnly) {
+          if (untitledDocument && file === untitledDocument.documentId) {
+            if (access === 'write') await desktop.authorize(untitledDocument.documentId)
+            return
+          }
+          throw new Error('没有工程文件授权')
+        }
         if (access === 'write') await desktop.authorize(file)
       },
     }
@@ -694,12 +711,6 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
       const field = turn.userParts ? 'context' : 'instruction'
       turn[field] = [turn[field], ...active.notes].filter(Boolean).join('\n')
     }
-    if (record.workflow || input.workflow || input.pendingStudioPlan || input.orchestration === 'workflow')
-      return log.scope('host_deliver', 'studio', async () =>
-        runStudioWorkflow(this.options, graph, host, log, turn, signal, await this.workflowSources(record)))
-    const files = input.fileContext
-    const activeFile = files?.references.find(ref => ref.pinned)?.path ?? files?.openFiles.find(file => file.active)?.path
-      ?? files?.references[0]?.path ?? (input.documents.length === 1 ? record.documentPaths?.[input.documents[0].documentId] : undefined)
     // A submitted move card can address an existing author. Only the live
     // document grant supplies its path and write scope, never the screenshot.
     if (!turn.direct && turn.userParts && !host.readOnly && !desktop.selectionOnly && input.workspaceRoot) {
@@ -711,9 +722,21 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
           && moves.every(r => !r.originMessage && r.documentId === doc.documentId && r.revision === doc.revision
             && r.replayView?.epoch === doc.epoch)
           && await this.authors.has(input.conversationId, normalizeWorkspacePath(file))) {
-        turn.direct = { action: 'edit', to: path.relative(input.workspaceRoot, file), save: false }
+        const lockedAuthor = input.lockedWorkflow?.nodes.length === 1 ? input.lockedWorkflow.nodes[0].author : undefined
+        const wf = lockedAuthor
+          ? (lockedAuthor.observation === 'none' ? 'create' : lockedAuthor.observation === 'single' ? 'create_review' : 'create_refine')
+          : undefined
+        turn.direct = { action: 'edit', to: path.relative(input.workspaceRoot, file), save: false,
+          ...(wf && { workflow: wf }), ...(lockedAuthor?.rounds && { rounds: lockedAuthor.rounds }),
+          ...(lockedAuthor?.reportOnly && { reportOnly: true }) }
       }
     }
+    if (!turn.direct && (record.workflow || input.workflow || input.pendingStudioPlan || input.orchestration === 'workflow'))
+      return log.scope('host_deliver', 'studio', async () =>
+        runStudioWorkflow(this.options, graph, host, log, turn, signal, await this.workflowSources(record)))
+    const files = input.fileContext
+    const activeFile = files?.references.find(ref => ref.pinned)?.path ?? files?.openFiles.find(file => file.active)?.path
+      ?? files?.references[0]?.path ?? (input.documents.length === 1 ? record.documentPaths?.[input.documents[0].documentId] : undefined)
     const result = await graph.run({ ...turn, activeFile })
     if (result.delivery) log.remaining(result.delivery)
     if (result.unresolved?.length) record.remainingGoal = [...record.remainingGoal ?? [], ...result.unresolved]

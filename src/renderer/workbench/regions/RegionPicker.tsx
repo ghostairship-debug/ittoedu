@@ -117,16 +117,16 @@ export function RegionPicker({ frame, close, add, disabled, allowMediaEdit = fal
     try { setEdit(openMediaRegion(page.media, regionMask(marks, crop).mask, page.visible, page.bounds)) }
     catch (failure) { setError((failure as Error).message) }
   }
-  async function confirm(keepSelecting = false) {
+  async function confirm(keepSelecting = false, moveTarget = target) {
     if (gesture.current || !crop || disabled) return
     // Strokes belong to this picker until confirmed. Cancelling a retake keeps the previous screenshot intact.
     const id = !continued && updateId ? updateId : crypto.randomUUID()
     if (onCapture) {
-      const result = Promise.resolve().then(() => collectRegion(frame, marks, crop, id, target))
+      const result = Promise.resolve().then(() => collectRegion(frame, marks, crop, id, moveTarget))
       onCapture({ id, delivery, result })
     } else if (add) {
       try {
-        const { bytes, region } = await collectRegion(frame, marks, crop, id, target)
+        const { bytes, region } = await collectRegion(frame, marks, crop, id, moveTarget)
         if (!live.current) return
         add(bytes, region)
       } catch (failure) { if (live.current) setError((failure as Error).message); return }
@@ -187,8 +187,12 @@ export function RegionPicker({ frame, close, add, disabled, allowMediaEdit = fal
       if (!crop || disabled) return cancelStroke()
       const x = Math.max(0, Math.min(width - crop.width, Math.round(point.x - current.offset.x)))
       const y = Math.max(0, Math.min(height - crop.height, Math.round(point.y - current.offset.y)))
-      setTarget(x === crop.x && y === crop.y ? undefined : { x, y, dx: x - crop.x, dy: y - crop.y })
-      if (finish) finishStroke()
+      const nextTarget = x === crop.x && y === crop.y ? undefined : { x, y, dx: x - crop.x, dy: y - crop.y }
+      setTarget(nextTarget)
+      if (finish) {
+        finishStroke()
+        if (nextTarget) void confirm(false, nextTarget)
+      }
       return
     }
     const mark = current.mark

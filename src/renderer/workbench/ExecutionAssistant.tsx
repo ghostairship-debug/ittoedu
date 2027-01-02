@@ -76,10 +76,10 @@ import { automaticComposerReferences, isGlxReference, isMediaReference, projectS
 import { distinguishTabNames } from '../lessonWorkspace/view/workspaceFileLabels'
 import { ReferenceFilename, ReferenceScopePicker, shortReferenceName } from './ReferenceScopePicker'
 
-import { isStudioInstruction, studioInstruction, studioRequiresWrite, type StudioPlan } from '../../shared/workbench/studioPlan'
+import { isStudioInstruction, isUnboundAuthorPlan, studioInstruction, studioRequiresWrite, type StudioPlan } from '../../shared/workbench/studioPlan'
 import { StudioClock, StudioSchedule } from './studio/StudioSchedule'
 import type { WorkflowLibraryItem } from '../../shared/workbench/workflowLibrary'
-import { libraryPlan } from '../../shared/workbench/workflowComposition'
+import { insertLibraryItem, libraryPlan } from '../../shared/workbench/workflowComposition'
 
 const WorkflowShelf = lazy(() => import('./studio/WorkflowShelf').then(module => ({ default: module.WorkflowShelf })))
 const WorkflowStudio = lazy(() => import('./studio/WorkflowStudio'))
@@ -527,11 +527,37 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const composerRef = surface?.composerRef ?? localComposerRef
   const [picker, setPicker] = useState(false)
   const [openPlan, setOpenPlan] = useState<StudioPlan>()
-  const [choices, setChoices] = useState<Record<string, { once?: WorkflowLibraryItem; preferred?: WorkflowLibraryItem }>>({})
+  const [choices, setChoices] = useState<Record<string, { once?: WorkflowLibraryItem; preferred?: WorkflowLibraryItem; staleDefault?: string }>>({})
   const choiceKey = workspaceId + '/' + active?.conversationId
   const choice = choices[choiceKey]
   const recipe = choice?.once ?? choice?.preferred
   const choose = (value: typeof choice) => setChoices(all => ({ ...all, [choiceKey]: value }))
+  const persistDefaultWorkflow = (item: WorkflowLibraryItem | null) => {
+    if (!api?.setDefaultWorkflow || !workspaceId || !active?.conversationId) return
+    const defaultWorkflow = item ? { id: item.id, revision: item.revision, name: item.plan.name } : null
+    void api.setDefaultWorkflow({ workspaceId, conversationId: active.conversationId, defaultWorkflow }).then(updated => {
+      setConversations(list => updateConversation(list, updated))
+      if (activeRef.current?.conversationId === updated.conversationId) { setActive(updated); activeRef.current = updated }
+    }, () => undefined)
+  }
+  useEffect(() => {
+    const saved = active?.defaultWorkflow
+    const library = window.desktopAPI?.workflowLibrary
+    if (!saved || !library || !workspaceId || !active?.conversationId) return
+    let live = true
+    void library.list(workspaceId).then(items => {
+      if (!live) return
+      const exact = items.find(item => item.id === saved.id && item.revision === saved.revision)
+      setChoices(all => {
+        const key = workspaceId + '/' + active.conversationId
+        const cur = all[key]
+        if (exact) return { ...all, [key]: { ...cur, preferred: exact, staleDefault: undefined } }
+        return { ...all, [key]: { ...cur, preferred: undefined,
+          staleDefault: `会话默认工作流「${saved.name ?? saved.id}」（第 ${saved.revision} 版）已更新或移除，未自动切换。` } }
+      })
+    }, () => undefined)
+    return () => { live = false }
+  }, [workspaceId, active?.conversationId, active?.defaultWorkflow?.id, active?.defaultWorkflow?.revision])
   useEffect(() => {
     const ref = surface?.workflowPicker
     if (!ref) return
@@ -1957,13 +1983,24 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       workflows.open()
       return
     }
+    if (fromChat && choice?.staleDefault && !choice.once) {
+      setError(choice.staleDefault + ' 请重新选择工作流或清除默认后再发送。')
+      return
+    }
+    let unboundLocked = false
     if (fromChat && recipe && !isStudioInstruction(beforeSend)) {
       try {
-        studioPlan = libraryPlan(recipe, commandDraft.instruction)
+        if (isUnboundAuthorPlan(recipe.plan)) {
+          studioPlan = insertLibraryItem(null, recipe, {}, commandDraft.instruction)
+          unboundLocked = true
+        } else {
+          studioPlan = libraryPlan(recipe, commandDraft.instruction)
+        }
         if (permission === 'read-only' && studioRequiresWrite(studioPlan)) throw new Error('只读权限无法运行创作工作流。')
       } catch (error) { setError(error instanceof Error ? error.message : '请打开画布补全工作流输入。'); return }
     }
-    const submittedText = studioPlan ? studioInstruction(studioPlan) : beforeSend
+    const submittedText = studioPlan && !unboundLocked ? studioInstruction(studioPlan)
+      : commandDraft.orchestration && unboundLocked ? commandDraft.instruction : beforeSend
     if (!retry && !continueRun && isStudioInstruction(submittedText)) {
       if (submissions.some(item => {
         if (item.conversationId !== selected.conversationId || (item.state !== 'starting' && item.failure?.code !== 'ack-unconfirmed')) return false
@@ -3408,11 +3445,24 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
               </div>, document.body)}
             </>}>
             {(trigger, pictures) => <>{pictures}
+            {choice?.staleDefault && !choice.once && workflows && <div className="workflow-choice" role="status">
+              <span>{choice.staleDefault}</span>
+              <button type="button" disabled={busy} onClick={workflows.open}>重新选择</button>
+              <button type="button" disabled={busy} onClick={() => { choose({}); persistDefaultWorkflow(null) }}>清除默认</button>
+            </div>}
             {recipe && workflows && <div className="workflow-choice">
               <button type="button" disabled={busy} onClick={workflows.open}>{recipe.plan.name}</button>
               <label><input type="checkbox" disabled={busy} checked={!choice.once}
-                onChange={e => choose(e.target.checked ? { preferred: recipe } : { once: recipe })}/>设为本会话默认</label>
-              <button type="button" aria-label="取消工作流" disabled={busy} onClick={() => choose(choice.once ? { preferred: choice.preferred } : {})}><X size={14}/></button>
+                onChange={e => {
+                  const checked = e.target.checked
+                  choose(checked ? { preferred: recipe } : { once: recipe })
+                  persistDefaultWorkflow(checked ? recipe : null)
+                }}/>设为本会话默认</label>
+              <button type="button" aria-label="取消工作流" disabled={busy} onClick={() => {
+                const clearingDefault = !choice.once
+                choose(choice.once ? { preferred: choice.preferred } : {})
+                if (clearingDefault) persistDefaultWorkflow(null)
+              }}><X size={14}/></button>
             </div>}
             <div className="execution-assistant__input-row">
             {trigger}

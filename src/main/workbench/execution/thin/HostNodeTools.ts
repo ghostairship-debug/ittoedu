@@ -208,8 +208,11 @@ export class HostNodeTools {
       this.tools = [this.reader(), tool('observe', '按用户关注的 times 秒或 range 起止秒集中抽帧。默认跟随注册舞台，按需可指定视口，region 按视口像素裁剪，includeAudio 返回音轨和能量。',
         observe, (p, s) => this.observe({ ...options.observation, ...(p.times || p.range ? { times: undefined, range: undefined } : {}), ...p }, s), 'parallel')]
     } else if (node === 'main_session') {
-      this.systemPrompt = host.selectionOnly ? selectionBrief : host.readOnly
-        ? '只读会话。按需读取或查资料。仅用户明确要求时核查画面，根据实际结果答复。' : MAIN_SYSTEM_PROMPT
+      const locked = host.lockedWorkflow
+      const lockedAuthor = locked?.nodes.length === 1 ? locked.nodes[0].author : undefined
+      const lockedHint = lockedAuthor ? `\n用户已锁定工作流「${locked!.name}」（${({ none: '快速不观察', single: '成稿核查一次', multi: '边做边看' })[lockedAuthor.observation]}）。由你理解意图决定本次动作（create/edit）、目标文件与形态（html/animation/project），或纯讨论直答；不要自行更改工作流。` : ''
+      this.systemPrompt = (host.selectionOnly ? selectionBrief : host.readOnly
+        ? '只读会话。按需读取或查资料。仅用户明确要求时核查画面，根据实际结果答复。' : MAIN_SYSTEM_PROMPT) + lockedHint
       this.tools = [...(host.selectionOnly ? [] : this.mainTools(!!options.allowOpenAgent)), ...this.extraMainTools()]
     } else if (node === 'final_reply') {
       this.systemPrompt = '依据宿主交付回执简短答复。准确说明已交付和缺失项。'
@@ -320,9 +323,25 @@ export class HostNodeTools {
           p => transfer({ action: 'visual_review', ...p }))] : []),
     ]
     if (this.host.readOnly) return reading
+    const locked = this.host.lockedWorkflow
+    const lockedNode = locked?.nodes.length === 1 ? locked.nodes[0] : undefined
+    const lockedAuthor = lockedNode?.author
+    const lockProduce = !!lockedAuthor || (this.host.authorCanObserve ?? this.host.canObserve) === false
+    const bindLocked = (p: Produce): Produce => {
+      if (!lockedAuthor) return p
+      const workflow = lockedAuthor.observation === 'none' ? 'create'
+        : lockedAuthor.observation === 'single' ? 'create_review' : 'create_refine'
+      return {
+        ...p, workflow,
+        ...(lockedAuthor.rounds !== undefined ? { rounds: lockedAuthor.rounds } : { rounds: undefined }),
+        ...(lockedAuthor.reportOnly !== undefined ? { reportOnly: lockedAuthor.reportOnly } : { reportOnly: undefined }),
+        ...(lockedAuthor.mode && !p.mode ? { mode: lockedAuthor.mode } : {}),
+        ...(lockedNode?.deliver === false ? { save: false } : {}),
+      }
+    }
     return [...reading,
       tool('produce', '委托独立作者首创或续改。原稿和导出路径须分开。',
-        (this.host.authorCanObserve ?? this.host.canObserve) === false ? produce.omit({ workflow: true, rounds: true, reportOnly: true }) : produce, p => transfer(p)),
+        lockProduce ? produce.omit({ workflow: true, rounds: true, reportOnly: true }) : produce, p => transfer(bindLocked(p))),
       tool('deliver', '原稿直接保存或导出，无需作者。', deliver, p => transfer({ action: 'deliver', ...p })),
       ...(allowOpenAgent ? [tool('open_task', '移交获准的开放任务。', z.strictObject({ instruction: z.string().min(1) }),
         p => transfer({ action: 'open_task', ...p }))] : []),
@@ -513,7 +532,17 @@ export class HostNodeTools {
     return { doc: view ? { ...doc, model: { ...doc.model, source: view.source } } : doc, slots: view?.slots }
   }
 
+  private isGrantedUntitled(name?: string) {
+    const u = this.host.untitledDocument
+    if (!u) return false
+    return !name || name === this.target || name === u.suggestedName || name === u.documentId
+  }
+
   async snapshot(name: string, signal?: AbortSignal) {
+    if (this.isGrantedUntitled(name)) {
+      const doc = await this.host.documents.internalAPI.read(this.host.untitledDocument!.documentId)
+      return authorFile(this.authorView(name, doc).doc.model.source, doc.revision)
+    }
     const key = normalizeWorkspacePath(projectPath(this.host.workspaceRoot, name))
     const doc = await readSource(this.host, this.runId, name, signal, this.priorDrafts.get(key))
     return doc && authorFile(this.authorView(name, doc).doc.model.source, doc.revision)
@@ -521,6 +550,10 @@ export class HostNodeTools {
 
   private async current(name = this.target, signal?: AbortSignal) {
     if (!name) throw new Error('请提供 from 文件路径')
+    if (this.isGrantedUntitled(name)) {
+      await this.host.authorize(this.host.untitledDocument!.documentId, 'read', this.runId)
+      return this.host.documents.internalAPI.read(this.host.untitledDocument!.documentId)
+    }
     const file = projectPath(this.host.workspaceRoot, name)
     const key = normalizeWorkspacePath(file)
     const doc = await readSource(this.host, this.runId, file, signal, this.commits.get(key) ?? this.priorDrafts.get(key))
@@ -541,14 +574,16 @@ export class HostNodeTools {
     // humanChanges already reports changes to known drafts.
     if (continuing && this.files[name]) return usesPackage(this.files[name].text ?? '') ? moduleGuide : ''
     const facts: string[] = []
-    if (!continuing) {
+    if (!continuing && !this.host.selectionOnly) {
       const entries = await this.directory('.')
       const list = entries.slice(0, 40).map(e => e.name + (e.isDirectory() ? '/' : ''))
       facts.push('工作区根目录' + (entries.length > 40 ? '（前 40 项）' : '') + '：' + JSON.stringify(list))
     }
     const kind = fileCapabilities(name).sourceKind
     if (!kind || kind === 'glx-v2') return facts.join('\n')
-    const current = await readSource(this.host, this.runId, name, signal)
+    const current = this.isGrantedUntitled(name)
+      ? await this.host.documents.internalAPI.read(this.host.untitledDocument!.documentId)
+      : await readSource(this.host, this.runId, name, signal)
     const doc = current && this.authorView(name, current).doc
     facts.push('目标文件 ' + JSON.stringify(name) + (doc
       ? ` 已有（${doc.model.source.length} 字符，修订号 ${doc.revision}）` : ' 新建（尚未存在）'))
@@ -689,10 +724,15 @@ export class HostNodeTools {
     signal.throwIfAborted()
     if (input.done) await this.waitMedia(signal)
     const name = this.baselineName(this.relative(input.to))
-    const { file } = await authorizedFile(this.host, this.runId, name, 'write')
+    const untitled = this.isGrantedUntitled(name) ? this.host.untitledDocument : undefined
+    const file = untitled
+      ? (await this.host.authorize(untitled.documentId, 'write', this.runId), projectPath(this.host.workspaceRoot, name))
+      : (await authorizedFile(this.host, this.runId, name, 'write')).file
     const docs = this.host.documents
     const key = normalizeWorkspacePath(file)
-    const current = await readSource(this.host, this.runId, file, signal, this.commits.get(key) ?? this.priorDrafts.get(key))
+    const current = untitled
+      ? await docs.internalAPI.read(untitled.documentId)
+      : await readSource(this.host, this.runId, file, signal, this.commits.get(key) ?? this.priorDrafts.get(key))
     if (repair && !('text' in input) && !input.retry) {
       if (this.rejected.has(key)) throw new Error('此文件仅可用 retry 更正失败项。')
       if (this.commits.has(key) || this.confirmed.has(key)) throw new Error('已提交此文件的集中修复。')

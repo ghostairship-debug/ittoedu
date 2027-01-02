@@ -22,9 +22,9 @@ export function distinctStudioTargets(files: (string | undefined)[]) {
 export const studioOriginSchema = z.object({ id: z.string().min(1), revision: z.number().int().positive(), node: nodeId }).strict()
 export const libraryRefSchema = studioOriginSchema.omit({ node: true })
 const authorSchema = z.strictObject({
-  mode: z.enum(['html', 'project', 'animation']), observation: z.enum(['none', 'single', 'multi']),
+  mode: z.enum(['html', 'project', 'animation']).optional(), observation: z.enum(['none', 'single', 'multi']),
   rounds: z.int().positive().optional(), reportOnly: z.boolean().optional(),
-  action: z.enum(['create', 'edit']), memory: z.literal('work'),
+  action: z.enum(['create', 'edit']).optional(), memory: z.literal('work'),
   offline: workflowFileName.optional(), playback: workflowFileName.optional(), mp4: workflowFileName.optional(),
 })
 export const studioNodeSchema = z.object({
@@ -150,6 +150,12 @@ export function studioMaterialViews(bound: WorkflowMaterialInput[], singlePass?:
   })
 }
 
+export function isUnboundAuthorPlan(plan: StudioPlan): boolean {
+  if (plan.nodes.length !== 1) return false
+  const [node] = plan.nodes
+  return !!node.author && !node.targetFile && !node.author.action && !node.materials && !node.materialHandoff
+}
+
 /** Only a reviewed delivery can publish a file. Its name carries no grant. */
 export function compileStudioPlan(value: StudioPlan, bindings?: ReadonlyMap<string, WorkflowMaterialInput[]>): WorkflowDefinition {
   const { plan, delivery, destinations } = prepareStudioPlan(value)
@@ -172,7 +178,8 @@ export function compileStudioPlan(value: StudioPlan, bindings?: ReadonlyMap<stri
       if (save) saves.push({ id: node.id + ':save', label: label + ' · 交付', needs: [node.id],
         kind: 'host', hostKind: 'deliver', payload: { author: node.id } })
       const instruction = [plan.brief, node.context, task].filter(Boolean).join('\n')
-      return { ...common, kind: 'host', hostKind: 'author', payload: { ...node.author, instruction, to, save } }
+      return { ...common, kind: 'host', hostKind: 'author', payload: { ...node.author,
+        action: node.author.action ?? 'create', mode: node.author.mode ?? 'html', instruction, to, save } }
     }
     if (node.kind === 'webpage') return { ...common, kind: 'tool', call: { name: 'web.open', input: { url: task } } }
     if (node.kind === 'search' || node.kind === 'files') return {
@@ -261,6 +268,12 @@ export function studioRequiresWrite(plan: StudioPlan): boolean {
 /** A reviewed canvas freezes requests, never a guessed path, value or grant.
  * Keep previously compilable boards paired with their original graph. */
 export function freezeStudioSubmission(plan: StudioPlan, text: string, mode?: string) {
+  if (!plan.delivery && isUnboundAuthorPlan(plan)) {
+    if (mode === 'adjust') throw new Error('工作流切换需要新任务提交')
+    const { plan: lockedWorkflow } = prepareStudioPlan(plan)
+    lockedWorkflow.nodes.forEach((node, index) => studioTask(node, index))
+    return { lockedWorkflow }
+  }
   if (!plan.nodes.some(node => node.materials)) return { workflow: freezeStudioPlan(plan, text, mode) }
   const { plan: pendingStudioPlan } = prepareStudioPlan(plan)
   if (mode === 'adjust' || text !== studioInstruction(pendingStudioPlan))

@@ -72,6 +72,8 @@ export interface ExecutionStart extends TaskCapabilitySelection {
   workflow?: import('./workflow').WorkflowDefinition
   /** A reviewed board with declared slots. Only the run host can resolve current sources. */
   pendingStudioPlan?: import('./studioPlan').StudioPlan
+  /** User-selected workflow locked for this run while action/target remain invocation-bound. */
+  lockedWorkflow?: import('./studioPlan').StudioPlan
   conversationId: string
   taskId: string
   instruction: string

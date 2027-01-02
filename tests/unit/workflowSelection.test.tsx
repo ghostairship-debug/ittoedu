@@ -176,3 +176,65 @@ it('keeps the board editable under the real AI card and drops a late reply', asy
     project.mockRestore(); open.mockRestore(); card.mockReset()
   }
 })
+
+it('A4: clears incompatible targetFile on kind change and repairs a corrupted board without losing sibling boards', () => {
+  const key = 'guoling.studio.v1:a4-storage'
+  localStorage.setItem(key, JSON.stringify({
+    active: 'bad',
+    items: [
+      {
+        id: 'bad',
+        board: {
+          version: 1,
+          plan: {
+            name: '已损坏类型',
+            brief: '',
+            nodes: [{ id: 'n1', label: '文案', kind: 'docx', task: '生成摘要', targetFile: 'index.html', needs: [] }],
+          },
+          positions: { n1: { x: 40, y: 40 } },
+        },
+      },
+      {
+        id: 'good',
+        board: {
+          version: 1,
+          plan: {
+            name: '正常画布',
+            brief: '',
+            nodes: [{ id: 'n1', label: '主页面', kind: 'html', task: '做网页', needs: [] }],
+          },
+          positions: { n1: { x: 40, y: 40 } },
+        },
+      },
+    ],
+  }))
+  const ui = render(<WorkflowStudio {...props} workspaceId="a4-storage"/>)
+  const saved = JSON.parse(localStorage.getItem(key) || '{}') as { items?: Array<{ id: string; board: { plan: { name: string; nodes: Array<{ kind: string; targetFile?: string }> } } }> }
+  expect(saved.items?.find(item => item.id === 'good')?.board.plan.name).toBe('正常画布')
+  expect(saved.items?.find(item => item.id === 'bad')?.board.plan.nodes[0]?.targetFile).toBeUndefined()
+  ui.unmount()
+
+  // Live kind switch from html with targetFile index.html -> docx clears incompatible .html targetFile
+  const liveKey = 'guoling.studio.v1:a4-live'
+  localStorage.setItem(liveKey, JSON.stringify({
+    active: 'live',
+    items: [{
+      id: 'live',
+      board: {
+        version: 1,
+        plan: {
+          name: '切换测试',
+          brief: '',
+          nodes: [{ id: 'n1', label: '页面', kind: 'html', task: '制作页面', targetFile: 'index.html', needs: [] }],
+        },
+        positions: { n1: { x: 40, y: 40 } },
+      },
+    }],
+  }))
+  render(<WorkflowStudio {...props} workspaceId="a4-live"/>)
+  fireEvent.click(screen.getByText('页面', { selector: 'strong' }))
+  fireEvent.change(screen.getByLabelText('节点类型'), { target: { value: 'docx' } })
+  const liveSaved = JSON.parse(localStorage.getItem(liveKey) || '{}') as { items?: Array<{ board: { plan: { nodes: Array<{ kind: string; targetFile?: string }> } } }> }
+  expect(liveSaved.items?.[0]?.board.plan.nodes[0]?.kind).toBe('docx')
+  expect(liveSaved.items?.[0]?.board.plan.nodes[0]?.targetFile).toBeUndefined()
+})

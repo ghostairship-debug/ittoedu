@@ -274,6 +274,7 @@ const desktopAPI = Object.freeze<DesktopAPI>({
     draft: input => invoke(IPC_CHANNELS.execution, { type: 'draft', ...input }),
     renameConversation: input => invoke(IPC_CHANNELS.execution, { type: 'rename-conversation', ...input }),
     setAdvancementMode: input => invoke(IPC_CHANNELS.execution, { type: 'set-advancement-mode', ...input }),
+    setDefaultWorkflow: input => invoke(IPC_CHANNELS.execution, { type: 'set-default-workflow', ...input }),
     deleteConversation: input => invoke(IPC_CHANNELS.execution, { type: 'delete-conversation', ...input }),
     prepareDocuments: input => invoke(IPC_CHANNELS.execution, { type: 'prepare-documents', ...input }),
     send: input => invoke(IPC_CHANNELS.execution, { type: 'send', ...input }),

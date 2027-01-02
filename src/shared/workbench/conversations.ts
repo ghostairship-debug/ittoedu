@@ -5,6 +5,14 @@ import { executionFileReferenceSchema, type ExecutionFileContext } from './fileC
 export const executionAdvancementModeSchema = z.enum(['automatic', 'stepwise'])
 export type ExecutionAdvancementMode = z.infer<typeof executionAdvancementModeSchema>
 
+/** Lightweight version reference to a user-locked session default workflow. */
+export const conversationDefaultWorkflowSchema = z.strictObject({
+  id: z.string().min(1).max(256),
+  revision: z.number().int().positive(),
+  name: z.string().max(120).optional(),
+})
+export type ConversationDefaultWorkflow = z.infer<typeof conversationDefaultWorkflowSchema>
+
 /**
  * Durable space and conversation metadata.  Document contents, provider settings,
  * execution facts and run checkpoints deliberately have separate owners.
@@ -121,6 +129,7 @@ export interface ConversationRecord {
   inputAttachments: import('./attachments').InputAttachmentReference[]
   frozenContextRefs: FrozenConversationContextRef[]
   advancementMode?: ExecutionAdvancementMode
+  defaultWorkflow?: ConversationDefaultWorkflow
   home?: ConversationHome
   /** Set only for an element's AI card (M15). */
   element?: ConversationElementScope
